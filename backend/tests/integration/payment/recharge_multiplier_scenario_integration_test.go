@@ -172,10 +172,11 @@ func TestPersonalRechargeRateCheckoutAndSettlement(t *testing.T) {
 					require.NoError(t, client.PaymentOrder.DeleteOneID(order.ID).Exec(cleanup))
 				})
 				expectedCredit, expectedPaid, expectedBonus := 100*effective, 100.0, 0.0
-				if mode == payment.RechargeBonusModeBonus {
+				switch mode {
+				case payment.RechargeBonusModeBonus:
 					expectedBonus = 5 * effective
 					expectedCredit += expectedBonus
-				} else if mode == payment.RechargeBonusModeDiscount {
+				case payment.RechargeBonusModeDiscount:
 					expectedPaid = 95
 					expectedBonus = 5 * effective
 				}
