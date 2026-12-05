@@ -2,8 +2,8 @@
  * rechargeCredit.ts calculates recharge previews from decimal principal and rate
  * values before validating their wallet storage range. The backend converts each
  * floating input to its shortest decimal representation and rounds the product
- * to two places. Multiplying binary numbers first can instead move a half-cent
- * result below the rounding boundary and understate the expected credit.
+ * to balance or payment currency precision. Multiplying binary numbers first can
+ * move a half-cent result below the rounding boundary and understate the credit.
  *
  * Decimal coefficients and exponents preserve the input values through integer
  * multiplication. Positive half-cent ties round upward, including scientific
@@ -18,39 +18,48 @@
 const BALANCE_CREDIT_CEILING = 1e12
 
 /**
- * calculateRechargeCredit multiplies decimal input values and rounds to two places.
+ * calculateRechargeCredit multiplies decimal inputs at the requested monetary precision.
+ * Two places remain the default for balance credits; discounts use the payment
+ * currency precision from zero through three decimal places.
  * Nonfinite or negative principal and nonpositive rates return NaN; zero principal
- * returns zero for an empty checkout preview.
+ * returns zero for an empty checkout preview. Unsupported precision returns NaN.
  *
- * Integer cent scaling precedes rounding so input multiplication cannot introduce
+ * Integer minor-unit scaling precedes rounding so input multiplication cannot introduce
  * binary half-cent errors. The operands use their shortest decimal representations,
  * matching backend conversion. Very large results can return Infinity, which
  * isValidRechargeCredit rejects before the page enables payment submission.
  */
-export function calculateRechargeCredit(principal: number, multiplier: number): number {
+export function calculateRechargeCredit(
+  principal: number,
+  multiplier: number,
+  fractionDigits = 2,
+): number {
   if (
     !Number.isFinite(principal) ||
     principal < 0 ||
     !Number.isFinite(multiplier) ||
-    multiplier <= 0
+    multiplier <= 0 ||
+    !Number.isInteger(fractionDigits) ||
+    fractionDigits < 0 ||
+    fractionDigits > 3
   ) {
     return Number.NaN
   }
   const [principalCoefficient, principalExponent] = decimalParts(principal)
   const [rateCoefficient, rateExponent] = decimalParts(multiplier)
   const coefficient = principalCoefficient * rateCoefficient
-  // Two additional decimal places convert the exact product into integer cents.
-  const exponent = principalExponent + rateExponent + 2
-  let cents: bigint
+  // Scale the exact product into the selected currency or balance minor units.
+  const exponent = principalExponent + rateExponent + fractionDigits
+  let minorUnits: bigint
   if (exponent >= 0) {
-    cents = coefficient * 10n ** BigInt(exponent)
+    minorUnits = coefficient * 10n ** BigInt(exponent)
   } else {
     const divisor = 10n ** BigInt(-exponent)
     // Adding half a divisor implements the backend's positive half-up rounding.
-    cents = (coefficient + divisor / 2n) / divisor
+    minorUnits = (coefficient + divisor / 2n) / divisor
   }
-  // Convert rounded cents only after exact decimal multiplication and rounding.
-  return Number(cents) / 100
+  // Convert rounded minor units only after exact decimal multiplication and rounding.
+  return Number(minorUnits) / 10 ** fractionDigits
 }
 
 /** isValidRechargeCredit reports whether rounded credits fit positive wallet storage. */

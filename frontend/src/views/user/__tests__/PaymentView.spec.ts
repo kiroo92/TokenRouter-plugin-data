@@ -1550,3 +1550,50 @@ describe('PaymentView credit amount validation', () => {
     wrapper.unmount()
   })
 })
+
+describe('PaymentView recharge campaign', () => {
+  // The mounted page combines a custom tier, account multiplier and channel fee.
+  // Submission must retain original principal while previewing the discounted charge and free credit.
+  it('previews a discount before fees and submits original principal', async () => {
+    routeState.path = '/purchase'
+    routeState.query = {}
+    createOrder.mockReset().mockRejectedValue(new Error('fixture stops before payment'))
+    const method = checkoutInfoFixture().data.methods.wxpay
+    getCheckoutInfo.mockResolvedValue(
+      checkoutInfoFixture({
+        balance_recharge_multiplier: 2,
+        recharge_bonus_mode: 'discount',
+        recharge_bonus_tiers: [{ min_amount: 37, bonus_percent: 12.5 }],
+        recharge_bonus_notice: '**Offer**<script>alert(1)</script>',
+        methods: { wxpay: { ...method, fee_fixed: 1, fee_rate: 2 } },
+      }),
+    )
+    const wrapper = shallowMount(PaymentView, {
+      global: {
+        plugins: [createPinia()],
+        stubs: {
+          MotionTransition: motionTransitionStub,
+          AppLayout: { template: '<div><slot /></div>' },
+          RouterLink: true,
+          Teleport: true,
+          Transition: false,
+        },
+      },
+    })
+    await flushPromises()
+    wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 40)
+    await flushPromises()
+    expect(wrapper.get('[data-test="recharge-campaign"]').html()).not.toContain('<script>')
+    expect(wrapper.get('[data-test="recharge-bonus-summary"]').text()).toContain('10.00')
+    const pay = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('payment.createOrder'))!
+    expect(wrapper.text()).toContain(formatPaymentAmount(36.7, 'CNY'))
+    await pay.trigger('click')
+    await flushPromises()
+    expect(createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 40, order_type: 'balance' }),
+    )
+    wrapper.unmount()
+  })
+})

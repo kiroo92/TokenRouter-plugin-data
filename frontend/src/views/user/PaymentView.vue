@@ -272,6 +272,52 @@
                   <h2 class="mb-4 text-base font-semibold text-gray-900 dark:text-white">{{
                     t('payment.amountLabel')
                   }}</h2>
+                  <div
+                    v-if="rechargeCampaignVisible"
+                    class="mb-4 space-y-3"
+                    data-test="recharge-campaign"
+                  >
+                    <div
+                      v-if="renderedRechargeNotice"
+                      class="prose prose-sm max-w-none dark:prose-invert"
+                      v-html="renderedRechargeNotice"
+                    />
+                    <p
+                      v-if="checkout.recharge_bonus_ends_at"
+                      class="text-xs text-gray-500 dark:text-dark-400"
+                      >{{
+                        t('payment.rechargeBonusEndsAt', {
+                          date: new Date(checkout.recharge_bonus_ends_at).toLocaleString(
+                            localeCode,
+                          ),
+                        })
+                      }}</p
+                    >
+                    <div class="overflow-x-auto">
+                      <table class="w-full text-left text-sm tabular-nums">
+                        <thead class="text-gray-500 dark:text-dark-400">
+                          <tr
+                            ><th class="py-2 font-medium">{{
+                              t('payment.rechargeBonusThreshold')
+                            }}</th
+                            ><th class="py-2 font-medium">{{
+                              t(
+                                checkout.recharge_bonus_mode === 'discount'
+                                  ? 'payment.rechargeDiscountPercent'
+                                  : 'payment.rechargeBonusPercent',
+                              )
+                            }}</th></tr
+                          >
+                        </thead>
+                        <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
+                          <tr v-for="tier in checkout.recharge_bonus_tiers" :key="tier.min_amount"
+                            ><td class="py-2">{{ formatSelectedPaymentAmount(tier.min_amount) }}</td
+                            ><td class="py-2">{{ tier.bonus_percent }}%</td></tr
+                          >
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
                   <AmountInput
                     v-model="amount"
                     :amounts="[10, 20, 50, 100, 200, 500, 1000, 2000, 5000]"
@@ -449,7 +495,12 @@
                           }}</span>
                         </dd>
                       </div>
-                      <div v-if="showRechargeRate" class="flex justify-between gap-4">
+                      <div
+                        v-if="
+                          showRechargeRate || (!isSubscriptionCheckout && rechargeBonus.percent > 0)
+                        "
+                        class="flex justify-between gap-4"
+                      >
                         <dt class="text-gray-500 dark:text-dark-400">{{
                           t('payment.creditedBalance')
                         }}</dt>
@@ -461,6 +512,18 @@
                             formatBalanceAmount(displayedCreditedAmount, { fractionDigits: 2 })
                           }}</span>
                         </dd>
+                      </div>
+                      <div
+                        v-if="!isSubscriptionCheckout && rechargeBonus.bonus > 0"
+                        class="flex justify-between gap-4"
+                        data-test="recharge-bonus-summary"
+                      >
+                        <dt class="text-gray-500 dark:text-dark-400">{{
+                          t('payment.rechargeBonusIncluded')
+                        }}</dt>
+                        <dd class="font-medium tabular-nums text-gray-900 dark:text-dark-100">{{
+                          formatBalanceAmount(rechargeBonus.bonus, { fractionDigits: 2 })
+                        }}</dd>
                       </div>
                     </dl>
                   </div>
@@ -637,7 +700,9 @@ import Collapse from '@/components/common/Collapse.vue'
 import Disclosure from '@/components/common/Disclosure.vue'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { I18nT, useI18n } from 'vue-i18n'
-import { calculateRechargeCredit, isValidRechargeCredit } from '@/utils/payment/rechargeCredit'
+import { useNow } from '@vueuse/core'
+import { quoteRechargeBonus, rechargeCampaignActive } from '@/utils/payment/rechargeBonus'
+import { isValidRechargeCredit } from '@/utils/payment/rechargeCredit'
 import { useRoute } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -828,9 +893,34 @@ const subscriptionUsdToCnyRate = computed(() => {
   const rate = checkout.value.subscription_usd_to_cny_rate
   return Number.isFinite(rate) && rate > 0 ? rate : 0
 })
-const creditedAmount = computed(() =>
-  calculateRechargeCredit(validAmount.value, balanceRechargeMultiplier.value),
+// VueUse owns the clock timer and releases it when the checkout view unmounts.
+const campaignNow = useNow({ interval: 1000 })
+const rechargeCampaignVisible = computed(
+  () =>
+    (checkout.value.recharge_bonus_tiers?.length ?? 0) > 0 &&
+    rechargeCampaignActive(checkout.value.recharge_bonus_ends_at, campaignNow.value.getTime()),
 )
+const renderedRechargeNotice = computed(() =>
+  DOMPurify.sanitize(marked.parse(checkout.value.recharge_bonus_notice || '') as string),
+)
+/**
+ * rechargeQuote previews one original amount using current account and campaign terms.
+ * The supplied method controls discount rounding; the server repeats this calculation
+ * when it creates the order, including its own deadline observation.
+ */
+function rechargeQuote(value: number, method = selectedMethod.value) {
+  return quoteRechargeBonus(
+    checkout.value.recharge_bonus_tiers,
+    value,
+    balanceRechargeMultiplier.value,
+    checkout.value.recharge_bonus_mode,
+    paymentCurrencyFractionDigits(normalizePaymentCurrency(visibleMethods.value[method]?.currency)),
+    checkout.value.recharge_bonus_ends_at,
+    campaignNow.value.getTime(),
+  )
+}
+const rechargeBonus = computed(() => rechargeQuote(validAmount.value))
+const creditedAmount = computed(() => rechargeBonus.value.credited)
 const hasHelpContent = computed(() =>
   Boolean(checkout.value.help_text || checkout.value.help_image_url),
 )
@@ -853,12 +943,22 @@ function formatPlanQuota(value: number | null | undefined): string {
 /**
  * amountFitsMethod checks a positive amount against the visible method's limits.
  * Nonpositive amounts are accepted for selection purposes, missing methods reject positive
- * amounts, and zero limits leave their corresponding side unbounded.
+ * amounts, and zero limits leave their corresponding side unbounded. Recharge
+ * offers compare the discounted charge including fees with channel limits;
+ * subscription callers continue to supply their own converted amount. Each
+ * candidate uses its own currency precision, so switching methods can change
+ * the rounded principal before eligibility is evaluated.
  */
 function amountFitsMethod(amt: number, methodType: string): boolean {
   if (amt <= 0) return true
   const ml = visibleMethods.value[methodType]
   if (!ml) return false
+  if (activeTab.value === 'recharge') {
+    const quote = rechargeQuote(amt, methodType)
+    if (quote.percent > 0) {
+      amt = calculateFeeBreakdown(quote.payBase, methodType).payAmount
+    }
+  }
   if (ml.single_min > 0 && amt < ml.single_min) return false
   if (ml.single_max > 0 && amt > ml.single_max) return false
   return true
@@ -1091,7 +1191,7 @@ function calculateFeeBreakdown(baseAmount: number, methodType: string): FeeBreak
 }
 
 const rechargeFeeBreakdown = computed(() =>
-  calculateFeeBreakdown(validAmount.value, selectedMethod.value),
+  calculateFeeBreakdown(rechargeBonus.value.payBase, selectedMethod.value),
 )
 const totalAmount = computed(() => rechargeFeeBreakdown.value.payAmount)
 
@@ -1106,10 +1206,11 @@ const amountError = computed(() => {
   }
   // Selected method can't handle this amount (but others can)
   const ml = selectedLimit.value
+  const checkedAmount = rechargeBonus.value.percent > 0 ? totalAmount.value : validAmount.value
   if (ml) {
-    if (ml.single_min > 0 && validAmount.value < ml.single_min)
+    if (ml.single_min > 0 && checkedAmount < ml.single_min)
       return t('payment.amountTooLow', { min: formatSelectedPaymentAmount(ml.single_min) })
-    if (ml.single_max > 0 && validAmount.value > ml.single_max)
+    if (ml.single_max > 0 && checkedAmount > ml.single_max)
       return t('payment.amountTooHigh', { max: formatSelectedPaymentAmount(ml.single_max) })
   }
   return ''
@@ -1192,12 +1293,15 @@ const isRechargeAmountAnimating = computed(
 )
 const displayedCheckoutFeeBreakdown = computed(() =>
   isRechargeAmountAnimating.value
-    ? calculateFeeBreakdown(animatedRechargeAmount.value, selectedMethod.value)
+    ? calculateFeeBreakdown(
+        rechargeQuote(animatedRechargeAmount.value).payBase,
+        selectedMethod.value,
+      )
     : checkoutFeeBreakdown.value,
 )
 const displayedCreditedAmount = computed(() =>
   isRechargeAmountAnimating.value
-    ? calculateRechargeCredit(animatedRechargeAmount.value, balanceRechargeMultiplier.value)
+    ? rechargeQuote(animatedRechargeAmount.value).credited
     : creditedAmount.value,
 )
 

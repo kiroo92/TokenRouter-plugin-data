@@ -60,7 +60,11 @@ type UserCheckoutInfoResponse struct {
 	DefaultBalanceRechargeMultiplier float64 `json:"default_balance_recharge_multiplier"`
 	// UserBalanceRechargeMultiplier is null when the buyer follows global terms.
 	// A supplied value remains explicit even when it equals the global rate.
-	UserBalanceRechargeMultiplier *float64 `json:"user_balance_recharge_multiplier"`
+	UserBalanceRechargeMultiplier *float64                    `json:"user_balance_recharge_multiplier"`
+	RechargeBonusTiers            []payment.RechargeBonusTier `json:"recharge_bonus_tiers"`   // ordered campaign threshold collection
+	RechargeBonusMode             string                      `json:"recharge_bonus_mode"`    // bonus or discount selection
+	RechargeBonusNotice           string                      `json:"recharge_bonus_notice"`  // campaign Markdown display text
+	RechargeBonusEndsAt           string                      `json:"recharge_bonus_ends_at"` // RFC3339 deadline, empty is ongoing
 	// CNY per subscription USD.
 	SubscriptionUSDToCNYRate float64 `json:"subscription_usd_to_cny_rate"`
 	// legacy recharge percentage rate.
@@ -206,6 +210,7 @@ type PublicOrderResult struct {
 	ID             int64   `json:"id"`           // local payment order identity
 	OutTradeNo     string  `json:"out_trade_no"` // exact merchant order number
 	Amount         float64 `json:"amount"`       // credited points or plan price
+	BonusAmount    float64 `json:"bonus_amount"` // free credit included in Amount
 	PayAmount      float64 `json:"pay_amount"`   // gateway amount including fees
 	FeeRate        float64 `json:"fee_rate"`     // applied percentage fee rate
 	FeeFixed       float64 `json:"fee_fixed"`    // fixed gateway currency fee
@@ -277,12 +282,13 @@ type PaymentOrderResult struct {
 	// AmountCurrency labels subscription Amount; balance quantities use the
 	// site's configurable unit and therefore omit this monetary currency field.
 	AmountCurrency string  `json:"amount_currency,omitempty"`
-	ID             int64   `json:"id"`         // local payment order identity
-	UserID         int64   `json:"user_id"`    // owning buyer numeric identity
-	Amount         float64 `json:"amount"`     // credited points or plan price
-	PayAmount      float64 `json:"pay_amount"` // gateway amount including fees
-	FeeRate        float64 `json:"fee_rate"`   // applied percentage fee rate
-	FeeFixed       float64 `json:"fee_fixed"`  // fixed gateway currency fee
+	ID             int64   `json:"id"`           // local payment order identity
+	UserID         int64   `json:"user_id"`      // owning buyer numeric identity
+	Amount         float64 `json:"amount"`       // credited points or plan price
+	BonusAmount    float64 `json:"bonus_amount"` // free credit included in Amount
+	PayAmount      float64 `json:"pay_amount"`   // gateway amount including fees
+	FeeRate        float64 `json:"fee_rate"`     // applied percentage fee rate
+	FeeFixed       float64 `json:"fee_fixed"`    // fixed gateway currency fee
 	// percentage component fee amount.
 	FeeRateAmount float64   `json:"fee_rate_amount"`
 	FeeAmount     float64   `json:"fee_amount"`   // total gateway currency fees
@@ -432,6 +438,10 @@ func (h *PaymentHandler) GetCheckoutInfo(c *gin.Context) {
 		GlobalMin:                        limitsResp.GlobalMin,
 		GlobalMax:                        limitsResp.GlobalMax,
 		Plans:                            planList,
+		RechargeBonusTiers:               cfg.RechargeBonusTiers,
+		RechargeBonusMode:                cfg.RechargeBonusMode,
+		RechargeBonusNotice:              cfg.RechargeBonusNotice,
+		RechargeBonusEndsAt:              cfg.RechargeBonusEndsAt,
 		BalanceDisabled:                  cfg.BalanceDisabled,
 		BalanceRechargeMultiplier:        rates.Effective,
 		DefaultBalanceRechargeMultiplier: rates.Default,
@@ -758,6 +768,7 @@ func UserBuildPublicOrderResult(order *payment.Order) PublicOrderResult {
 		ID:                  order.ID,
 		OutTradeNo:          order.OutTradeNo,
 		Amount:              order.Amount,
+		BonusAmount:         order.BonusAmount,
 		PayAmount:           order.PayAmount,
 		FeeRate:             order.FeeRate,
 		FeeFixed:            order.FeeFixed,
@@ -903,6 +914,7 @@ func UserSanitizePaymentOrderForResponse(order *payment.Order) *PaymentOrderResu
 		ID:                  order.ID,
 		UserID:              order.UserID,
 		Amount:              order.Amount,
+		BonusAmount:         order.BonusAmount,
 		PayAmount:           order.PayAmount,
 		FeeRate:             order.FeeRate,
 		FeeFixed:            order.FeeFixed,

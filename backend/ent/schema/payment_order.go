@@ -54,12 +54,17 @@ func (PaymentOrder) Fields() []ent.Field {
 			Nillable().
 			SchemaType(map[string]string{dialect.Postgres: "text"}),
 
-		// amount is the balance credit after the configured recharge multiplier,
-		// or the subscription plan price. pay_amount stores the channel charge after
+		// amount is balance credit after the recharge multiplier and campaign
+		// benefits, or the subscription plan price. pay_amount stores the charge after
 		// fees and any subscription currency conversion, so the amounts can differ.
 		// Entitlement amount snapshot.
 		field.Float("amount").
 			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}),
+		// Free credit is included in amount and excluded from the paid rebate base.
+		// Historical orders default to zero so their original settlement remains unchanged.
+		field.Float("bonus_amount").
+			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}).
+			Default(0),
 		// Channel payment amount.
 		field.Float("pay_amount").
 			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}),

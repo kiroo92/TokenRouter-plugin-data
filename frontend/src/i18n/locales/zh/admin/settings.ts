@@ -924,6 +924,20 @@ export default {
       minAmount: '最低金额',
       maxAmount: '最高金额',
       dailyLimit: '每日限额',
+      rechargeBonusTitle: '充值阶梯优惠',
+      rechargeBonusHint:
+        '按单笔充值金额匹配最高档位，支持最多 20 档。金额使用支付渠道币种，手续费在优惠后计算，订阅不参与。',
+      rechargeBonusMode: '优惠方式',
+      rechargeBonusModeBonus: '赠送额度',
+      rechargeBonusModeDiscount: '实付折扣',
+      rechargeBonusEmpty: '未配置档位，充值优惠未启用',
+      rechargeBonusAdd: '添加档位',
+      rechargeBonusMin: '起始充值金额',
+      rechargeBonusPercent: '优惠比例（%）',
+      rechargeBonusEndsAt: '到期时间',
+      rechargeBonusEndsAtHint:
+        '按当前浏览器时区填写。留空则持续生效，到期后新订单不再享受优惠。清空全部档位可停用活动。',
+      rechargeBonusNotice: '活动说明（支持 Markdown）',
       balanceRechargeMultiplier: '余额充值倍率',
       balanceRechargeMultiplierHint:
         '按充值金额的数值计算到账 {unitName}，此倍率适用于所有支付币种。',

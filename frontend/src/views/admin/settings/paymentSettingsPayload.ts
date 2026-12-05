@@ -24,6 +24,10 @@ export function buildPaymentSettingsPayload(
     | 'payment_order_timeout_minutes'
     | 'payment_balance_disabled'
     | 'payment_balance_recharge_multiplier'
+    | 'payment_recharge_bonus_tiers'
+    | 'payment_recharge_bonus_mode'
+    | 'payment_recharge_bonus_notice'
+    | 'payment_recharge_bonus_ends_at'
     | 'payment_subscription_usd_to_cny_rate'
     | 'payment_recharge_fee_rate'
     | 'payment_method_fees'
@@ -47,6 +51,10 @@ export function buildPaymentSettingsPayload(
   | 'payment_order_timeout_minutes'
   | 'payment_balance_disabled'
   | 'payment_balance_recharge_multiplier'
+  | 'payment_recharge_bonus_tiers'
+  | 'payment_recharge_bonus_mode'
+  | 'payment_recharge_bonus_notice'
+  | 'payment_recharge_bonus_ends_at'
   | 'payment_subscription_usd_to_cny_rate'
   | 'payment_recharge_fee_rate'
   | 'payment_method_fees'
@@ -78,6 +86,10 @@ export function buildPaymentSettingsPayload(
     payment_balance_disabled: form.payment_balance_disabled,
 
     payment_balance_recharge_multiplier: Number(form.payment_balance_recharge_multiplier) || 1,
+    payment_recharge_bonus_tiers: form.payment_recharge_bonus_tiers,
+    payment_recharge_bonus_mode: form.payment_recharge_bonus_mode,
+    payment_recharge_bonus_notice: form.payment_recharge_bonus_notice,
+    payment_recharge_bonus_ends_at: form.payment_recharge_bonus_ends_at,
 
     payment_subscription_usd_to_cny_rate: Number(form.payment_subscription_usd_to_cny_rate) || 0,
 

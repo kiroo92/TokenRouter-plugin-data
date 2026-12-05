@@ -25,6 +25,7 @@
     </SettingsSection>
 
     <template v-if="form.payment_enabled">
+      <RechargeBonusSettings :form="form" />
       <SettingsSection>
         <div class="grid gap-4 sm:grid-cols-3">
           <div>
@@ -525,6 +526,7 @@
 
 <script setup lang="ts">
 import { toRef } from 'vue'
+import RechargeBonusSettings from './RechargeBonusSettings.vue'
 import Collapse from '@/components/common/Collapse.vue'
 import SettingRow from '@/components/common/settings/SettingRow.vue'
 import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'

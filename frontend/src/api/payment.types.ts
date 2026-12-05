@@ -46,6 +46,15 @@ export type PaymentType =
 // OrderType distinguishes a wallet recharge from a subscription plan purchase.
 export type OrderType = 'balance' | 'subscription'
 
+/** RechargeBonusTier describes a threshold in payment currency and its benefit percentage. */
+export interface RechargeBonusTier {
+  min_amount: number // Minimum original purchase amount.
+  bonus_percent: number // Bonus or discount percentage.
+}
+
+/** RechargeBonusMode selects extra credit or a reduced payment principal. */
+export type RechargeBonusMode = 'bonus' | 'discount'
+
 // PaymentConfig describes payment availability, limits, fees, and public checkout
 // credentials.
 export interface PaymentConfig {
@@ -57,6 +66,10 @@ export interface PaymentConfig {
   order_timeout_minutes: number // Order timeout minutes.
   balance_disabled: boolean // Wallet recharge disabled.
   balance_recharge_multiplier: number // Balance recharge multiplier.
+  recharge_bonus_tiers?: RechargeBonusTier[] // Ordered recharge benefit thresholds.
+  recharge_bonus_mode?: RechargeBonusMode // Campaign benefit calculation mode.
+  recharge_bonus_notice?: string // Campaign Markdown display text.
+  recharge_bonus_ends_at?: string // RFC3339 deadline; empty means ongoing.
   subscription_usd_to_cny_rate: number // Subscription USD to CNY rate.
   recharge_fee_rate: number // Recharge fee rate.
   method_fees: Record<string, MethodFeeConfig> // Per-method payment fees.
@@ -110,6 +123,10 @@ export interface CheckoutInfoResponse {
   plans: SubscriptionPlan[] // Purchasable subscription plans.
   balance_disabled: boolean // Wallet recharge disabled.
   balance_recharge_multiplier: number // Effective balance recharge rate.
+  recharge_bonus_tiers?: RechargeBonusTier[] // Ordered recharge benefit thresholds.
+  recharge_bonus_mode?: RechargeBonusMode // Campaign benefit calculation mode.
+  recharge_bonus_notice?: string // Campaign Markdown display text.
+  recharge_bonus_ends_at?: string // RFC3339 deadline; empty means ongoing.
   // CNY conversion rate per USD; zero disables conversion and charges the plan price
   // directly.
   subscription_usd_to_cny_rate: number // Subscription USD to CNY rate.
@@ -135,6 +152,7 @@ export interface PaymentOrder {
   // this field because the site settings define their display unit.
   amount_currency?: string // Subscription price currency.
   pay_amount: number // Provider charge amount.
+  bonus_amount?: number // Free credit included in amount.
   currency?: string // Payment currency code.
   fee_rate: number // Proportional payment fee.
   fee_fixed: number // Fixed payment fee.
@@ -318,6 +336,7 @@ export interface CreateOrderResult {
   country_code?: string // Payment country code.
   payment_env?: string // Provider payment environment.
   pay_amount: number // Provider charge amount.
+  bonus_amount?: number // Free credit included in amount.
   fee_rate: number // Proportional payment fee.
   fee_fixed: number // Fixed payment fee.
   fee_rate_amount: number // Calculated proportional fee.

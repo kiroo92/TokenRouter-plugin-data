@@ -69,8 +69,9 @@ type AdminPaymentOrderResult struct {
 	// credited points or plan price.
 	Amount float64 `json:"amount"`
 	// gateway amount including fees.
-	PayAmount float64 `json:"pay_amount"`
-	FeeRate   float64 `json:"fee_rate"` // applied percentage fee rate.
+	BonusAmount float64 `json:"bonus_amount"` // free credit included in Amount
+	PayAmount   float64 `json:"pay_amount"`
+	FeeRate     float64 `json:"fee_rate"` // applied percentage fee rate.
 	// fixed gateway currency fee.
 	FeeFixed float64 `json:"fee_fixed"`
 	// percentage component fee amount.
@@ -449,6 +450,7 @@ func AdminSanitizeAdminPaymentOrderForResponse(order *payment.Order) *AdminPayme
 		UserName:             order.UserName,
 		UserNotes:            order.UserNotes,
 		Amount:               order.Amount,
+		BonusAmount:          order.BonusAmount,
 		PayAmount:            order.PayAmount,
 		FeeRate:              order.FeeRate,
 		FeeFixed:             order.FeeFixed,

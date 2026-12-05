@@ -348,6 +348,8 @@ Grok 的启动配置分为 `provider.grok` 和 `scheduling.grok_free_quota`。`p
 
 支付配置只在 `payment.ConfigService` 实现，实例读取和批量用量查询在 `payment/postgres`，provider factory、加密键和 `payment.resume_signing_key` 由 app 提供。热刷新整体读取失败时保留旧的注册表；首次读取失败时允许之后重试。配置键、缺省值、旧的密文和续接回退密钥都保持兼容；订阅套餐通过 billing 读取。
 
+充值阶梯沿用 Sub2API 的 `RECHARGE_BONUS_TIERS`、`RECHARGE_BONUS_MODE`、`RECHARGE_BONUS_NOTICE` 设置，另有可选截止时间 `RECHARGE_BONUS_ENDS_AT`。未配置档位时没有优惠，未配置模式时使用 `bonus`。管理员单独更新档位或模式时，会读取另一个已保存值交叉校验；空数组清空档位，空字符串清除说明或截止时间，省略字段保留原值。规则与金额快照见[充值阶梯优惠](../domains/payments_and_entitlements.md#recharge_bonus_tiers)。
+
 备份的 Options 只接收数据库名、本地根目录、时钟、日志和加密配置标记，完整的连接凭据只传给归档的技术适配层；S3 凭据按运行时设置读取。
 
 ## 前端变量

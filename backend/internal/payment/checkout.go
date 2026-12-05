@@ -40,7 +40,9 @@ import (
 // visible method before reading current configuration.
 //
 // Credited entitlement and limit principal are calculated separately. Personal
-// recharge terms override global settings only for new balance orders.
+// recharge terms override global settings only for new balance orders. Tier
+// benefits apply after this selection; fees use discounted principal, while
+// credit and its free portion are saved together at the captured checkout time.
 // Subscription currency conversion precedes fees, and a selected currency
 // difference recalculates gateway charge after instance selection. Stripe
 // retains validated billing information; other providers discard it.
@@ -82,6 +84,8 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	if s.runtime.RememberLocale != nil {
 		s.runtime.RememberLocale(ctx, req.UserID, user.Email, req.Locale)
 	}
+	checkoutTime := s.runtime.Now()
+	multiplier := DefaultBalanceRechargeMultiplier
 	orderAmount := req.Amount
 	limitAmount := req.Amount
 	if plan != nil {
@@ -92,7 +96,8 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 		if err != nil {
 			return nil, err
 		}
-		orderAmount = CalculateCreditedBalance(req.Amount, rates.Effective)
+		multiplier = rates.Effective
+		orderAmount = CalculateCreditedBalance(req.Amount, multiplier)
 		// Validate the rounded entitlement before creating an external payment;
 		// zero or oversized credits cannot be delivered by the redemption wallet.
 		if !IsValidCreditedBalance(orderAmount) {
@@ -107,11 +112,18 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 			return nil, err
 		}
 	}
+	quote := RechargeBonusQuote{PayBase: limitAmount, Credited: orderAmount}
+	if req.OrderType == OrderTypeBalance {
+		if err := ValidateCreateOrderAmountCurrency(limitAmount, methodCurrency); err != nil {
+			return nil, err
+		}
+		quote = QuoteRechargeBonus(cfg, limitAmount, multiplier, methodCurrency, checkoutTime)
+	}
 	// Compute subscription gateway currency before fees while retaining
 	// plan/credited Amount separately. The selector sees fee-bearing gateway
 	// money, and draft daily limits still receive the original purchase
 	// principal.
-	feeBreakdown, payAmountStr, payAmount, err := CalculateCreateOrderPayAmountForOrderType(limitAmount, methodFee, methodCurrency, req.OrderType, cfg.SubscriptionUSDToCNYRate)
+	feeBreakdown, payAmountStr, payAmount, err := CalculateCreateOrderPayAmountForOrderType(quote.PayBase, methodFee, methodCurrency, req.OrderType, cfg.SubscriptionUSDToCNYRate)
 	if err != nil {
 		return nil, err
 	}
@@ -130,10 +142,20 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	// observation. Recalculate converted base and fees for that winner before
 	// amount validation and persistence, retaining the selected account.
 	if selectedCurrency != methodCurrency {
-		feeBreakdown, payAmountStr, payAmount, err = CalculateCreateOrderPayAmountForOrderType(limitAmount, methodFee, selectedCurrency, req.OrderType, cfg.SubscriptionUSDToCNYRate)
+		if req.OrderType == OrderTypeBalance {
+			if err := ValidateCreateOrderAmountCurrency(limitAmount, selectedCurrency); err != nil {
+				return nil, err
+			}
+			quote = QuoteRechargeBonus(cfg, limitAmount, multiplier, selectedCurrency, checkoutTime)
+		}
+		feeBreakdown, payAmountStr, payAmount, err = CalculateCreateOrderPayAmountForOrderType(quote.PayBase, methodFee, selectedCurrency, req.OrderType, cfg.SubscriptionUSDToCNYRate)
 		if err != nil {
 			return nil, err
 		}
+	}
+	orderAmount = quote.Credited
+	if req.OrderType == OrderTypeBalance && !IsValidCreditedBalance(orderAmount) {
+		return nil, infraerrors.BadRequest("INVALID_CREDITED_AMOUNT", "credited balance must be at least 0.01 and less than 1000000000000")
 	}
 	if err := ValidateSelectedCreateOrderAmountCurrency(payAmountStr, sel); err != nil {
 		return nil, err
@@ -154,12 +176,16 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 		return nil, err
 	}
 	if oauthResp != nil {
+		oauthResp.Amount = orderAmount
+		oauthResp.BonusAmount = quote.Bonus
 		return oauthResp, nil
 	}
 	// Commit the validated local draft before external initiation so callbacks
 	// can find its merchant number. OAuth-required output has already returned
 	// and leaves no order created on that path.
-	order, err := s.CreateOrderInTx(ctx, req, user, plan, cfg, orderAmount, limitAmount, feeBreakdown, sel)
+	draft := BuildCheckoutDraft(req, user, plan, cfg, orderAmount, limitAmount, feeBreakdown, sel)
+	draft.Order.BonusAmount = quote.Bonus
+	order, err := s.store.CreateCheckout(ctx, draft)
 	if err != nil {
 		return nil, err
 	}
@@ -903,6 +929,7 @@ func BuildCreateOrderResponse(order *Order, req CreateOrderRequest, payAmount fl
 		OrderID:        order.ID,
 		Amount:         order.Amount,
 		AmountCurrency: PaymentOrderAmountCurrency(order),
+		BonusAmount:    order.BonusAmount,
 		PayAmount:      payAmount,
 		FeeRate:        order.FeeRate,
 		FeeFixed:       order.FeeFixed,

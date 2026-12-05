@@ -99,7 +99,7 @@ type CheckoutRuntime struct {
 	// is omitted.
 	Observe func(context.Context) func()
 	Error   func(string, ...any) // checkout failure logger
-	Now     func() time.Time     // cancel-limit observation clock
+	Now     func() time.Time     // cancellation and campaign observation clock
 }
 
 // Checkout validates purchase inputs and coordinates local order and provider

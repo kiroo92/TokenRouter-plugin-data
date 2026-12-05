@@ -2663,6 +2663,32 @@ describe('admin SettingsView payment visible method controls', () => {
     })
   })
 
+  // A nonstandard tier is edited through the shared payment settings draft.
+  // Saving preserves mode, deadline and rows; removing the final row sends an explicit empty array.
+  it('saves configurable recharge tiers and clears the campaign', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await openPaymentTab(wrapper)
+    await wrapper.get('[data-testid="recharge-bonus-tiers-add"]').trigger('click')
+    await wrapper.get('#recharge-tier-min-0').setValue(37)
+    await wrapper.get('#recharge-tier-percent-0').setValue(12.5)
+    await wrapper.get('#recharge-bonus-mode').setValue('discount')
+    await wrapper.get('#recharge-bonus-end').setValue('2027-11-12T23:59')
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payment_recharge_bonus_tiers: [{ min_amount: 37, bonus_percent: 12.5 }],
+        payment_recharge_bonus_mode: 'discount',
+        payment_recharge_bonus_ends_at: new Date('2027-11-12T23:59').toISOString(),
+      }),
+    )
+    await wrapper.get('[data-testid="recharge-bonus-tiers-remove-0"]').trigger('click')
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ payment_recharge_bonus_tiers: [] }),
+    )
+  })
+
   // The payment help image field uses the shared image upload component. Its
   // props receive the translated upload and remove labels alongside the expected
   // placeholder.

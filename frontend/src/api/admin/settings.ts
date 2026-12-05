@@ -1,3 +1,4 @@
+import type { RechargeBonusTier, RechargeBonusMode } from '@/api/payment.types'
 import type { LocalizedUpdate } from '@/i18n/content'
 import { apiClient } from '../client'
 import type { CreativeOperation } from '../creative'
@@ -932,6 +933,10 @@ export interface SystemSettings {
   payment_enabled_types: string[] // Payment enabled types.
   payment_balance_disabled: boolean // Payment balance disabled.
   payment_balance_recharge_multiplier: number // Payment balance recharge multiplier.
+  payment_recharge_bonus_tiers: RechargeBonusTier[] // Ordered campaign threshold collection.
+  payment_recharge_bonus_mode: RechargeBonusMode // Bonus or discount selection.
+  payment_recharge_bonus_notice: string // Campaign Markdown display text.
+  payment_recharge_bonus_ends_at: string // RFC3339 deadline; empty means ongoing.
   payment_subscription_usd_to_cny_rate: number // Payment subscription USD to cny rate.
   payment_recharge_fee_rate: number // Payment recharge fee rate.
   payment_method_fees: Record<string, PaymentMethodFeeConfig> // Payment method fees.
@@ -1276,6 +1281,10 @@ export interface UpdateSettingsRequest {
   payment_enabled_types?: string[] // Payment enabled types.
   payment_balance_disabled?: boolean // Payment balance disabled.
   payment_balance_recharge_multiplier?: number // Payment balance recharge multiplier.
+  payment_recharge_bonus_tiers?: RechargeBonusTier[] // Ordered campaign threshold collection.
+  payment_recharge_bonus_mode?: RechargeBonusMode // Bonus or discount selection.
+  payment_recharge_bonus_notice?: string // Campaign Markdown display text.
+  payment_recharge_bonus_ends_at?: string // RFC3339 deadline; empty means ongoing.
   payment_subscription_usd_to_cny_rate?: number // Payment subscription USD to cny rate.
   payment_recharge_fee_rate?: number // Payment recharge fee rate.
   payment_method_fees?: Record<string, PaymentMethodFeeConfig> // Payment method fees.

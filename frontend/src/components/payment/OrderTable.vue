@@ -46,6 +46,13 @@
             )
           }}: {{ formatOrderAmount(row.amount, row) }}
         </div>
+        <div
+          v-if="row.order_type === 'balance' && (row.bonus_amount || 0) > 0"
+          class="text-xs text-gray-500 dark:text-dark-400"
+        >
+          {{ t('payment.rechargeBonusIncluded') }}:
+          {{ formatBalanceAmount(row.bonus_amount, { fractionDigits: 2 }) }}
+        </div>
       </div>
     </template>
     <template #cell-payment_type="{ value }">

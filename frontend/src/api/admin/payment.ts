@@ -1,6 +1,8 @@
 import { apiClient } from '../client'
 import type {
   DashboardStats,
+  RechargeBonusTier,
+  RechargeBonusMode,
   PaymentOrder,
   PaymentChannel,
   SubscriptionPlan,
@@ -30,6 +32,10 @@ export interface AdminPaymentConfig {
   enabled_payment_types: string[] // Enabled payment types.
   balance_disabled: boolean // Configured balance disabled.
   balance_recharge_multiplier: number // Balance recharge multiplier.
+  recharge_bonus_tiers?: RechargeBonusTier[] // Ordered recharge benefit thresholds.
+  recharge_bonus_mode?: RechargeBonusMode // Campaign benefit calculation mode.
+  recharge_bonus_notice?: string // Campaign Markdown display text.
+  recharge_bonus_ends_at?: string // RFC3339 deadline; empty means ongoing.
   subscription_usd_to_cny_rate: number // Subscription USD to cny rate.
   recharge_fee_rate: number // Recharge fee rate.
   load_balance_strategy: string // Load balance strategy.
@@ -53,6 +59,10 @@ export interface UpdatePaymentConfigRequest {
   enabled_payment_types?: string[] // Enabled payment types.
   balance_disabled?: boolean // Requested balance disabled.
   balance_recharge_multiplier?: number // Balance recharge multiplier.
+  recharge_bonus_tiers?: RechargeBonusTier[] // Ordered recharge benefit thresholds.
+  recharge_bonus_mode?: RechargeBonusMode // Campaign benefit calculation mode.
+  recharge_bonus_notice?: string // Campaign Markdown display text.
+  recharge_bonus_ends_at?: string // RFC3339 deadline; empty means ongoing.
   subscription_usd_to_cny_rate?: number // Subscription USD to cny rate.
   recharge_fee_rate?: number // Recharge fee rate.
   load_balance_strategy?: string // Load balance strategy.

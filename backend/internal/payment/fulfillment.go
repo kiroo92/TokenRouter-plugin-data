@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
@@ -964,11 +966,22 @@ func (s *Fulfillment) ApplyAffiliateRebateForOrder(ctx context.Context, o *Order
 // AffiliateRebateBasePoints returns the purchased reasoning-point base or zero
 // when the order helper rejects it. OrderPurchasedReasoningPoints uses its
 // stored balance amount or selected positive finite quota according to
-// purchase type.
+// purchase type. Balance orders subtract saved free credit before rebate accrual;
+// subscription quota bases retain their existing interpretation.
+//
+// A zero bonus on historical orders keeps their original base. Decimal subtraction
+// rounds purchased units to two places and clamps an oversized bonus to zero.
+// Only the order snapshot participates, so later campaign or multiplier changes
+// cannot turn its free units into a commission-bearing purchase.
 func AffiliateRebateBasePoints(o *Order) float64 {
 	points, ok := OrderPurchasedReasoningPoints(o)
 	if !ok {
 		return 0
+	}
+	if o.OrderType == OrderTypeBalance && o.BonusAmount > 0 {
+		// Campaign credit is free and must not earn a second reward through
+		// affiliate rebates; use the saved bonus even after campaign settings change.
+		return math.Max(0, decimal.NewFromFloat(points).Sub(decimal.NewFromFloat(o.BonusAmount)).Round(2).InexactFloat64())
 	}
 	return points
 }

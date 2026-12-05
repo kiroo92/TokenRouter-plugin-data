@@ -13,8 +13,8 @@ import "time"
 // CreateOrderRequest supplies buyer, product, channel, and client context for checkout.
 type CreateOrderRequest struct {
 	UserID int64 // checkout buyer identity
-	// Amount supplies the balance payment base before fees and the
-	// recharge multiplier. Subscription checkout takes the selected plan
+	// Amount supplies the original balance principal before campaign benefits,
+	// fees and the recharge multiplier. Subscription checkout takes the selected plan
 	// price instead, so this request field is not its authoritative price.
 	Amount          float64 // requested payment base
 	PaymentType     string  // selected payment method
@@ -51,9 +51,10 @@ type CreateOrderResponse struct {
 	// quantities and pre-creation authorization responses leave this field absent.
 	AmountCurrency string `json:"amount_currency,omitempty"`
 	// Amount is the created order's entitlement amount in the ordinary
-	// response. The pre-creation WeChat OAuth response instead returns
-	// the checkout base supplied to that authorization step.
+	// response. The pre-creation WeChat OAuth response carries the current
+	// credit preview; resumed checkout revalidates campaign and account terms.
 	Amount        float64                 `json:"amount"`                   // returned entitlement or base
+	BonusAmount   float64                 `json:"bonus_amount"`             // free credit included in Amount
 	PayAmount     float64                 `json:"pay_amount"`               // channel amount including fees
 	FeeRate       float64                 `json:"fee_rate"`                 // supplied fee percentage
 	FeeFixed      float64                 `json:"fee_fixed"`                // calculated fixed fee

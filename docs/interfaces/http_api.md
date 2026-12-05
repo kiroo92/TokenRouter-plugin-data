@@ -135,6 +135,12 @@ Markdown 正文需要 JWT，并且菜单可见；管理员页面只对管理员�
 
 创建订单的 `order_type` 省略或空串表示 `balance`，其他有效值只有 `subscription`。未知值返回 `INVALID_CHECKOUT_ORDER_TYPE`。余额到账金额舍入后为零、非有限值或达到 1 万亿时，返回 `INVALID_CREDITED_AMOUNT`；两类错误均在订单保存和渠道支付创建之前返回 HTTP 400。
 
+### 充值阶梯配置
+
+`GET /api/v1/payment/checkout-info` 同时返回 `recharge_bonus_tiers`、`recharge_bonus_mode`、`recharge_bonus_notice` 和 `recharge_bonus_ends_at`。档位包含 `min_amount` 和 `bonus_percent`；模式为 `bonus` 或 `discount`，未配置档位返回空数组，未设置截止时间返回空字符串。
+
+支付专用设置接口使用同名字段；综合设置 `GET/PUT /api/v1/admin/settings` 使用 `payment_recharge_bonus_*` 前缀。写入省略字段时保留原值，空数组停用档位，空字符串清除说明或截止时间。截止时间要求带时区的 RFC3339 格式。新建和查询订单的 `bonus_amount` 是已包含在 `amount` 中的赠送额度，不应再次加到到账金额上。计算和快照规则见[充值阶梯优惠](../domains/payments_and_entitlements.md#recharge_bonus_tiers)。
+
 <a id="payment_admin_recovery"></a>
 ## 支付管理恢复
 

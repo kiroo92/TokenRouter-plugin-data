@@ -28,6 +28,7 @@ func OrderFromEntity(v *dbent.PaymentOrder) *payment.Order {
 		UserName:             v.UserName,
 		UserNotes:            v.UserNotes,
 		Amount:               v.Amount,
+		BonusAmount:          v.BonusAmount,
 		PayAmount:            v.PayAmount,
 		FeeRate:              v.FeeRate,
 		FeeFixed:             v.FeeFixed,

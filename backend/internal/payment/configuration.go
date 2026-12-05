@@ -17,8 +17,8 @@ import (
 // configuration and prepares partial updates.
 // Payment settings use string persistence while checkout consumes booleans,
 // numeric defaults, normalized methods and fee maps. Ordinary reads recognize
-// literal true and retain successfully parsed numeric values, while only
-// multiplier, conversion rate and fee operations apply their own
+// literal true and retain successfully parsed numeric values, while multiplier,
+// conversion rate, fee and recharge campaign operations apply their own
 // validation/normalization. Localized display settings are resolved before
 // parsing, and the mobile Alipay precreate flag has a separate environment
 // override.
@@ -117,7 +117,11 @@ type PaymentConfig struct {
 	// balance purchase disable flag.
 	BalanceDisabled bool `json:"balance_disabled"`
 	// credited points per principal.
-	BalanceRechargeMultiplier float64 `json:"balance_recharge_multiplier"`
+	BalanceRechargeMultiplier float64             `json:"balance_recharge_multiplier"`
+	RechargeBonusTiers        []RechargeBonusTier `json:"recharge_bonus_tiers"`   // ordered recharge benefit thresholds
+	RechargeBonusMode         string              `json:"recharge_bonus_mode"`    // bonus or discount mode
+	RechargeBonusNotice       string              `json:"recharge_bonus_notice"`  // checkout campaign Markdown notice
+	RechargeBonusEndsAt       string              `json:"recharge_bonus_ends_at"` // RFC3339 deadline, empty is ongoing
 	// CNY per subscription USD.
 	SubscriptionUSDToCNYRate float64 `json:"subscription_usd_to_cny_rate"`
 	// legacy fee percentage points.
@@ -200,6 +204,13 @@ type UpdatePaymentConfigRequest struct {
 	// multiplier into zero text, whose later normalization selects the default
 	// multiplier.
 	BalanceRechargeMultiplier *float64 `json:"balance_recharge_multiplier"`
+	// RechargeBonusTiers, RechargeBonusMode, RechargeBonusNotice and RechargeBonusEndsAt
+	// retain stored values when nil. Empty tiers disable benefits; empty notice
+	// and deadline remove their corresponding display text and expiration constraint.
+	RechargeBonusTiers  *[]RechargeBonusTier `json:"recharge_bonus_tiers"`   // replacement campaign tier collection
+	RechargeBonusMode   *string              `json:"recharge_bonus_mode"`    // requested campaign calculation mode
+	RechargeBonusNotice *string              `json:"recharge_bonus_notice"`  // replacement campaign Markdown notice
+	RechargeBonusEndsAt *string              `json:"recharge_bonus_ends_at"` // requested RFC3339 campaign deadline
 	// SubscriptionUSDToCNYRate is omitted when nil and otherwise must be finite
 	// nonnegative. Zero clears text to disable conversion; positive values retain
 	// full float precision.
@@ -433,6 +444,7 @@ func (s *ConfigService) GetPaymentConfig(ctx context.Context) (*PaymentConfig, e
 	keys := []string{
 		SettingPaymentEnabled, SettingMinRechargeAmount, SettingMaxRechargeAmount,
 		SettingDailyRechargeLimit, SettingOrderTimeoutMinutes, SettingMaxPendingOrders,
+		SettingRechargeBonusTiers, SettingRechargeBonusMode, SettingRechargeBonusNotice, SettingRechargeBonusEndsAt,
 		SettingEnabledPaymentTypes, SettingBalancePayDisabled, SettingBalanceRechargeMult, SettingSubscriptionUSDToCNYRate, SettingRechargeFeeRate, SettingPaymentMethodFees, SettingLoadBalanceStrategy,
 		SettingProductNamePrefix, SettingProductNameSuffix,
 		SettingHelpImageURL, SettingHelpText,
@@ -473,7 +485,12 @@ func (s *ConfigService) GetPaymentConfig(ctx context.Context) (*PaymentConfig, e
 // list, so their helper calculations remain separate from basic configuration
 // decoding.
 func (s *ConfigService) ConfigParsePaymentConfig(vals map[string]string) *PaymentConfig {
+	mode, _ := NormalizeRechargeBonusMode(vals[SettingRechargeBonusMode])
 	cfg := &PaymentConfig{
+		RechargeBonusTiers:        ParseRechargeBonusTiers(vals[SettingRechargeBonusTiers]),
+		RechargeBonusMode:         mode,
+		RechargeBonusNotice:       vals[SettingRechargeBonusNotice],
+		RechargeBonusEndsAt:       vals[SettingRechargeBonusEndsAt],
 		Enabled:                   vals[SettingPaymentEnabled] == "true",
 		MinAmount:                 ConfigPcParseFloat(vals[SettingMinRechargeAmount], 1),
 		MaxAmount:                 ConfigPcParseFloat(vals[SettingMaxRechargeAmount], 0),
@@ -702,9 +719,18 @@ func (cfg *PaymentConfig) EffectiveMethodFee(method string) FeeConfig {
 // UpdatePaymentConfig validates/builds supplied setting values and delegates
 // one partial SetMultiple write. Omitted fields are absent from that map,
 // while supplied clearing/false values follow their formatter rules;
-// repository errors remain visible.
+// repository errors remain visible. Tier or mode updates read their saved pair
+// first so partial updates cannot bypass the discount percentage ceiling.
 func (s *ConfigService) UpdatePaymentConfig(ctx context.Context, req UpdatePaymentConfigRequest) error {
-	values, err := PreparePaymentConfig(req)
+	stored := map[string]string{}
+	if req.RechargeBonusTiers != nil || req.RechargeBonusMode != nil {
+		var err error
+		stored, err = s.settingRepo.GetMultiple(ctx, []string{SettingRechargeBonusTiers, SettingRechargeBonusMode})
+		if err != nil {
+			return err
+		}
+	}
+	values, err := PreparePaymentConfig(req, stored)
 	if err != nil {
 		return err
 	}
@@ -712,18 +738,20 @@ func (s *ConfigService) UpdatePaymentConfig(ctx context.Context, req UpdatePayme
 }
 
 // PreparePaymentConfig validates selected numeric/fee inputs and builds a new
-// partial string-setting map without persistence. Nil pointers/maps/slices
-// omit their keys, while supplied zero/false/empty inputs take their
+// partial string-setting map without persistence. Stored campaign values are
+// required for mode-only or tier-only cross-validation before any writes occur.
+// Nil pointers/maps/slices omit their keys, while supplied zero/false/empty inputs take their
 // corresponding formatting path.
 //
 // Multiplier must be finite positive, subscription rate finite nonnegative,
 // and legacy fee finite within zero through one hundred with exact two-decimal
-// scaling. Method overrides use their separate tolerance validator. Other
-// numeric/text fields receive no equivalent broad validation here:
+// scaling. Method overrides use their separate tolerance validator. Campaign
+// updates validate unique tiers, mode limits, notice length and timezone-bearing
+// deadlines together. Remaining numeric/text fields have no broad validation here:
 // positive-only helpers can clear values to parser defaults or serialize
 // successfully supplied nonfinite text. Standalone settings service and
 // combined settings participant share this prepared map for their later write.
-func PreparePaymentConfig(req UpdatePaymentConfigRequest) (map[string]string, error) {
+func PreparePaymentConfig(req UpdatePaymentConfigRequest, stored map[string]string) (map[string]string, error) {
 	if req.BalanceRechargeMultiplier != nil {
 		if math.IsNaN(*req.BalanceRechargeMultiplier) || math.IsInf(*req.BalanceRechargeMultiplier, 0) || *req.BalanceRechargeMultiplier <= 0 {
 			return nil, infraerrors.BadRequest("INVALID_BALANCE_RECHARGE_MULTIPLIER", "balance recharge multiplier must be greater than 0")
@@ -752,7 +780,10 @@ func PreparePaymentConfig(req UpdatePaymentConfigRequest) (map[string]string, er
 			return nil, err
 		}
 	}
-	m := make(map[string]string)
+	m, err := prepareRechargeBonusSettings(req, stored)
+	if err != nil {
+		return nil, err
+	}
 	if req.Enabled != nil {
 		m[SettingPaymentEnabled] = ConfigFormatBoolOrEmpty(req.Enabled)
 	}

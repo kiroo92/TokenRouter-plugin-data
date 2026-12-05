@@ -989,6 +989,20 @@ export default {
       minAmount: 'Minimum Amount',
       maxAmount: 'Maximum Amount',
       dailyLimit: 'Daily Limit',
+      rechargeBonusTitle: 'Tiered recharge offers',
+      rechargeBonusHint:
+        'The highest threshold reached by a single recharge applies, with up to 20 tiers. Amounts use the payment currency. Fees follow the offer calculation; subscriptions are excluded.',
+      rechargeBonusMode: 'Offer type',
+      rechargeBonusModeBonus: 'Extra credit',
+      rechargeBonusModeDiscount: 'Payment discount',
+      rechargeBonusEmpty: 'No tiers configured. Recharge offers are disabled.',
+      rechargeBonusAdd: 'Add tier',
+      rechargeBonusMin: 'Minimum recharge amount',
+      rechargeBonusPercent: 'Offer percentage (%)',
+      rechargeBonusEndsAt: 'Expiration time',
+      rechargeBonusEndsAtHint:
+        'Use your browser timezone. Leave empty for an ongoing offer. New orders stop qualifying at this time. Remove all tiers to disable the offer.',
+      rechargeBonusNotice: 'Offer notice (Markdown supported)',
       balanceRechargeMultiplier: 'Balance Recharge Multiplier',
       balanceRechargeMultiplierHint:
         'Multiplies the numeric recharge amount to calculate credited {unitName}. Applies to every payment currency.',

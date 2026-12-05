@@ -124,6 +124,17 @@
                 formatOrderAmount(order.amount, order.order_type, order.amount_currency)
               }}</span>
             </div>
+            <div
+              v-if="hasAmountFields(order) && (order.bonus_amount || 0) > 0"
+              class="flex justify-between"
+            >
+              <span class="text-gray-500 dark:text-gray-400">{{
+                t('payment.rechargeBonusIncluded')
+              }}</span>
+              <span class="font-medium text-gray-900 dark:text-white">{{
+                formatOrderAmount(order.bonus_amount || 0, 'balance')
+              }}</span>
+            </div>
             <div v-if="hasPaymentType(order)" class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-400">{{
                 t('payment.orders.paymentMethod')

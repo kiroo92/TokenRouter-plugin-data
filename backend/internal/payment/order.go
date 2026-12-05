@@ -46,6 +46,9 @@ type Order struct {
 	// currency.
 	// credited balance or plan amount
 	Amount float64 `json:"amount,omitempty"`
+	// BonusAmount is included in Amount and excluded from balance-order rebate
+	// bases. Existing orders retain this snapshot after campaign settings change.
+	BonusAmount float64 `json:"bonus_amount"`
 	// gateway currency payment amount
 	PayAmount float64 `json:"pay_amount,omitempty"`
 	// percentage gateway fee rate

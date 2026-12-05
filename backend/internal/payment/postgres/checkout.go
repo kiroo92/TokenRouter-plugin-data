@@ -84,6 +84,7 @@ func (s *OrderStore) CreateCheckout(ctx context.Context, draft payment.CheckoutD
 		SetUserName(draft.Order.UserName).
 		SetNillableUserNotes(draft.Order.UserNotes).
 		SetAmount(draft.Order.Amount).
+		SetBonusAmount(draft.Order.BonusAmount).
 		SetPayAmount(draft.Order.PayAmount).
 		SetFeeRate(draft.Order.FeeRate).
 		SetFeeFixed(draft.Order.FeeFixed).
