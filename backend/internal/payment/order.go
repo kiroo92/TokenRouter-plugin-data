@@ -49,6 +49,13 @@ type Order struct {
 	// BonusAmount is included in Amount and excluded from balance-order rebate
 	// bases. Existing orders retain this snapshot after campaign settings change.
 	BonusAmount float64 `json:"bonus_amount"`
+
+	// SubscriptionDiscountCode, SubscriptionDiscountPercent and SubscriptionDiscountAmount
+	// freeze the applied code, payable percentage and payment-currency reduction.
+	// Subscription rights and face price remain unchanged; later code edits do not reprice orders.
+	SubscriptionDiscountCode    string  `json:"subscription_discount_code,omitempty"`    // normalized applied code identifier
+	SubscriptionDiscountPercent float64 `json:"subscription_discount_percent,omitempty"` // percentage of principal paid
+	SubscriptionDiscountAmount  float64 `json:"subscription_discount_amount,omitempty"`  // reduction in gateway currency
 	// gateway currency payment amount
 	PayAmount float64 `json:"pay_amount,omitempty"`
 	// percentage gateway fee rate

@@ -76,7 +76,9 @@ func providePaymentRuntime(client *dbent.Client, registry *payment.Registry, bal
 	}})
 	signing, fallbacks := payment.ResolvePaymentResumeSigningKeys(cfg.Payment.ResumeSigningKey, []byte(key))
 	resume := payment.NewPaymentResumeService(signing, fallbacks...)
+	discounts := payment.NewSubscriptionDiscounts(orders)
 	checkout := payment.NewCheckout(orders, coreConfig, payment.NewVisibleMethodLoadBalancer(balancer, coreConfig), resume, payment.CheckoutRuntime{
+		Discounts: discounts,
 		User: func(ctx context.Context, id int64) (*payment.Buyer, error) {
 			u, e := identityUsers.GetByID(ctx, id)
 			if u == nil {
@@ -137,7 +139,7 @@ func providePaymentRuntime(client *dbent.Client, registry *payment.Registry, bal
 		},
 	})
 	orderLifecycle := payment.NewOrderLifecycle(fulfillment, resume, func(ctx context.Context) func() { return timing.ObserveDependency(ctx, "payment") })
-	return &payment.Runtime{Checkout: checkout, OrderQueries: queries, RefundWorkflow: workflow, OrderLifecycle: orderLifecycle, ProviderBindings: bindings}
+	return &payment.Runtime{SubscriptionDiscounts: discounts, Checkout: checkout, OrderQueries: queries, RefundWorkflow: workflow, OrderLifecycle: orderLifecycle, ProviderBindings: bindings}
 }
 
 // newPaymentRefundRights binds the refund's wallet and subscription operations

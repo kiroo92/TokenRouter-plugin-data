@@ -54,6 +54,10 @@ interface CheckoutInputs {
   selectedMethod: Ref<string> // selected visible method
   selectedPlan: Ref<SubscriptionPlan | null> // selected subscription plan
   amount: Ref<number | null> // entered recharge amount
+  // discountCode belongs to the page's validated quote and is submitted only
+  // for subscriptions. Signed WeChat continuation retains it independently on redirects.
+  discountCode?: Ref<string> // Currently applied subscription pricing code.
+  discountPayPercent?: Ref<number> // Expected percentage from applied quote.
   /**
    * buildStripeBillingInfo reads the page draft at request creation time and
    * returns undefined when the selected method does not use Stripe billing.
@@ -410,6 +414,10 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
         ),
         mobilePrecreateDeepLink: checkout.value.alipay_mobile_precreate_deep_link === true,
       })
+      if (orderType === 'subscription' && inputs.discountCode?.value) {
+        payload.discount_code = inputs.discountCode.value
+        payload.discount_pay_percent = inputs.discountPayPercent?.value
+      }
       if (options.openid) {
         payload.openid = options.openid
       }
@@ -528,6 +536,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
                 planId,
                 paymentType: visibleMethod,
                 attempted: options.mobileQrFallbackAttempted === true,
+                wechatResumeToken: options.wechatResumeToken,
               },
             )
             if (!fallbackApplied) {
@@ -546,6 +555,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
             planId,
             paymentType: visibleMethod,
             attempted: options.mobileQrFallbackAttempted === true,
+            wechatResumeToken: options.wechatResumeToken,
           })
           if (!fallbackApplied) {
             throw err
@@ -601,6 +611,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
           planId,
           paymentType: requestType,
           attempted: options.mobileQrFallbackAttempted === true,
+          wechatResumeToken: options.wechatResumeToken,
         })
       ) {
         return
@@ -638,6 +649,7 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
     planId?: number // selected subscription plan identifier
     paymentType: string // requested visible method override
     attempted: boolean // desktop retry already attempted
+    wechatResumeToken?: string // Signed purchase terms retained across retry.
   }
 
   /**
@@ -717,6 +729,11 @@ export function usePaymentCheckout(inputs: CheckoutInputs) {
         isWechatBrowser: false,
         billingInfo: buildStripeBillingInfo(),
       })
+      if (context.wechatResumeToken) payload.wechat_resume_token = context.wechatResumeToken
+      if (context.orderType === 'subscription' && inputs.discountCode?.value) {
+        payload.discount_code = inputs.discountCode.value
+        payload.discount_pay_percent = inputs.discountPayPercent?.value
+      }
       const result = (await paymentStore.createOrder(payload)) as CreateOrderResult & {
         resume_token?: string // public order recovery token
       }

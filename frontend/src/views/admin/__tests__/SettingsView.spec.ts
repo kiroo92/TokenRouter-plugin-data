@@ -18,6 +18,12 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 // exercise polling cleanup while normal animation timers continue to run. Each
 // mounted page is unmounted after its scenario to release component resources.
 
+// Discount-code administration owns separate persistence and has its own mounted
+// editor suite; this bulk-settings suite isolates that independently loading panel.
+vi.mock('../settings/SubscriptionDiscountCodes.vue', () => ({
+  default: { name: 'SubscriptionDiscountCodes', template: '<div />' },
+}))
+
 // Hoisted API and notification spies expose persisted values and completion order
 // while each scenario supplies the server responses required by its controls.
 const {

@@ -118,6 +118,8 @@ type ResumeTokenClaims struct {
 // WeChatPaymentResumeClaims carries signed payer identity and purchase inputs
 // for checkout continuation.
 type WeChatPaymentResumeClaims struct {
+	DiscountPayPercent float64 `json:"dp,omitempty"` // signed expected payable percentage
+	DiscountCode       string  `json:"dc,omitempty"` // signed subscription pricing code
 	// TokenType is overwritten with the WeChat continuation discriminator on
 	// creation. Parsing requires that literal before treating the payload as
 	// payer/purchase context.

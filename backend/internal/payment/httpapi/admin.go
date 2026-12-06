@@ -70,8 +70,15 @@ type AdminPaymentOrderResult struct {
 	Amount float64 `json:"amount"`
 	// gateway amount including fees.
 	BonusAmount float64 `json:"bonus_amount"` // free credit included in Amount
-	PayAmount   float64 `json:"pay_amount"`
-	FeeRate     float64 `json:"fee_rate"` // applied percentage fee rate.
+
+	// SubscriptionDiscountCode, SubscriptionDiscountPercent and SubscriptionDiscountAmount
+	// freeze the applied code, payable percentage and payment-currency reduction.
+	// Subscription rights and face price remain unchanged; later code edits do not reprice orders.
+	SubscriptionDiscountCode    string  `json:"subscription_discount_code,omitempty"`    // normalized applied code identifier
+	SubscriptionDiscountPercent float64 `json:"subscription_discount_percent,omitempty"` // percentage of principal paid
+	SubscriptionDiscountAmount  float64 `json:"subscription_discount_amount,omitempty"`  // reduction in gateway currency
+	PayAmount                   float64 `json:"pay_amount"`
+	FeeRate                     float64 `json:"fee_rate"` // applied percentage fee rate.
 	// fixed gateway currency fee.
 	FeeFixed float64 `json:"fee_fixed"`
 	// percentage component fee amount.
@@ -443,56 +450,59 @@ func AdminSanitizeAdminPaymentOrderForResponse(order *payment.Order) *AdminPayme
 		return nil
 	}
 	return &AdminPaymentOrderResult{
-		AmountCurrency:       payment.PaymentOrderAmountCurrency(order),
-		ID:                   order.ID,
-		UserID:               order.UserID,
-		UserEmail:            order.UserEmail,
-		UserName:             order.UserName,
-		UserNotes:            order.UserNotes,
-		Amount:               order.Amount,
-		BonusAmount:          order.BonusAmount,
-		PayAmount:            order.PayAmount,
-		FeeRate:              order.FeeRate,
-		FeeFixed:             order.FeeFixed,
-		FeeRateAmount:        order.FeeRateAmount,
-		FeeAmount:            order.FeeAmount,
-		Currency:             payment.PaymentOrderCurrency(order),
-		RechargeCode:         order.RechargeCode,
-		OutTradeNo:           order.OutTradeNo,
-		PaymentType:          order.PaymentType,
-		PaymentTradeNo:       order.PaymentTradeNo,
-		PayURL:               order.PayURL,
-		QRCode:               order.QrCode,
-		QRCodeImg:            order.QrCodeImg,
-		PaymentCustomerID:    order.PaymentCustomerID,
-		PaymentInvoiceID:     order.PaymentInvoiceID,
-		PaymentInvoiceURL:    order.PaymentInvoiceURL,
-		PaymentInvoicePdfURL: order.PaymentInvoicePdfURL,
-		PaymentInvoiceStatus: order.PaymentInvoiceStatus,
-		BillingSnapshot:      order.BillingSnapshot,
-		OrderType:            order.OrderType,
-		PlanID:               order.PlanID,
-		PlanSnapshot:         order.PlanSnapshot,
-		ProviderInstanceID:   order.ProviderInstanceID,
-		ProviderKey:          order.ProviderKey,
-		Status:               order.Status,
-		RefundAmount:         order.RefundAmount,
-		RefundReason:         order.RefundReason,
-		RefundAt:             order.RefundAt,
-		ForceRefund:          order.ForceRefund,
-		RefundRequestedAt:    order.RefundRequestedAt,
-		RefundRequestReason:  order.RefundRequestReason,
-		RefundRequestedBy:    order.RefundRequestedBy,
-		ExpiresAt:            order.ExpiresAt,
-		PaidAt:               order.PaidAt,
-		CompletedAt:          order.CompletedAt,
-		FailedAt:             order.FailedAt,
-		FailedReason:         order.FailedReason,
-		ClientIP:             order.ClientIP,
-		SrcHost:              order.SrcHost,
-		SrcURL:               order.SrcURL,
-		CreatedAt:            order.CreatedAt,
-		UpdatedAt:            order.UpdatedAt,
+		AmountCurrency:              payment.PaymentOrderAmountCurrency(order),
+		ID:                          order.ID,
+		UserID:                      order.UserID,
+		UserEmail:                   order.UserEmail,
+		UserName:                    order.UserName,
+		UserNotes:                   order.UserNotes,
+		Amount:                      order.Amount,
+		BonusAmount:                 order.BonusAmount,
+		SubscriptionDiscountCode:    order.SubscriptionDiscountCode,
+		SubscriptionDiscountPercent: order.SubscriptionDiscountPercent,
+		SubscriptionDiscountAmount:  order.SubscriptionDiscountAmount,
+		PayAmount:                   order.PayAmount,
+		FeeRate:                     order.FeeRate,
+		FeeFixed:                    order.FeeFixed,
+		FeeRateAmount:               order.FeeRateAmount,
+		FeeAmount:                   order.FeeAmount,
+		Currency:                    payment.PaymentOrderCurrency(order),
+		RechargeCode:                order.RechargeCode,
+		OutTradeNo:                  order.OutTradeNo,
+		PaymentType:                 order.PaymentType,
+		PaymentTradeNo:              order.PaymentTradeNo,
+		PayURL:                      order.PayURL,
+		QRCode:                      order.QrCode,
+		QRCodeImg:                   order.QrCodeImg,
+		PaymentCustomerID:           order.PaymentCustomerID,
+		PaymentInvoiceID:            order.PaymentInvoiceID,
+		PaymentInvoiceURL:           order.PaymentInvoiceURL,
+		PaymentInvoicePdfURL:        order.PaymentInvoicePdfURL,
+		PaymentInvoiceStatus:        order.PaymentInvoiceStatus,
+		BillingSnapshot:             order.BillingSnapshot,
+		OrderType:                   order.OrderType,
+		PlanID:                      order.PlanID,
+		PlanSnapshot:                order.PlanSnapshot,
+		ProviderInstanceID:          order.ProviderInstanceID,
+		ProviderKey:                 order.ProviderKey,
+		Status:                      order.Status,
+		RefundAmount:                order.RefundAmount,
+		RefundReason:                order.RefundReason,
+		RefundAt:                    order.RefundAt,
+		ForceRefund:                 order.ForceRefund,
+		RefundRequestedAt:           order.RefundRequestedAt,
+		RefundRequestReason:         order.RefundRequestReason,
+		RefundRequestedBy:           order.RefundRequestedBy,
+		ExpiresAt:                   order.ExpiresAt,
+		PaidAt:                      order.PaidAt,
+		CompletedAt:                 order.CompletedAt,
+		FailedAt:                    order.FailedAt,
+		FailedReason:                order.FailedReason,
+		ClientIP:                    order.ClientIP,
+		SrcHost:                     order.SrcHost,
+		SrcURL:                      order.SrcURL,
+		CreatedAt:                   order.CreatedAt,
+		UpdatedAt:                   order.UpdatedAt,
 	}
 }
 

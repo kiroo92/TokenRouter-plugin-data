@@ -5,7 +5,8 @@ package payment
 // Payment HTTP handlers call the use cases assembled by the application
 // through one runtime value. Embedded service pointers expose checkout, order
 // reads, refunds, recovery, and provider resolution, while resume lookup
-// returns the lifecycle's shared signer.
+// returns the lifecycle's shared signer. Subscription code administration
+// shares the order store used to reserve discounted purchases.
 
 // Runtime holds the payment use cases assembled by the application.
 type Runtime struct {
@@ -13,11 +14,12 @@ type Runtime struct {
 	// ProviderBindings refer to application-assembled instances. Their embedded
 	// methods share the order stores and provider bindings selected by that
 	// assembly.
-	*Checkout         // checkout creation service
-	*OrderQueries     // order reading service
-	*RefundWorkflow   // refund orchestration service
-	*OrderLifecycle   // payment recovery service
-	*ProviderBindings // provider resolution service
+	*SubscriptionDiscounts // subscription code administration service
+	*Checkout              // checkout creation service
+	*OrderQueries          // order reading service
+	*RefundWorkflow        // refund orchestration service
+	*OrderLifecycle        // payment recovery service
+	*ProviderBindings      // provider resolution service
 }
 
 // ResumeService returns the signing instance held by OrderLifecycle for HTTP

@@ -26,6 +26,12 @@ const (
 	FieldAmount = "amount"
 	// FieldBonusAmount holds the string denoting the bonus_amount field in the database.
 	FieldBonusAmount = "bonus_amount"
+	// FieldSubscriptionDiscountCode holds the string denoting the subscription_discount_code field in the database.
+	FieldSubscriptionDiscountCode = "subscription_discount_code"
+	// FieldSubscriptionDiscountPercent holds the string denoting the subscription_discount_percent field in the database.
+	FieldSubscriptionDiscountPercent = "subscription_discount_percent"
+	// FieldSubscriptionDiscountAmount holds the string denoting the subscription_discount_amount field in the database.
+	FieldSubscriptionDiscountAmount = "subscription_discount_amount"
 	// FieldPayAmount holds the string denoting the pay_amount field in the database.
 	FieldPayAmount = "pay_amount"
 	// FieldFeeRate holds the string denoting the fee_rate field in the database.
@@ -132,6 +138,9 @@ var Columns = []string{
 	FieldUserNotes,
 	FieldAmount,
 	FieldBonusAmount,
+	FieldSubscriptionDiscountCode,
+	FieldSubscriptionDiscountPercent,
+	FieldSubscriptionDiscountAmount,
 	FieldPayAmount,
 	FieldFeeRate,
 	FieldFeeFixed,
@@ -193,6 +202,14 @@ var (
 	UserNameValidator func(string) error
 	// DefaultBonusAmount holds the default value on creation for the "bonus_amount" field.
 	DefaultBonusAmount float64
+	// DefaultSubscriptionDiscountCode holds the default value on creation for the "subscription_discount_code" field.
+	DefaultSubscriptionDiscountCode string
+	// SubscriptionDiscountCodeValidator is a validator for the "subscription_discount_code" field. It is called by the builders before save.
+	SubscriptionDiscountCodeValidator func(string) error
+	// DefaultSubscriptionDiscountPercent holds the default value on creation for the "subscription_discount_percent" field.
+	DefaultSubscriptionDiscountPercent float64
+	// DefaultSubscriptionDiscountAmount holds the default value on creation for the "subscription_discount_amount" field.
+	DefaultSubscriptionDiscountAmount float64
 	// DefaultFeeRate holds the default value on creation for the "fee_rate" field.
 	DefaultFeeRate float64
 	// DefaultFeeFixed holds the default value on creation for the "fee_fixed" field.
@@ -283,6 +300,21 @@ func ByAmount(opts ...sql.OrderTermOption) OrderOption {
 // ByBonusAmount orders the results by the bonus_amount field.
 func ByBonusAmount(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldBonusAmount, opts...).ToFunc()
+}
+
+// BySubscriptionDiscountCode orders the results by the subscription_discount_code field.
+func BySubscriptionDiscountCode(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSubscriptionDiscountCode, opts...).ToFunc()
+}
+
+// BySubscriptionDiscountPercent orders the results by the subscription_discount_percent field.
+func BySubscriptionDiscountPercent(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSubscriptionDiscountPercent, opts...).ToFunc()
+}
+
+// BySubscriptionDiscountAmount orders the results by the subscription_discount_amount field.
+func BySubscriptionDiscountAmount(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSubscriptionDiscountAmount, opts...).ToFunc()
 }
 
 // ByPayAmount orders the results by the pay_amount field.

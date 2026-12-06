@@ -43,6 +43,9 @@ import (
 // recharge terms override global settings only for new balance orders. Tier
 // benefits apply after this selection; fees use discounted principal, while
 // credit and its free portion are saved together at the captured checkout time.
+// Subscription codes reduce converted principal before fees and leave plan
+// rights intact. The order store rechecks policy and capacity under its code
+// lock, rejecting stale rates before an external charge can be initiated.
 // Subscription currency conversion precedes fees, and a selected currency
 // difference recalculates gateway charge after instance selection. Stripe
 // retains validated billing information; other providers discard it.
@@ -104,6 +107,19 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 			return nil, infraerrors.BadRequest("INVALID_CREDITED_AMOUNT", "credited balance must be at least 0.01 and less than 1000000000000")
 		}
 	}
+	var subscriptionDiscount *SubscriptionDiscount
+	if strings.TrimSpace(req.DiscountCode) != "" {
+		if req.OrderType != OrderTypeSubscription {
+			return nil, infraerrors.BadRequest("SUBSCRIPTION_DISCOUNT_PLAN", "discount codes require a subscription order")
+		}
+		subscriptionDiscount, err = s.runtime.Discounts.Resolve(ctx, req.DiscountCode, req.UserID, req.PlanID, checkoutTime)
+		if err != nil {
+			return nil, err
+		}
+		if req.DiscountPayPercent != 0 && req.DiscountPayPercent != subscriptionDiscount.PayPercent {
+			return nil, infraerrors.Conflict("SUBSCRIPTION_DISCOUNT_CHANGED", "discount terms changed; apply the code again")
+		}
+	}
 	methodFee := cfg.EffectiveMethodFee(req.PaymentType)
 	methodCurrency := DefaultPaymentCurrency
 	if s.configService != nil {
@@ -123,7 +139,18 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	// plan/credited Amount separately. The selector sees fee-bearing gateway
 	// money, and draft daily limits still receive the original purchase
 	// principal.
-	feeBreakdown, payAmountStr, payAmount, err := CalculateCreateOrderPayAmountForOrderType(quote.PayBase, methodFee, methodCurrency, req.OrderType, cfg.SubscriptionUSDToCNYRate)
+	calculatePayment := func(currency string) (FeeBreakdown, string, float64, error) {
+		if subscriptionDiscount == nil {
+			return CalculateCreateOrderPayAmountForOrderType(quote.PayBase, methodFee, currency, req.OrderType, cfg.SubscriptionUSDToCNYRate)
+		}
+		original := CalculateSubscriptionGatewayBaseAmount(limitAmount, cfg.SubscriptionUSDToCNYRate, currency)
+		fee, _, err := SubscriptionDiscountPayment(original, subscriptionDiscount.PayPercent, methodFee, currency)
+		if err != nil {
+			return FeeBreakdown{}, "", 0, err
+		}
+		return fee, fee.PayAmountStringForCurrency(currency), fee.PayAmount, nil
+	}
+	feeBreakdown, payAmountStr, payAmount, err := calculatePayment(methodCurrency)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +175,7 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 			}
 			quote = QuoteRechargeBonus(cfg, limitAmount, multiplier, selectedCurrency, checkoutTime)
 		}
-		feeBreakdown, payAmountStr, payAmount, err = CalculateCreateOrderPayAmountForOrderType(quote.PayBase, methodFee, selectedCurrency, req.OrderType, cfg.SubscriptionUSDToCNYRate)
+		feeBreakdown, payAmountStr, payAmount, err = calculatePayment(selectedCurrency)
 		if err != nil {
 			return nil, err
 		}
@@ -185,6 +212,12 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	// and leaves no order created on that path.
 	draft := BuildCheckoutDraft(req, user, plan, cfg, orderAmount, limitAmount, feeBreakdown, sel)
 	draft.Order.BonusAmount = quote.Bonus
+	if subscriptionDiscount != nil {
+		draft.Order.SubscriptionDiscountCode = subscriptionDiscount.Code
+		draft.Order.SubscriptionDiscountPercent = subscriptionDiscount.PayPercent
+		original := CalculateSubscriptionGatewayBaseAmount(limitAmount, cfg.SubscriptionUSDToCNYRate, selectedCurrency)
+		draft.Order.SubscriptionDiscountAmount = decimal.NewFromFloat(original).Sub(decimal.NewFromFloat(feeBreakdown.BaseAmount)).InexactFloat64()
+	}
 	order, err := s.store.CreateCheckout(ctx, draft)
 	if err != nil {
 		return nil, err
@@ -926,36 +959,39 @@ func ClassifyCreatePaymentError(req CreateOrderRequest, providerKey string, err 
 // does not requery current state.
 func BuildCreateOrderResponse(order *Order, req CreateOrderRequest, payAmount float64, sel *InstanceSelection, pr *CreatePaymentResponse, resultType CreatePaymentResultType) *CreateOrderResponse {
 	return &CreateOrderResponse{
-		OrderID:        order.ID,
-		Amount:         order.Amount,
-		AmountCurrency: PaymentOrderAmountCurrency(order),
-		BonusAmount:    order.BonusAmount,
-		PayAmount:      payAmount,
-		FeeRate:        order.FeeRate,
-		FeeFixed:       order.FeeFixed,
-		FeeRateAmount:  order.FeeRateAmount,
-		FeeAmount:      order.FeeAmount,
-		Status:         OrderStatusPending,
-		ResultType:     resultType,
-		PaymentType:    req.PaymentType,
-		OutTradeNo:     order.OutTradeNo,
-		PayURL:         pr.PayURL,
-		QRCode:         pr.QRCode,
-		ClientSecret:   pr.ClientSecret,
-		CustomerID:     pr.CustomerID,
-		InvoiceID:      pr.InvoiceID,
-		InvoiceURL:     pr.InvoiceURL,
-		InvoicePDF:     pr.InvoicePDF,
-		InvoiceStatus:  pr.InvoiceStatus,
-		IntentID:       pr.IntentID,
-		Currency:       pr.Currency,
-		CountryCode:    pr.CountryCode,
-		PaymentEnv:     pr.PaymentEnv,
-		OAuth:          pr.OAuth,
-		JSAPI:          pr.JSAPI,
-		JSAPIPayload:   pr.JSAPI,
-		ExpiresAt:      order.ExpiresAt,
-		PaymentMode:    sel.PaymentMode,
+		OrderID:                     order.ID,
+		Amount:                      order.Amount,
+		AmountCurrency:              PaymentOrderAmountCurrency(order),
+		BonusAmount:                 order.BonusAmount,
+		SubscriptionDiscountCode:    order.SubscriptionDiscountCode,
+		SubscriptionDiscountPercent: order.SubscriptionDiscountPercent,
+		SubscriptionDiscountAmount:  order.SubscriptionDiscountAmount,
+		PayAmount:                   payAmount,
+		FeeRate:                     order.FeeRate,
+		FeeFixed:                    order.FeeFixed,
+		FeeRateAmount:               order.FeeRateAmount,
+		FeeAmount:                   order.FeeAmount,
+		Status:                      OrderStatusPending,
+		ResultType:                  resultType,
+		PaymentType:                 req.PaymentType,
+		OutTradeNo:                  order.OutTradeNo,
+		PayURL:                      pr.PayURL,
+		QRCode:                      pr.QRCode,
+		ClientSecret:                pr.ClientSecret,
+		CustomerID:                  pr.CustomerID,
+		InvoiceID:                   pr.InvoiceID,
+		InvoiceURL:                  pr.InvoiceURL,
+		InvoicePDF:                  pr.InvoicePDF,
+		InvoiceStatus:               pr.InvoiceStatus,
+		IntentID:                    pr.IntentID,
+		Currency:                    pr.Currency,
+		CountryCode:                 pr.CountryCode,
+		PaymentEnv:                  pr.PaymentEnv,
+		OAuth:                       pr.OAuth,
+		JSAPI:                       pr.JSAPI,
+		JSAPIPayload:                pr.JSAPI,
+		ExpiresAt:                   order.ExpiresAt,
+		PaymentMode:                 sel.PaymentMode,
 	}
 }
 
@@ -977,6 +1013,12 @@ func BuildWeChatPaymentOAuthStartURL(req CreateOrderRequest, scope string) (stri
 	}
 	q := u.Query()
 	q.Set("payment_type", strings.TrimSpace(req.PaymentType))
+	if code := strings.TrimSpace(req.DiscountCode); code != "" {
+		q.Set("discount_code", code)
+		if req.DiscountPayPercent != 0 {
+			q.Set("discount_pay_percent", strconv.FormatFloat(req.DiscountPayPercent, 'f', -1, 64))
+		}
+	}
 	if req.Amount > 0 {
 		q.Set("amount", strconv.FormatFloat(req.Amount, 'f', -1, 64))
 	}

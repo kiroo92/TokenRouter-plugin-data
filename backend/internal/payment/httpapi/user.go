@@ -171,7 +171,9 @@ type CreateOrderRequest struct {
 	// PlanID identifies the selected subscription plan. A positive continuation
 	// plan ID replaces this field; nonpositive claim IDs retain the request
 	// value.
-	PlanID int64 `json:"plan_id"`
+	PlanID             int64   `json:"plan_id"`
+	DiscountCode       string  `json:"discount_code,omitempty"`        // optional subscription pricing code
+	DiscountPayPercent float64 `json:"discount_pay_percent,omitempty"` // expected quoted payable percentage
 	// BillingInfo is an optional invoice request passed directly to runtime
 	// checkout. The HTTP adapter keeps its pointer and does not clone the
 	// supplied address fields.
@@ -211,9 +213,16 @@ type PublicOrderResult struct {
 	OutTradeNo     string  `json:"out_trade_no"` // exact merchant order number
 	Amount         float64 `json:"amount"`       // credited points or plan price
 	BonusAmount    float64 `json:"bonus_amount"` // free credit included in Amount
-	PayAmount      float64 `json:"pay_amount"`   // gateway amount including fees
-	FeeRate        float64 `json:"fee_rate"`     // applied percentage fee rate
-	FeeFixed       float64 `json:"fee_fixed"`    // fixed gateway currency fee
+
+	// SubscriptionDiscountCode, SubscriptionDiscountPercent and SubscriptionDiscountAmount
+	// freeze the applied code, payable percentage and payment-currency reduction.
+	// Subscription rights and face price remain unchanged; later code edits do not reprice orders.
+	SubscriptionDiscountCode    string  `json:"subscription_discount_code,omitempty"`    // normalized applied code identifier
+	SubscriptionDiscountPercent float64 `json:"subscription_discount_percent,omitempty"` // percentage of principal paid
+	SubscriptionDiscountAmount  float64 `json:"subscription_discount_amount,omitempty"`  // reduction in gateway currency
+	PayAmount                   float64 `json:"pay_amount"`                              // gateway amount including fees
+	FeeRate                     float64 `json:"fee_rate"`                                // applied percentage fee rate
+	FeeFixed                    float64 `json:"fee_fixed"`                               // fixed gateway currency fee
 	// percentage component fee amount.
 	FeeRateAmount float64   `json:"fee_rate_amount"`
 	FeeAmount     float64   `json:"fee_amount"`   // total gateway currency fees
@@ -286,9 +295,16 @@ type PaymentOrderResult struct {
 	UserID         int64   `json:"user_id"`      // owning buyer numeric identity
 	Amount         float64 `json:"amount"`       // credited points or plan price
 	BonusAmount    float64 `json:"bonus_amount"` // free credit included in Amount
-	PayAmount      float64 `json:"pay_amount"`   // gateway amount including fees
-	FeeRate        float64 `json:"fee_rate"`     // applied percentage fee rate
-	FeeFixed       float64 `json:"fee_fixed"`    // fixed gateway currency fee
+
+	// SubscriptionDiscountCode, SubscriptionDiscountPercent and SubscriptionDiscountAmount
+	// freeze the applied code, payable percentage and payment-currency reduction.
+	// Subscription rights and face price remain unchanged; later code edits do not reprice orders.
+	SubscriptionDiscountCode    string  `json:"subscription_discount_code,omitempty"`    // normalized applied code identifier
+	SubscriptionDiscountPercent float64 `json:"subscription_discount_percent,omitempty"` // percentage of principal paid
+	SubscriptionDiscountAmount  float64 `json:"subscription_discount_amount,omitempty"`  // reduction in gateway currency
+	PayAmount                   float64 `json:"pay_amount"`                              // gateway amount including fees
+	FeeRate                     float64 `json:"fee_rate"`                                // applied percentage fee rate
+	FeeFixed                    float64 `json:"fee_fixed"`                               // fixed gateway currency fee
 	// percentage component fee amount.
 	FeeRateAmount float64   `json:"fee_rate_amount"`
 	FeeAmount     float64   `json:"fee_amount"`   // total gateway currency fees
@@ -523,21 +539,23 @@ func (h *PaymentHandler) CreateOrder(c *gin.Context) {
 		mobile = *req.IsMobile
 	}
 	result, err := h.paymentService.CreateOrder(c.Request.Context(), payment.CreateOrderRequest{
-		UserID:          subject.UserID,
-		Amount:          req.Amount,
-		PaymentType:     req.PaymentType,
-		OpenID:          req.OpenID,
-		ClientIP:        c.ClientIP(),
-		IsMobile:        mobile,
-		IsWeChatBrowser: UserIsWeChatBrowser(c),
-		SrcHost:         c.Request.Host,
-		SrcURL:          c.Request.Referer(),
-		ReturnURL:       req.ReturnURL,
-		PaymentSource:   req.PaymentSource,
-		OrderType:       req.OrderType,
-		PlanID:          req.PlanID,
-		BillingInfo:     req.BillingInfo,
-		Locale:          c.GetHeader("Accept-Language"),
+		UserID:             subject.UserID,
+		Amount:             req.Amount,
+		PaymentType:        req.PaymentType,
+		OpenID:             req.OpenID,
+		ClientIP:           c.ClientIP(),
+		IsMobile:           mobile,
+		IsWeChatBrowser:    UserIsWeChatBrowser(c),
+		SrcHost:            c.Request.Host,
+		SrcURL:             c.Request.Referer(),
+		ReturnURL:          req.ReturnURL,
+		PaymentSource:      req.PaymentSource,
+		OrderType:          req.OrderType,
+		PlanID:             req.PlanID,
+		DiscountCode:       req.DiscountCode,
+		DiscountPayPercent: req.DiscountPayPercent,
+		BillingInfo:        req.BillingInfo,
+		Locale:             c.GetHeader("Accept-Language"),
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -554,6 +572,7 @@ func (h *PaymentHandler) CreateOrder(c *gin.Context) {
 // Method and OpenID are written before optional amount parsing, so an invalid
 // amount can leave those two fields changed when the error returns. Amount
 // must parse and compare positive, but this helper adds no finite-value check.
+// The signed discount code replaces the request value with the payer identity.
 // Nonempty order type and positive plan ID then replace those purchase fields;
 // token signature/expiry validation belongs to the caller's parser.
 func UserApplyWeChatPaymentResumeClaims(req *CreateOrderRequest, claims *payment.WeChatPaymentResumeClaims) error {
@@ -580,6 +599,8 @@ func UserApplyWeChatPaymentResumeClaims(req *CreateOrderRequest, claims *payment
 	// partially modified on that error.
 	req.PaymentType = paymentType
 	req.OpenID = openid
+	req.DiscountCode = claims.DiscountCode
+	req.DiscountPayPercent = claims.DiscountPayPercent
 
 	if strings.TrimSpace(claims.Amount) != "" {
 		amount, err := strconv.ParseFloat(strings.TrimSpace(claims.Amount), 64)
@@ -764,30 +785,33 @@ func (h *PaymentHandler) VerifyOrder(c *gin.Context) {
 // credentials/merchant snapshot fields are omitted from this shape.
 func UserBuildPublicOrderResult(order *payment.Order) PublicOrderResult {
 	return PublicOrderResult{
-		AmountCurrency:      payment.PaymentOrderAmountCurrency(order),
-		ID:                  order.ID,
-		OutTradeNo:          order.OutTradeNo,
-		Amount:              order.Amount,
-		BonusAmount:         order.BonusAmount,
-		PayAmount:           order.PayAmount,
-		FeeRate:             order.FeeRate,
-		FeeFixed:            order.FeeFixed,
-		FeeRateAmount:       order.FeeRateAmount,
-		FeeAmount:           order.FeeAmount,
-		Currency:            payment.PaymentOrderCurrency(order),
-		PaymentType:         order.PaymentType,
-		OrderType:           order.OrderType,
-		Status:              order.Status,
-		CreatedAt:           order.CreatedAt,
-		ExpiresAt:           order.ExpiresAt,
-		PaidAt:              order.PaidAt,
-		CompletedAt:         order.CompletedAt,
-		RefundAmount:        order.RefundAmount,
-		RefundReason:        order.RefundReason,
-		RefundRequestedAt:   order.RefundRequestedAt,
-		RefundRequestedBy:   order.RefundRequestedBy,
-		RefundRequestReason: order.RefundRequestReason,
-		PlanID:              order.PlanID,
+		AmountCurrency:              payment.PaymentOrderAmountCurrency(order),
+		ID:                          order.ID,
+		OutTradeNo:                  order.OutTradeNo,
+		Amount:                      order.Amount,
+		BonusAmount:                 order.BonusAmount,
+		SubscriptionDiscountCode:    order.SubscriptionDiscountCode,
+		SubscriptionDiscountPercent: order.SubscriptionDiscountPercent,
+		SubscriptionDiscountAmount:  order.SubscriptionDiscountAmount,
+		PayAmount:                   order.PayAmount,
+		FeeRate:                     order.FeeRate,
+		FeeFixed:                    order.FeeFixed,
+		FeeRateAmount:               order.FeeRateAmount,
+		FeeAmount:                   order.FeeAmount,
+		Currency:                    payment.PaymentOrderCurrency(order),
+		PaymentType:                 order.PaymentType,
+		OrderType:                   order.OrderType,
+		Status:                      order.Status,
+		CreatedAt:                   order.CreatedAt,
+		ExpiresAt:                   order.ExpiresAt,
+		PaidAt:                      order.PaidAt,
+		CompletedAt:                 order.CompletedAt,
+		RefundAmount:                order.RefundAmount,
+		RefundReason:                order.RefundReason,
+		RefundRequestedAt:           order.RefundRequestedAt,
+		RefundRequestedBy:           order.RefundRequestedBy,
+		RefundRequestReason:         order.RefundRequestReason,
+		PlanID:                      order.PlanID,
 	}
 }
 
@@ -910,32 +934,35 @@ func UserSanitizePaymentOrderForResponse(order *payment.Order) *PaymentOrderResu
 		return nil
 	}
 	return &PaymentOrderResult{
-		AmountCurrency:      payment.PaymentOrderAmountCurrency(order),
-		ID:                  order.ID,
-		UserID:              order.UserID,
-		Amount:              order.Amount,
-		BonusAmount:         order.BonusAmount,
-		PayAmount:           order.PayAmount,
-		FeeRate:             order.FeeRate,
-		FeeFixed:            order.FeeFixed,
-		FeeRateAmount:       order.FeeRateAmount,
-		FeeAmount:           order.FeeAmount,
-		Currency:            payment.PaymentOrderCurrency(order),
-		PaymentType:         order.PaymentType,
-		OutTradeNo:          order.OutTradeNo,
-		Status:              order.Status,
-		OrderType:           order.OrderType,
-		CreatedAt:           order.CreatedAt,
-		ExpiresAt:           order.ExpiresAt,
-		PaidAt:              order.PaidAt,
-		CompletedAt:         order.CompletedAt,
-		RefundAmount:        order.RefundAmount,
-		RefundReason:        order.RefundReason,
-		RefundRequestedAt:   order.RefundRequestedAt,
-		RefundRequestedBy:   order.RefundRequestedBy,
-		RefundRequestReason: order.RefundRequestReason,
-		PlanID:              order.PlanID,
-		ProviderInstanceID:  order.ProviderInstanceID,
+		AmountCurrency:              payment.PaymentOrderAmountCurrency(order),
+		ID:                          order.ID,
+		UserID:                      order.UserID,
+		Amount:                      order.Amount,
+		BonusAmount:                 order.BonusAmount,
+		SubscriptionDiscountCode:    order.SubscriptionDiscountCode,
+		SubscriptionDiscountPercent: order.SubscriptionDiscountPercent,
+		SubscriptionDiscountAmount:  order.SubscriptionDiscountAmount,
+		PayAmount:                   order.PayAmount,
+		FeeRate:                     order.FeeRate,
+		FeeFixed:                    order.FeeFixed,
+		FeeRateAmount:               order.FeeRateAmount,
+		FeeAmount:                   order.FeeAmount,
+		Currency:                    payment.PaymentOrderCurrency(order),
+		PaymentType:                 order.PaymentType,
+		OutTradeNo:                  order.OutTradeNo,
+		Status:                      order.Status,
+		OrderType:                   order.OrderType,
+		CreatedAt:                   order.CreatedAt,
+		ExpiresAt:                   order.ExpiresAt,
+		PaidAt:                      order.PaidAt,
+		CompletedAt:                 order.CompletedAt,
+		RefundAmount:                order.RefundAmount,
+		RefundReason:                order.RefundReason,
+		RefundRequestedAt:           order.RefundRequestedAt,
+		RefundRequestedBy:           order.RefundRequestedBy,
+		RefundRequestReason:         order.RefundRequestReason,
+		PlanID:                      order.PlanID,
+		ProviderInstanceID:          order.ProviderInstanceID,
 	}
 }
 

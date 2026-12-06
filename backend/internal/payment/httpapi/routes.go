@@ -80,6 +80,7 @@ func RegisterRoutes(
 	{
 		authenticated.GET("/config", paymentHandler.GetPaymentConfig)
 		authenticated.GET("/checkout-info", paymentHandler.GetCheckoutInfo)
+		authenticated.POST("/discount-codes/quote", paymentHandler.QuoteSubscriptionDiscount)
 		authenticated.GET("/plans", planHandler.GetPlans)
 		authenticated.GET("/limits", paymentHandler.GetLimits)
 
@@ -129,6 +130,10 @@ func RegisterRoutes(
 
 		adminapi.Register(adminGroup, ManagementOperations["payment.config.list"], adminPaymentHandler.GetConfig)
 		adminapi.Register(adminGroup, ManagementOperations["payment.config.update"], adminPaymentHandler.UpdateConfig)
+
+		adminapi.Register(adminGroup, ManagementOperations["payment.discount_codes.list"], adminPaymentHandler.ListSubscriptionDiscounts)
+		adminapi.Register(adminGroup, ManagementOperations["payment.discount_codes.create"], adminPaymentHandler.SaveSubscriptionDiscount)
+		adminapi.Register(adminGroup, ManagementOperations["payment.discount_codes.update"], adminPaymentHandler.SaveSubscriptionDiscount)
 
 		adminOrders := adminGroup.Group("/orders")
 		{

@@ -65,6 +65,11 @@ func (PaymentOrder) Fields() []ent.Field {
 		field.Float("bonus_amount").
 			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}).
 			Default(0),
+		// Subscription discount terms are frozen before provider initiation. Empty code
+		// and zero amounts preserve ordinary pricing for orders without a discount.
+		field.String("subscription_discount_code").MaxLen(32).Default(""),
+		field.Float("subscription_discount_percent").SchemaType(map[string]string{dialect.Postgres: "numeric(5,2)"}).Default(0),
+		field.Float("subscription_discount_amount").SchemaType(map[string]string{dialect.Postgres: "numeric(20,3)"}).Default(0),
 		// Channel payment amount.
 		field.Float("pay_amount").
 			SchemaType(map[string]string{dialect.Postgres: "decimal(20,2)"}),

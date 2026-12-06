@@ -1,6 +1,8 @@
 import { apiClient } from '../client'
 import type {
   DashboardStats,
+  SubscriptionDiscountCode,
+  SubscriptionDiscountInput,
   RechargeBonusTier,
   RechargeBonusMode,
   PaymentOrder,
@@ -118,6 +120,17 @@ export interface ProviderDraftTestResult {
  * for callers using the module's named or default API object.
  */
 export const adminPaymentAPI = {
+  /** getDiscountCodes loads subscription policies and their paid/reserved usage. */
+  getDiscountCodes() {
+    return apiClient.get<SubscriptionDiscountCode[]>('/admin/payment/discount-codes')
+  },
+  /** saveDiscountCode creates or replaces complete terms while retaining immutable code identity. */
+  saveDiscountCode(id: number | null, data: SubscriptionDiscountInput) {
+    return id === null
+      ? apiClient.post<SubscriptionDiscountCode>('/admin/payment/discount-codes', data)
+      : apiClient.put<SubscriptionDiscountCode>(`/admin/payment/discount-codes/${id}`, data)
+  },
+
   /**
    * getConfig retrieves administrator payment settings in the shared client
    * response object.

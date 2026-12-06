@@ -153,6 +153,9 @@ export interface PaymentOrder {
   amount_currency?: string // Subscription price currency.
   pay_amount: number // Provider charge amount.
   bonus_amount?: number // Free credit included in amount.
+  subscription_discount_code?: string // Saved subscription discount identifier.
+  subscription_discount_percent?: number // Percentage of original principal paid.
+  subscription_discount_amount?: number // Reduction in payment currency.
   currency?: string // Payment currency code.
   fee_rate: number // Proportional payment fee.
   fee_fixed: number // Fixed payment fee.
@@ -259,6 +262,8 @@ export interface ProviderInstance {
 // CreateOrderRequest starts checkout with purchase details and optional provider resume
 // context.
 export interface CreateOrderRequest {
+  discount_code?: string // Applied subscription pricing code.
+  discount_pay_percent?: number // Expected percentage from applied quote.
   amount: number // Monetary payment amount.
   payment_type: string // Selected payment method.
   order_type: string // Purchased resource kind.
@@ -337,6 +342,9 @@ export interface CreateOrderResult {
   payment_env?: string // Provider payment environment.
   pay_amount: number // Provider charge amount.
   bonus_amount?: number // Free credit included in amount.
+  subscription_discount_code?: string // Saved subscription discount identifier.
+  subscription_discount_percent?: number // Percentage of original principal paid.
+  subscription_discount_amount?: number // Reduction in payment currency.
   fee_rate: number // Proportional payment fee.
   fee_fixed: number // Fixed payment fee.
   fee_rate_amount: number // Calculated proportional fee.
@@ -409,4 +417,33 @@ export interface DashboardStats {
     count: number // Counted payment orders.
   }[] // Totals by purchase category.
   top_users: Record<string, TopUserPaymentStats[]> // Highest-paying users by currency.
+}
+
+/** SubscriptionDiscountInput describes complete reusable subscription pricing terms. */
+export interface SubscriptionDiscountInput {
+  code: string // Immutable normalized public identifier.
+  pay_percent: number // Percentage paid; 88 means 88 percent.
+  enabled: boolean // New purchase availability switch.
+  max_uses: number // Total uses; zero is unlimited.
+  max_uses_per_user: number // Per-user uses; zero is unlimited.
+  plan_ids: number[] // Eligible plans; empty means all.
+  expires_at: string | null // Exclusive deadline; null means ongoing.
+}
+
+/** SubscriptionDiscountCode includes saved identity and observational usage for administrators. */
+export interface SubscriptionDiscountCode extends SubscriptionDiscountInput {
+  id: number // Persisted policy numeric identity.
+  used_count: number // Orders with confirmed payment.
+  reserved_count: number // Unpaid orders holding capacity.
+}
+
+/** SubscriptionDiscountQuote describes server-calculated payable amounts for one plan and method. */
+export interface SubscriptionDiscountQuote {
+  code: string // Normalized applied discount identifier.
+  pay_percent: number // Percentage of original principal paid.
+  original_amount: number // Original principal in payment currency.
+  discount_amount: number // Principal reduction in payment currency.
+  fee_amount: number // Fees after the principal discount.
+  pay_amount: number // Final charge including channel fees.
+  currency: string // Payment ISO currency code.
 }

@@ -26658,71 +26658,76 @@ func (m *PaymentAuditLogMutation) ResetEdge(name string) error {
 // PaymentOrderMutation represents an operation that mutates the PaymentOrder nodes in the graph.
 type PaymentOrderMutation struct {
 	config
-	op                      Op
-	typ                     string
-	id                      *int64
-	user_email              *string
-	user_name               *string
-	user_notes              *string
-	amount                  *float64
-	addamount               *float64
-	bonus_amount            *float64
-	addbonus_amount         *float64
-	pay_amount              *float64
-	addpay_amount           *float64
-	fee_rate                *float64
-	addfee_rate             *float64
-	fee_fixed               *float64
-	addfee_fixed            *float64
-	fee_rate_amount         *float64
-	addfee_rate_amount      *float64
-	fee_amount              *float64
-	addfee_amount           *float64
-	recharge_code           *string
-	out_trade_no            *string
-	payment_type            *string
-	payment_trade_no        *string
-	pay_url                 *string
-	qr_code                 *string
-	qr_code_img             *string
-	payment_customer_id     *string
-	payment_invoice_id      *string
-	payment_invoice_url     *string
-	payment_invoice_pdf_url *string
-	payment_invoice_status  *string
-	billing_snapshot        *map[string]interface{}
-	order_type              *string
-	plan_id                 *int64
-	addplan_id              *int64
-	plan_snapshot           *billing.SubscriptionPlanSnapshot
-	provider_instance_id    *string
-	provider_key            *string
-	provider_snapshot       *map[string]interface{}
-	status                  *string
-	refund_amount           *float64
-	addrefund_amount        *float64
-	refund_reason           *string
-	refund_at               *time.Time
-	force_refund            *bool
-	refund_requested_at     *time.Time
-	refund_request_reason   *string
-	refund_requested_by     *string
-	expires_at              *time.Time
-	paid_at                 *time.Time
-	completed_at            *time.Time
-	failed_at               *time.Time
-	failed_reason           *string
-	client_ip               *string
-	src_host                *string
-	src_url                 *string
-	created_at              *time.Time
-	updated_at              *time.Time
-	clearedFields           map[string]struct{}
-	user                    *int64
-	cleareduser             bool
-	done                    bool
-	oldValue                func(context.Context) (*PaymentOrder, error)
-	predicates              []predicate.PaymentOrder
+	op                               Op
+	typ                              string
+	id                               *int64
+	user_email                       *string
+	user_name                        *string
+	user_notes                       *string
+	amount                           *float64
+	addamount                        *float64
+	bonus_amount                     *float64
+	addbonus_amount                  *float64
+	subscription_discount_code       *string
+	subscription_discount_percent    *float64
+	addsubscription_discount_percent *float64
+	subscription_discount_amount     *float64
+	addsubscription_discount_amount  *float64
+	pay_amount                       *float64
+	addpay_amount                    *float64
+	fee_rate                         *float64
+	addfee_rate                      *float64
+	fee_fixed                        *float64
+	addfee_fixed                     *float64
+	fee_rate_amount                  *float64
+	addfee_rate_amount               *float64
+	fee_amount                       *float64
+	addfee_amount                    *float64
+	recharge_code                    *string
+	out_trade_no                     *string
+	payment_type                     *string
+	payment_trade_no                 *string
+	pay_url                          *string
+	qr_code                          *string
+	qr_code_img                      *string
+	payment_customer_id              *string
+	payment_invoice_id               *string
+	payment_invoice_url              *string
+	payment_invoice_pdf_url          *string
+	payment_invoice_status           *string
+	billing_snapshot                 *map[string]interface{}
+	order_type                       *string
+	plan_id                          *int64
+	addplan_id                       *int64
+	plan_snapshot                    *billing.SubscriptionPlanSnapshot
+	provider_instance_id             *string
+	provider_key                     *string
+	provider_snapshot                *map[string]interface{}
+	status                           *string
+	refund_amount                    *float64
+	addrefund_amount                 *float64
+	refund_reason                    *string
+	refund_at                        *time.Time
+	force_refund                     *bool
+	refund_requested_at              *time.Time
+	refund_request_reason            *string
+	refund_requested_by              *string
+	expires_at                       *time.Time
+	paid_at                          *time.Time
+	completed_at                     *time.Time
+	failed_at                        *time.Time
+	failed_reason                    *string
+	client_ip                        *string
+	src_host                         *string
+	src_url                          *string
+	created_at                       *time.Time
+	updated_at                       *time.Time
+	clearedFields                    map[string]struct{}
+	user                             *int64
+	cleareduser                      bool
+	done                             bool
+	oldValue                         func(context.Context) (*PaymentOrder, error)
+	predicates                       []predicate.PaymentOrder
 }
 
 var _ ent.Mutation = (*PaymentOrderMutation)(nil)
@@ -27090,6 +27095,154 @@ func (m *PaymentOrderMutation) AddedBonusAmount() (r float64, exists bool) {
 func (m *PaymentOrderMutation) ResetBonusAmount() {
 	m.bonus_amount = nil
 	m.addbonus_amount = nil
+}
+
+// SetSubscriptionDiscountCode sets the "subscription_discount_code" field.
+func (m *PaymentOrderMutation) SetSubscriptionDiscountCode(s string) {
+	m.subscription_discount_code = &s
+}
+
+// SubscriptionDiscountCode returns the value of the "subscription_discount_code" field in the mutation.
+func (m *PaymentOrderMutation) SubscriptionDiscountCode() (r string, exists bool) {
+	v := m.subscription_discount_code
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSubscriptionDiscountCode returns the old "subscription_discount_code" field's value of the PaymentOrder entity.
+// If the PaymentOrder object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PaymentOrderMutation) OldSubscriptionDiscountCode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSubscriptionDiscountCode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSubscriptionDiscountCode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSubscriptionDiscountCode: %w", err)
+	}
+	return oldValue.SubscriptionDiscountCode, nil
+}
+
+// ResetSubscriptionDiscountCode resets all changes to the "subscription_discount_code" field.
+func (m *PaymentOrderMutation) ResetSubscriptionDiscountCode() {
+	m.subscription_discount_code = nil
+}
+
+// SetSubscriptionDiscountPercent sets the "subscription_discount_percent" field.
+func (m *PaymentOrderMutation) SetSubscriptionDiscountPercent(f float64) {
+	m.subscription_discount_percent = &f
+	m.addsubscription_discount_percent = nil
+}
+
+// SubscriptionDiscountPercent returns the value of the "subscription_discount_percent" field in the mutation.
+func (m *PaymentOrderMutation) SubscriptionDiscountPercent() (r float64, exists bool) {
+	v := m.subscription_discount_percent
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSubscriptionDiscountPercent returns the old "subscription_discount_percent" field's value of the PaymentOrder entity.
+// If the PaymentOrder object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PaymentOrderMutation) OldSubscriptionDiscountPercent(ctx context.Context) (v float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSubscriptionDiscountPercent is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSubscriptionDiscountPercent requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSubscriptionDiscountPercent: %w", err)
+	}
+	return oldValue.SubscriptionDiscountPercent, nil
+}
+
+// AddSubscriptionDiscountPercent adds f to the "subscription_discount_percent" field.
+func (m *PaymentOrderMutation) AddSubscriptionDiscountPercent(f float64) {
+	if m.addsubscription_discount_percent != nil {
+		*m.addsubscription_discount_percent += f
+	} else {
+		m.addsubscription_discount_percent = &f
+	}
+}
+
+// AddedSubscriptionDiscountPercent returns the value that was added to the "subscription_discount_percent" field in this mutation.
+func (m *PaymentOrderMutation) AddedSubscriptionDiscountPercent() (r float64, exists bool) {
+	v := m.addsubscription_discount_percent
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetSubscriptionDiscountPercent resets all changes to the "subscription_discount_percent" field.
+func (m *PaymentOrderMutation) ResetSubscriptionDiscountPercent() {
+	m.subscription_discount_percent = nil
+	m.addsubscription_discount_percent = nil
+}
+
+// SetSubscriptionDiscountAmount sets the "subscription_discount_amount" field.
+func (m *PaymentOrderMutation) SetSubscriptionDiscountAmount(f float64) {
+	m.subscription_discount_amount = &f
+	m.addsubscription_discount_amount = nil
+}
+
+// SubscriptionDiscountAmount returns the value of the "subscription_discount_amount" field in the mutation.
+func (m *PaymentOrderMutation) SubscriptionDiscountAmount() (r float64, exists bool) {
+	v := m.subscription_discount_amount
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSubscriptionDiscountAmount returns the old "subscription_discount_amount" field's value of the PaymentOrder entity.
+// If the PaymentOrder object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PaymentOrderMutation) OldSubscriptionDiscountAmount(ctx context.Context) (v float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSubscriptionDiscountAmount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSubscriptionDiscountAmount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSubscriptionDiscountAmount: %w", err)
+	}
+	return oldValue.SubscriptionDiscountAmount, nil
+}
+
+// AddSubscriptionDiscountAmount adds f to the "subscription_discount_amount" field.
+func (m *PaymentOrderMutation) AddSubscriptionDiscountAmount(f float64) {
+	if m.addsubscription_discount_amount != nil {
+		*m.addsubscription_discount_amount += f
+	} else {
+		m.addsubscription_discount_amount = &f
+	}
+}
+
+// AddedSubscriptionDiscountAmount returns the value that was added to the "subscription_discount_amount" field in this mutation.
+func (m *PaymentOrderMutation) AddedSubscriptionDiscountAmount() (r float64, exists bool) {
+	v := m.addsubscription_discount_amount
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetSubscriptionDiscountAmount resets all changes to the "subscription_discount_amount" field.
+func (m *PaymentOrderMutation) ResetSubscriptionDiscountAmount() {
+	m.subscription_discount_amount = nil
+	m.addsubscription_discount_amount = nil
 }
 
 // SetPayAmount sets the "pay_amount" field.
@@ -29118,7 +29271,7 @@ func (m *PaymentOrderMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *PaymentOrderMutation) Fields() []string {
-	fields := make([]string, 0, 48)
+	fields := make([]string, 0, 51)
 	if m.user != nil {
 		fields = append(fields, paymentorder.FieldUserID)
 	}
@@ -29136,6 +29289,15 @@ func (m *PaymentOrderMutation) Fields() []string {
 	}
 	if m.bonus_amount != nil {
 		fields = append(fields, paymentorder.FieldBonusAmount)
+	}
+	if m.subscription_discount_code != nil {
+		fields = append(fields, paymentorder.FieldSubscriptionDiscountCode)
+	}
+	if m.subscription_discount_percent != nil {
+		fields = append(fields, paymentorder.FieldSubscriptionDiscountPercent)
+	}
+	if m.subscription_discount_amount != nil {
+		fields = append(fields, paymentorder.FieldSubscriptionDiscountAmount)
 	}
 	if m.pay_amount != nil {
 		fields = append(fields, paymentorder.FieldPayAmount)
@@ -29283,6 +29445,12 @@ func (m *PaymentOrderMutation) Field(name string) (ent.Value, bool) {
 		return m.Amount()
 	case paymentorder.FieldBonusAmount:
 		return m.BonusAmount()
+	case paymentorder.FieldSubscriptionDiscountCode:
+		return m.SubscriptionDiscountCode()
+	case paymentorder.FieldSubscriptionDiscountPercent:
+		return m.SubscriptionDiscountPercent()
+	case paymentorder.FieldSubscriptionDiscountAmount:
+		return m.SubscriptionDiscountAmount()
 	case paymentorder.FieldPayAmount:
 		return m.PayAmount()
 	case paymentorder.FieldFeeRate:
@@ -29388,6 +29556,12 @@ func (m *PaymentOrderMutation) OldField(ctx context.Context, name string) (ent.V
 		return m.OldAmount(ctx)
 	case paymentorder.FieldBonusAmount:
 		return m.OldBonusAmount(ctx)
+	case paymentorder.FieldSubscriptionDiscountCode:
+		return m.OldSubscriptionDiscountCode(ctx)
+	case paymentorder.FieldSubscriptionDiscountPercent:
+		return m.OldSubscriptionDiscountPercent(ctx)
+	case paymentorder.FieldSubscriptionDiscountAmount:
+		return m.OldSubscriptionDiscountAmount(ctx)
 	case paymentorder.FieldPayAmount:
 		return m.OldPayAmount(ctx)
 	case paymentorder.FieldFeeRate:
@@ -29522,6 +29696,27 @@ func (m *PaymentOrderMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetBonusAmount(v)
+		return nil
+	case paymentorder.FieldSubscriptionDiscountCode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSubscriptionDiscountCode(v)
+		return nil
+	case paymentorder.FieldSubscriptionDiscountPercent:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSubscriptionDiscountPercent(v)
+		return nil
+	case paymentorder.FieldSubscriptionDiscountAmount:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSubscriptionDiscountAmount(v)
 		return nil
 	case paymentorder.FieldPayAmount:
 		v, ok := value.(float64)
@@ -29831,6 +30026,12 @@ func (m *PaymentOrderMutation) AddedFields() []string {
 	if m.addbonus_amount != nil {
 		fields = append(fields, paymentorder.FieldBonusAmount)
 	}
+	if m.addsubscription_discount_percent != nil {
+		fields = append(fields, paymentorder.FieldSubscriptionDiscountPercent)
+	}
+	if m.addsubscription_discount_amount != nil {
+		fields = append(fields, paymentorder.FieldSubscriptionDiscountAmount)
+	}
 	if m.addpay_amount != nil {
 		fields = append(fields, paymentorder.FieldPayAmount)
 	}
@@ -29864,6 +30065,10 @@ func (m *PaymentOrderMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedAmount()
 	case paymentorder.FieldBonusAmount:
 		return m.AddedBonusAmount()
+	case paymentorder.FieldSubscriptionDiscountPercent:
+		return m.AddedSubscriptionDiscountPercent()
+	case paymentorder.FieldSubscriptionDiscountAmount:
+		return m.AddedSubscriptionDiscountAmount()
 	case paymentorder.FieldPayAmount:
 		return m.AddedPayAmount()
 	case paymentorder.FieldFeeRate:
@@ -29900,6 +30105,20 @@ func (m *PaymentOrderMutation) AddField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddBonusAmount(v)
+		return nil
+	case paymentorder.FieldSubscriptionDiscountPercent:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSubscriptionDiscountPercent(v)
+		return nil
+	case paymentorder.FieldSubscriptionDiscountAmount:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSubscriptionDiscountAmount(v)
 		return nil
 	case paymentorder.FieldPayAmount:
 		v, ok := value.(float64)
@@ -30147,6 +30366,15 @@ func (m *PaymentOrderMutation) ResetField(name string) error {
 		return nil
 	case paymentorder.FieldBonusAmount:
 		m.ResetBonusAmount()
+		return nil
+	case paymentorder.FieldSubscriptionDiscountCode:
+		m.ResetSubscriptionDiscountCode()
+		return nil
+	case paymentorder.FieldSubscriptionDiscountPercent:
+		m.ResetSubscriptionDiscountPercent()
+		return nil
+	case paymentorder.FieldSubscriptionDiscountAmount:
+		m.ResetSubscriptionDiscountAmount()
 		return nil
 	case paymentorder.FieldPayAmount:
 		m.ResetPayAmount()

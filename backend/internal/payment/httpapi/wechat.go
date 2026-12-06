@@ -97,6 +97,8 @@ type WeChatPaymentToken struct {
 // WechatPaymentOAuthContext carries encoded purchase inputs across the browser
 // OAuth redirect.
 type WechatPaymentOAuthContext struct {
+	DiscountPayPercent float64 `json:"discount_pay_percent,omitempty"` // expected percentage retained during OAuth
+	DiscountCode       string  `json:"discount_code,omitempty"`        // subscription pricing code during OAuth
 	// PaymentType is selected from supported WeChat labels at start. An empty
 	// decoded context defaults it at callback; resume-token creation applies its
 	// own visible method normalization.
@@ -158,11 +160,22 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthStart(c *gin.Context) {
 	if redirectTo == "" {
 		redirectTo = WechatPaymentOAuthDefaultTo
 	}
+	discountPayPercent := 0.0
+	if raw := c.Query("discount_pay_percent"); raw != "" {
+		var err error
+		discountPayPercent, err = strconv.ParseFloat(raw, 64)
+		if err != nil || !(discountPayPercent > 0 && discountPayPercent < 100) {
+			response.BadRequest(c, "Invalid discount payable percentage")
+			return
+		}
+	}
 	rawContext, err := EncodeWeChatPaymentOAuthContext(WechatPaymentOAuthContext{
-		PaymentType: paymentType,
-		Amount:      strings.TrimSpace(c.Query("amount")),
-		OrderType:   strings.TrimSpace(c.Query("order_type")),
-		PlanID:      ParseWeChatPaymentPlanID(c.Query("plan_id")),
+		PaymentType:        paymentType,
+		Amount:             strings.TrimSpace(c.Query("amount")),
+		OrderType:          strings.TrimSpace(c.Query("order_type")),
+		PlanID:             ParseWeChatPaymentPlanID(c.Query("plan_id")),
+		DiscountCode:       strings.TrimSpace(c.Query("discount_code")),
+		DiscountPayPercent: discountPayPercent,
 	})
 	if err != nil {
 		response.ErrorFrom(c, infraerrors.InternalServer("OAUTH_CONTEXT_ENCODE_FAILED", "failed to encode oauth context").WithCause(err))
@@ -279,13 +292,15 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 	}
 
 	resumeToken, err := h.options.Resume().CreateWeChatPaymentResumeToken(payment.WeChatPaymentResumeClaims{
-		OpenID:      openid,
-		PaymentType: paymentContext.PaymentType,
-		Amount:      paymentContext.Amount,
-		OrderType:   paymentContext.OrderType,
-		PlanID:      paymentContext.PlanID,
-		RedirectTo:  redirectTo,
-		Scope:       scope,
+		OpenID:             openid,
+		PaymentType:        paymentContext.PaymentType,
+		Amount:             paymentContext.Amount,
+		OrderType:          paymentContext.OrderType,
+		PlanID:             paymentContext.PlanID,
+		DiscountCode:       paymentContext.DiscountCode,
+		DiscountPayPercent: paymentContext.DiscountPayPercent,
+		RedirectTo:         redirectTo,
+		Scope:              scope,
 	})
 	if err != nil {
 		identityhttp.RedirectOAuthError(c, frontendCallback, "invalid_context", "failed to encode payment resume context", "")

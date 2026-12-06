@@ -85,6 +85,21 @@ func BonusAmount(v float64) predicate.PaymentOrder {
 	return predicate.PaymentOrder(sql.FieldEQ(FieldBonusAmount, v))
 }
 
+// SubscriptionDiscountCode applies equality check predicate on the "subscription_discount_code" field. It's identical to SubscriptionDiscountCodeEQ.
+func SubscriptionDiscountCode(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldEQ(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountPercent applies equality check predicate on the "subscription_discount_percent" field. It's identical to SubscriptionDiscountPercentEQ.
+func SubscriptionDiscountPercent(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldEQ(FieldSubscriptionDiscountPercent, v))
+}
+
+// SubscriptionDiscountAmount applies equality check predicate on the "subscription_discount_amount" field. It's identical to SubscriptionDiscountAmountEQ.
+func SubscriptionDiscountAmount(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldEQ(FieldSubscriptionDiscountAmount, v))
+}
+
 // PayAmount applies equality check predicate on the "pay_amount" field. It's identical to PayAmountEQ.
 func PayAmount(v float64) predicate.PaymentOrder {
 	return predicate.PaymentOrder(sql.FieldEQ(FieldPayAmount, v))
@@ -583,6 +598,151 @@ func BonusAmountLT(v float64) predicate.PaymentOrder {
 // BonusAmountLTE applies the LTE predicate on the "bonus_amount" field.
 func BonusAmountLTE(v float64) predicate.PaymentOrder {
 	return predicate.PaymentOrder(sql.FieldLTE(FieldBonusAmount, v))
+}
+
+// SubscriptionDiscountCodeEQ applies the EQ predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeEQ(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldEQ(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountCodeNEQ applies the NEQ predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeNEQ(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldNEQ(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountCodeIn applies the In predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeIn(vs ...string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldIn(FieldSubscriptionDiscountCode, vs...))
+}
+
+// SubscriptionDiscountCodeNotIn applies the NotIn predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeNotIn(vs ...string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldNotIn(FieldSubscriptionDiscountCode, vs...))
+}
+
+// SubscriptionDiscountCodeGT applies the GT predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeGT(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldGT(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountCodeGTE applies the GTE predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeGTE(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldGTE(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountCodeLT applies the LT predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeLT(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldLT(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountCodeLTE applies the LTE predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeLTE(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldLTE(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountCodeContains applies the Contains predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeContains(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldContains(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountCodeHasPrefix applies the HasPrefix predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeHasPrefix(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldHasPrefix(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountCodeHasSuffix applies the HasSuffix predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeHasSuffix(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldHasSuffix(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountCodeEqualFold applies the EqualFold predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeEqualFold(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldEqualFold(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountCodeContainsFold applies the ContainsFold predicate on the "subscription_discount_code" field.
+func SubscriptionDiscountCodeContainsFold(v string) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldContainsFold(FieldSubscriptionDiscountCode, v))
+}
+
+// SubscriptionDiscountPercentEQ applies the EQ predicate on the "subscription_discount_percent" field.
+func SubscriptionDiscountPercentEQ(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldEQ(FieldSubscriptionDiscountPercent, v))
+}
+
+// SubscriptionDiscountPercentNEQ applies the NEQ predicate on the "subscription_discount_percent" field.
+func SubscriptionDiscountPercentNEQ(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldNEQ(FieldSubscriptionDiscountPercent, v))
+}
+
+// SubscriptionDiscountPercentIn applies the In predicate on the "subscription_discount_percent" field.
+func SubscriptionDiscountPercentIn(vs ...float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldIn(FieldSubscriptionDiscountPercent, vs...))
+}
+
+// SubscriptionDiscountPercentNotIn applies the NotIn predicate on the "subscription_discount_percent" field.
+func SubscriptionDiscountPercentNotIn(vs ...float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldNotIn(FieldSubscriptionDiscountPercent, vs...))
+}
+
+// SubscriptionDiscountPercentGT applies the GT predicate on the "subscription_discount_percent" field.
+func SubscriptionDiscountPercentGT(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldGT(FieldSubscriptionDiscountPercent, v))
+}
+
+// SubscriptionDiscountPercentGTE applies the GTE predicate on the "subscription_discount_percent" field.
+func SubscriptionDiscountPercentGTE(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldGTE(FieldSubscriptionDiscountPercent, v))
+}
+
+// SubscriptionDiscountPercentLT applies the LT predicate on the "subscription_discount_percent" field.
+func SubscriptionDiscountPercentLT(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldLT(FieldSubscriptionDiscountPercent, v))
+}
+
+// SubscriptionDiscountPercentLTE applies the LTE predicate on the "subscription_discount_percent" field.
+func SubscriptionDiscountPercentLTE(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldLTE(FieldSubscriptionDiscountPercent, v))
+}
+
+// SubscriptionDiscountAmountEQ applies the EQ predicate on the "subscription_discount_amount" field.
+func SubscriptionDiscountAmountEQ(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldEQ(FieldSubscriptionDiscountAmount, v))
+}
+
+// SubscriptionDiscountAmountNEQ applies the NEQ predicate on the "subscription_discount_amount" field.
+func SubscriptionDiscountAmountNEQ(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldNEQ(FieldSubscriptionDiscountAmount, v))
+}
+
+// SubscriptionDiscountAmountIn applies the In predicate on the "subscription_discount_amount" field.
+func SubscriptionDiscountAmountIn(vs ...float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldIn(FieldSubscriptionDiscountAmount, vs...))
+}
+
+// SubscriptionDiscountAmountNotIn applies the NotIn predicate on the "subscription_discount_amount" field.
+func SubscriptionDiscountAmountNotIn(vs ...float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldNotIn(FieldSubscriptionDiscountAmount, vs...))
+}
+
+// SubscriptionDiscountAmountGT applies the GT predicate on the "subscription_discount_amount" field.
+func SubscriptionDiscountAmountGT(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldGT(FieldSubscriptionDiscountAmount, v))
+}
+
+// SubscriptionDiscountAmountGTE applies the GTE predicate on the "subscription_discount_amount" field.
+func SubscriptionDiscountAmountGTE(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldGTE(FieldSubscriptionDiscountAmount, v))
+}
+
+// SubscriptionDiscountAmountLT applies the LT predicate on the "subscription_discount_amount" field.
+func SubscriptionDiscountAmountLT(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldLT(FieldSubscriptionDiscountAmount, v))
+}
+
+// SubscriptionDiscountAmountLTE applies the LTE predicate on the "subscription_discount_amount" field.
+func SubscriptionDiscountAmountLTE(v float64) predicate.PaymentOrder {
+	return predicate.PaymentOrder(sql.FieldLTE(FieldSubscriptionDiscountAmount, v))
 }
 
 // PayAmountEQ applies the EQ predicate on the "pay_amount" field.

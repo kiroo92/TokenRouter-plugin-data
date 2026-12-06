@@ -75,6 +75,7 @@ type CheckoutStore interface {
 // CheckoutRuntime supplies buyer, provider, OAuth, observation, and audit
 // operations.
 type CheckoutRuntime struct {
+	Discounts *SubscriptionDiscounts // optional subscription code policy service
 	// User returns a nonnil buyer on success for CreateOrder. The account state
 	// and profile are read before the local order is persisted.
 	User func(context.Context, int64) (*Buyer, error)

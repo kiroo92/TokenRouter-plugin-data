@@ -76,6 +76,48 @@ func (_c *PaymentOrderCreate) SetNillableBonusAmount(v *float64) *PaymentOrderCr
 	return _c
 }
 
+// SetSubscriptionDiscountCode sets the "subscription_discount_code" field.
+func (_c *PaymentOrderCreate) SetSubscriptionDiscountCode(v string) *PaymentOrderCreate {
+	_c.mutation.SetSubscriptionDiscountCode(v)
+	return _c
+}
+
+// SetNillableSubscriptionDiscountCode sets the "subscription_discount_code" field if the given value is not nil.
+func (_c *PaymentOrderCreate) SetNillableSubscriptionDiscountCode(v *string) *PaymentOrderCreate {
+	if v != nil {
+		_c.SetSubscriptionDiscountCode(*v)
+	}
+	return _c
+}
+
+// SetSubscriptionDiscountPercent sets the "subscription_discount_percent" field.
+func (_c *PaymentOrderCreate) SetSubscriptionDiscountPercent(v float64) *PaymentOrderCreate {
+	_c.mutation.SetSubscriptionDiscountPercent(v)
+	return _c
+}
+
+// SetNillableSubscriptionDiscountPercent sets the "subscription_discount_percent" field if the given value is not nil.
+func (_c *PaymentOrderCreate) SetNillableSubscriptionDiscountPercent(v *float64) *PaymentOrderCreate {
+	if v != nil {
+		_c.SetSubscriptionDiscountPercent(*v)
+	}
+	return _c
+}
+
+// SetSubscriptionDiscountAmount sets the "subscription_discount_amount" field.
+func (_c *PaymentOrderCreate) SetSubscriptionDiscountAmount(v float64) *PaymentOrderCreate {
+	_c.mutation.SetSubscriptionDiscountAmount(v)
+	return _c
+}
+
+// SetNillableSubscriptionDiscountAmount sets the "subscription_discount_amount" field if the given value is not nil.
+func (_c *PaymentOrderCreate) SetNillableSubscriptionDiscountAmount(v *float64) *PaymentOrderCreate {
+	if v != nil {
+		_c.SetSubscriptionDiscountAmount(*v)
+	}
+	return _c
+}
+
 // SetPayAmount sets the "pay_amount" field.
 func (_c *PaymentOrderCreate) SetPayAmount(v float64) *PaymentOrderCreate {
 	_c.mutation.SetPayAmount(v)
@@ -636,6 +678,18 @@ func (_c *PaymentOrderCreate) defaults() {
 		v := paymentorder.DefaultBonusAmount
 		_c.mutation.SetBonusAmount(v)
 	}
+	if _, ok := _c.mutation.SubscriptionDiscountCode(); !ok {
+		v := paymentorder.DefaultSubscriptionDiscountCode
+		_c.mutation.SetSubscriptionDiscountCode(v)
+	}
+	if _, ok := _c.mutation.SubscriptionDiscountPercent(); !ok {
+		v := paymentorder.DefaultSubscriptionDiscountPercent
+		_c.mutation.SetSubscriptionDiscountPercent(v)
+	}
+	if _, ok := _c.mutation.SubscriptionDiscountAmount(); !ok {
+		v := paymentorder.DefaultSubscriptionDiscountAmount
+		_c.mutation.SetSubscriptionDiscountAmount(v)
+	}
 	if _, ok := _c.mutation.FeeRate(); !ok {
 		v := paymentorder.DefaultFeeRate
 		_c.mutation.SetFeeRate(v)
@@ -708,6 +762,20 @@ func (_c *PaymentOrderCreate) check() error {
 	}
 	if _, ok := _c.mutation.BonusAmount(); !ok {
 		return &ValidationError{Name: "bonus_amount", err: errors.New(`ent: missing required field "PaymentOrder.bonus_amount"`)}
+	}
+	if _, ok := _c.mutation.SubscriptionDiscountCode(); !ok {
+		return &ValidationError{Name: "subscription_discount_code", err: errors.New(`ent: missing required field "PaymentOrder.subscription_discount_code"`)}
+	}
+	if v, ok := _c.mutation.SubscriptionDiscountCode(); ok {
+		if err := paymentorder.SubscriptionDiscountCodeValidator(v); err != nil {
+			return &ValidationError{Name: "subscription_discount_code", err: fmt.Errorf(`ent: validator failed for field "PaymentOrder.subscription_discount_code": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.SubscriptionDiscountPercent(); !ok {
+		return &ValidationError{Name: "subscription_discount_percent", err: errors.New(`ent: missing required field "PaymentOrder.subscription_discount_percent"`)}
+	}
+	if _, ok := _c.mutation.SubscriptionDiscountAmount(); !ok {
+		return &ValidationError{Name: "subscription_discount_amount", err: errors.New(`ent: missing required field "PaymentOrder.subscription_discount_amount"`)}
 	}
 	if _, ok := _c.mutation.PayAmount(); !ok {
 		return &ValidationError{Name: "pay_amount", err: errors.New(`ent: missing required field "PaymentOrder.pay_amount"`)}
@@ -882,6 +950,18 @@ func (_c *PaymentOrderCreate) createSpec() (*PaymentOrder, *sqlgraph.CreateSpec)
 	if value, ok := _c.mutation.BonusAmount(); ok {
 		_spec.SetField(paymentorder.FieldBonusAmount, field.TypeFloat64, value)
 		_node.BonusAmount = value
+	}
+	if value, ok := _c.mutation.SubscriptionDiscountCode(); ok {
+		_spec.SetField(paymentorder.FieldSubscriptionDiscountCode, field.TypeString, value)
+		_node.SubscriptionDiscountCode = value
+	}
+	if value, ok := _c.mutation.SubscriptionDiscountPercent(); ok {
+		_spec.SetField(paymentorder.FieldSubscriptionDiscountPercent, field.TypeFloat64, value)
+		_node.SubscriptionDiscountPercent = value
+	}
+	if value, ok := _c.mutation.SubscriptionDiscountAmount(); ok {
+		_spec.SetField(paymentorder.FieldSubscriptionDiscountAmount, field.TypeFloat64, value)
+		_node.SubscriptionDiscountAmount = value
 	}
 	if value, ok := _c.mutation.PayAmount(); ok {
 		_spec.SetField(paymentorder.FieldPayAmount, field.TypeFloat64, value)
@@ -1207,6 +1287,54 @@ func (u *PaymentOrderUpsert) UpdateBonusAmount() *PaymentOrderUpsert {
 // AddBonusAmount adds v to the "bonus_amount" field.
 func (u *PaymentOrderUpsert) AddBonusAmount(v float64) *PaymentOrderUpsert {
 	u.Add(paymentorder.FieldBonusAmount, v)
+	return u
+}
+
+// SetSubscriptionDiscountCode sets the "subscription_discount_code" field.
+func (u *PaymentOrderUpsert) SetSubscriptionDiscountCode(v string) *PaymentOrderUpsert {
+	u.Set(paymentorder.FieldSubscriptionDiscountCode, v)
+	return u
+}
+
+// UpdateSubscriptionDiscountCode sets the "subscription_discount_code" field to the value that was provided on create.
+func (u *PaymentOrderUpsert) UpdateSubscriptionDiscountCode() *PaymentOrderUpsert {
+	u.SetExcluded(paymentorder.FieldSubscriptionDiscountCode)
+	return u
+}
+
+// SetSubscriptionDiscountPercent sets the "subscription_discount_percent" field.
+func (u *PaymentOrderUpsert) SetSubscriptionDiscountPercent(v float64) *PaymentOrderUpsert {
+	u.Set(paymentorder.FieldSubscriptionDiscountPercent, v)
+	return u
+}
+
+// UpdateSubscriptionDiscountPercent sets the "subscription_discount_percent" field to the value that was provided on create.
+func (u *PaymentOrderUpsert) UpdateSubscriptionDiscountPercent() *PaymentOrderUpsert {
+	u.SetExcluded(paymentorder.FieldSubscriptionDiscountPercent)
+	return u
+}
+
+// AddSubscriptionDiscountPercent adds v to the "subscription_discount_percent" field.
+func (u *PaymentOrderUpsert) AddSubscriptionDiscountPercent(v float64) *PaymentOrderUpsert {
+	u.Add(paymentorder.FieldSubscriptionDiscountPercent, v)
+	return u
+}
+
+// SetSubscriptionDiscountAmount sets the "subscription_discount_amount" field.
+func (u *PaymentOrderUpsert) SetSubscriptionDiscountAmount(v float64) *PaymentOrderUpsert {
+	u.Set(paymentorder.FieldSubscriptionDiscountAmount, v)
+	return u
+}
+
+// UpdateSubscriptionDiscountAmount sets the "subscription_discount_amount" field to the value that was provided on create.
+func (u *PaymentOrderUpsert) UpdateSubscriptionDiscountAmount() *PaymentOrderUpsert {
+	u.SetExcluded(paymentorder.FieldSubscriptionDiscountAmount)
+	return u
+}
+
+// AddSubscriptionDiscountAmount adds v to the "subscription_discount_amount" field.
+func (u *PaymentOrderUpsert) AddSubscriptionDiscountAmount(v float64) *PaymentOrderUpsert {
+	u.Add(paymentorder.FieldSubscriptionDiscountAmount, v)
 	return u
 }
 
@@ -2035,6 +2163,62 @@ func (u *PaymentOrderUpsertOne) AddBonusAmount(v float64) *PaymentOrderUpsertOne
 func (u *PaymentOrderUpsertOne) UpdateBonusAmount() *PaymentOrderUpsertOne {
 	return u.Update(func(s *PaymentOrderUpsert) {
 		s.UpdateBonusAmount()
+	})
+}
+
+// SetSubscriptionDiscountCode sets the "subscription_discount_code" field.
+func (u *PaymentOrderUpsertOne) SetSubscriptionDiscountCode(v string) *PaymentOrderUpsertOne {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.SetSubscriptionDiscountCode(v)
+	})
+}
+
+// UpdateSubscriptionDiscountCode sets the "subscription_discount_code" field to the value that was provided on create.
+func (u *PaymentOrderUpsertOne) UpdateSubscriptionDiscountCode() *PaymentOrderUpsertOne {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.UpdateSubscriptionDiscountCode()
+	})
+}
+
+// SetSubscriptionDiscountPercent sets the "subscription_discount_percent" field.
+func (u *PaymentOrderUpsertOne) SetSubscriptionDiscountPercent(v float64) *PaymentOrderUpsertOne {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.SetSubscriptionDiscountPercent(v)
+	})
+}
+
+// AddSubscriptionDiscountPercent adds v to the "subscription_discount_percent" field.
+func (u *PaymentOrderUpsertOne) AddSubscriptionDiscountPercent(v float64) *PaymentOrderUpsertOne {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.AddSubscriptionDiscountPercent(v)
+	})
+}
+
+// UpdateSubscriptionDiscountPercent sets the "subscription_discount_percent" field to the value that was provided on create.
+func (u *PaymentOrderUpsertOne) UpdateSubscriptionDiscountPercent() *PaymentOrderUpsertOne {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.UpdateSubscriptionDiscountPercent()
+	})
+}
+
+// SetSubscriptionDiscountAmount sets the "subscription_discount_amount" field.
+func (u *PaymentOrderUpsertOne) SetSubscriptionDiscountAmount(v float64) *PaymentOrderUpsertOne {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.SetSubscriptionDiscountAmount(v)
+	})
+}
+
+// AddSubscriptionDiscountAmount adds v to the "subscription_discount_amount" field.
+func (u *PaymentOrderUpsertOne) AddSubscriptionDiscountAmount(v float64) *PaymentOrderUpsertOne {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.AddSubscriptionDiscountAmount(v)
+	})
+}
+
+// UpdateSubscriptionDiscountAmount sets the "subscription_discount_amount" field to the value that was provided on create.
+func (u *PaymentOrderUpsertOne) UpdateSubscriptionDiscountAmount() *PaymentOrderUpsertOne {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.UpdateSubscriptionDiscountAmount()
 	})
 }
 
@@ -3142,6 +3326,62 @@ func (u *PaymentOrderUpsertBulk) AddBonusAmount(v float64) *PaymentOrderUpsertBu
 func (u *PaymentOrderUpsertBulk) UpdateBonusAmount() *PaymentOrderUpsertBulk {
 	return u.Update(func(s *PaymentOrderUpsert) {
 		s.UpdateBonusAmount()
+	})
+}
+
+// SetSubscriptionDiscountCode sets the "subscription_discount_code" field.
+func (u *PaymentOrderUpsertBulk) SetSubscriptionDiscountCode(v string) *PaymentOrderUpsertBulk {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.SetSubscriptionDiscountCode(v)
+	})
+}
+
+// UpdateSubscriptionDiscountCode sets the "subscription_discount_code" field to the value that was provided on create.
+func (u *PaymentOrderUpsertBulk) UpdateSubscriptionDiscountCode() *PaymentOrderUpsertBulk {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.UpdateSubscriptionDiscountCode()
+	})
+}
+
+// SetSubscriptionDiscountPercent sets the "subscription_discount_percent" field.
+func (u *PaymentOrderUpsertBulk) SetSubscriptionDiscountPercent(v float64) *PaymentOrderUpsertBulk {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.SetSubscriptionDiscountPercent(v)
+	})
+}
+
+// AddSubscriptionDiscountPercent adds v to the "subscription_discount_percent" field.
+func (u *PaymentOrderUpsertBulk) AddSubscriptionDiscountPercent(v float64) *PaymentOrderUpsertBulk {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.AddSubscriptionDiscountPercent(v)
+	})
+}
+
+// UpdateSubscriptionDiscountPercent sets the "subscription_discount_percent" field to the value that was provided on create.
+func (u *PaymentOrderUpsertBulk) UpdateSubscriptionDiscountPercent() *PaymentOrderUpsertBulk {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.UpdateSubscriptionDiscountPercent()
+	})
+}
+
+// SetSubscriptionDiscountAmount sets the "subscription_discount_amount" field.
+func (u *PaymentOrderUpsertBulk) SetSubscriptionDiscountAmount(v float64) *PaymentOrderUpsertBulk {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.SetSubscriptionDiscountAmount(v)
+	})
+}
+
+// AddSubscriptionDiscountAmount adds v to the "subscription_discount_amount" field.
+func (u *PaymentOrderUpsertBulk) AddSubscriptionDiscountAmount(v float64) *PaymentOrderUpsertBulk {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.AddSubscriptionDiscountAmount(v)
+	})
+}
+
+// UpdateSubscriptionDiscountAmount sets the "subscription_discount_amount" field to the value that was provided on create.
+func (u *PaymentOrderUpsertBulk) UpdateSubscriptionDiscountAmount() *PaymentOrderUpsertBulk {
+	return u.Update(func(s *PaymentOrderUpsert) {
+		s.UpdateSubscriptionDiscountAmount()
 	})
 }
 

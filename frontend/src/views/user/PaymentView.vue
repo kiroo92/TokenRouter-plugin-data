@@ -330,6 +330,55 @@
                   }}</p>
                 </section>
 
+                <section
+                  v-if="isSubscriptionCheckout"
+                  class="card mt-4 p-4 sm:p-6"
+                  data-test="subscription-discount"
+                >
+                  <label for="subscription-code-input" class="input-label">{{
+                    t('payment.discountCode')
+                  }}</label>
+                  <div class="flex gap-2">
+                    <input
+                      id="subscription-code-input"
+                      v-model="discountInput"
+                      class="input min-w-0 flex-1"
+                      maxlength="32"
+                      autocomplete="off"
+                      :placeholder="t('payment.discountCodePlaceholder')"
+                      @keydown.enter.prevent="subscriptionDiscount.apply()"
+                    />
+                    <button
+                      type="button"
+                      class="btn btn-secondary"
+                      :disabled="applyingDiscount || !discountInput.trim() || !selectedMethod"
+                      @click="subscriptionDiscount.apply()"
+                      >{{
+                        t(applyingDiscount ? 'common.loading' : 'payment.discountApply')
+                      }}</button
+                    >
+                  </div>
+                  <p
+                    v-if="discountError"
+                    class="mt-2 text-sm text-red-600 dark:text-red-400"
+                    role="alert"
+                    >{{ discountError }}</p
+                  >
+                  <p
+                    v-else-if="discountQuote"
+                    class="mt-2 text-sm text-gray-600 dark:text-dark-300"
+                    >{{
+                      t('payment.discountApplied', {
+                        code: discountQuote.code,
+                        percent: discountQuote.pay_percent,
+                      })
+                    }}</p
+                  >
+                  <p v-else-if="discountInput.trim()" class="input-hint">{{
+                    t('payment.discountApplyFirst')
+                  }}</p>
+                </section>
+
                 <section v-if="enabledMethods.length >= 1" class="card mt-4 p-4 sm:p-6">
                   <h2 class="mb-4 text-base font-semibold text-gray-900 dark:text-white">{{
                     t('payment.paymentMethod')
@@ -478,6 +527,18 @@
                       </dl>
                     </Collapse>
                     <dl class="mt-2 space-y-2">
+                      <div
+                        v-if="isSubscriptionCheckout && discountQuote"
+                        class="flex justify-between gap-4"
+                        data-test="subscription-discount-summary"
+                      >
+                        <dt class="text-gray-500 dark:text-dark-400">{{
+                          t('payment.discountAmount')
+                        }}</dt>
+                        <dd class="font-medium tabular-nums text-gray-900 dark:text-dark-100"
+                          >−{{ formatSelectedPaymentAmount(discountQuote.discount_amount) }}</dd
+                        >
+                      </div>
                       <div
                         class="flex items-baseline justify-between gap-4 border-t border-gray-100 pt-3 dark:border-dark-700"
                       >
@@ -702,7 +763,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { I18nT, useI18n } from 'vue-i18n'
 import { useNow } from '@vueuse/core'
 import { quoteRechargeBonus, rechargeCampaignActive } from '@/utils/payment/rechargeBonus'
-import { isValidRechargeCredit } from '@/utils/payment/rechargeCredit'
+import { calculateRechargeCredit, isValidRechargeCredit } from '@/utils/payment/rechargeCredit'
 import { useRoute } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -740,6 +801,7 @@ import {
 import { planValiditySuffix as validitySuffixOf } from '@/utils/payment/validity'
 import type { PaymentMethodOption } from '@/components/payment/PaymentMethodSelector.vue'
 import { usePaymentCheckout } from './payment/usePaymentCheckout'
+import { useSubscriptionDiscount } from './payment/useSubscriptionDiscount'
 import { usePaymentSelection } from './payment/usePaymentSelection'
 
 /**
@@ -814,6 +876,18 @@ const checkout = ref<CheckoutInfoResponse>({
   stripe_publishable_key: '',
 })
 
+// Applied codes belong to the current plan and payment method; selection changes
+// clear them before the payment controller can submit another purchase.
+const subscriptionDiscount = useSubscriptionDiscount(selectedPlan, selectedMethod)
+const {
+  input: discountInput,
+  quote: discountQuote,
+  applying: applyingDiscount,
+  error: discountError,
+  appliedCode: discountCode,
+  appliedPercent: discountPayPercent,
+} = subscriptionDiscount
+
 const {
   submitting,
   errorMessage,
@@ -832,6 +906,8 @@ const {
   selectedPlan,
   amount,
   buildStripeBillingInfo,
+  discountCode,
+  discountPayPercent,
 })
 
 const {
@@ -1233,7 +1309,14 @@ const subMethodOptions = computed<PaymentMethodOption[]>(() => {
   return enabledMethods.value.map((type) => {
     const ml = visibleMethods.value[type]
     const currency = normalizePaymentCurrency(ml?.currency)
-    const baseAmount = subscriptionPaymentAmountForCurrency(planPrice, currency)
+    let baseAmount = subscriptionPaymentAmountForCurrency(planPrice, currency)
+    if (type === selectedMethod.value && discountQuote.value) {
+      baseAmount = calculateRechargeCredit(
+        baseAmount,
+        Math.round(discountQuote.value.pay_percent * 100) / 10000,
+        paymentCurrencyFractionDigits(currency),
+      )
+    }
     return {
       type,
       fee_fixed: ml?.fee_fixed ?? 0,
@@ -1247,10 +1330,22 @@ const subMethodOptions = computed<PaymentMethodOption[]>(() => {
 })
 
 const subscriptionFeeBreakdown = computed(() => {
-  const baseAmount = subscriptionPaymentAmountForCurrency(
+  let baseAmount = subscriptionPaymentAmountForCurrency(
     selectedPlan.value?.price ?? 0,
     selectedCurrency.value,
   )
+  if (discountQuote.value) {
+    baseAmount = roundMoneyForCurrency(
+      discountQuote.value.original_amount - discountQuote.value.discount_amount,
+      selectedCurrency.value,
+    )
+    const fee = calculateFeeBreakdown(baseAmount, selectedMethod.value)
+    return {
+      ...fee,
+      totalFee: discountQuote.value.fee_amount,
+      payAmount: discountQuote.value.pay_amount,
+    }
+  }
   return calculateFeeBreakdown(baseAmount, selectedMethod.value)
 })
 const subTotalAmount = computed(() => subscriptionFeeBreakdown.value.payAmount)
@@ -1258,7 +1353,9 @@ const subTotalAmount = computed(() => subscriptionFeeBreakdown.value.payAmount)
 const canSubmitSubscription = computed(
   () =>
     selectedPlan.value !== null &&
-    amountFitsMethod(selectedPlan.value.price, selectedMethod.value) &&
+    amountFitsMethod(subTotalAmount.value, selectedMethod.value) &&
+    !applyingDiscount.value &&
+    (!discountInput.value.trim() || Boolean(discountQuote.value)) &&
     selectedLimit.value?.available !== false &&
     (!isStripeSelected.value ||
       (billingInfo.name.trim() !== '' && billingInfo.email.trim() !== '')),
@@ -1413,6 +1510,7 @@ async function handleSubmitRecharge() {
  * submission leaves checkout unchanged.
  */
 async function confirmSubscribe() {
+  if (applyingDiscount.value || (discountInput.value.trim() && !discountQuote.value)) return
   if (!selectedPlan.value || submitting.value) return
   if (!validateStripeBillingInfo()) return
   const plan = selectedPlan.value

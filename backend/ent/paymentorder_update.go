@@ -134,6 +134,62 @@ func (_u *PaymentOrderUpdate) AddBonusAmount(v float64) *PaymentOrderUpdate {
 	return _u
 }
 
+// SetSubscriptionDiscountCode sets the "subscription_discount_code" field.
+func (_u *PaymentOrderUpdate) SetSubscriptionDiscountCode(v string) *PaymentOrderUpdate {
+	_u.mutation.SetSubscriptionDiscountCode(v)
+	return _u
+}
+
+// SetNillableSubscriptionDiscountCode sets the "subscription_discount_code" field if the given value is not nil.
+func (_u *PaymentOrderUpdate) SetNillableSubscriptionDiscountCode(v *string) *PaymentOrderUpdate {
+	if v != nil {
+		_u.SetSubscriptionDiscountCode(*v)
+	}
+	return _u
+}
+
+// SetSubscriptionDiscountPercent sets the "subscription_discount_percent" field.
+func (_u *PaymentOrderUpdate) SetSubscriptionDiscountPercent(v float64) *PaymentOrderUpdate {
+	_u.mutation.ResetSubscriptionDiscountPercent()
+	_u.mutation.SetSubscriptionDiscountPercent(v)
+	return _u
+}
+
+// SetNillableSubscriptionDiscountPercent sets the "subscription_discount_percent" field if the given value is not nil.
+func (_u *PaymentOrderUpdate) SetNillableSubscriptionDiscountPercent(v *float64) *PaymentOrderUpdate {
+	if v != nil {
+		_u.SetSubscriptionDiscountPercent(*v)
+	}
+	return _u
+}
+
+// AddSubscriptionDiscountPercent adds value to the "subscription_discount_percent" field.
+func (_u *PaymentOrderUpdate) AddSubscriptionDiscountPercent(v float64) *PaymentOrderUpdate {
+	_u.mutation.AddSubscriptionDiscountPercent(v)
+	return _u
+}
+
+// SetSubscriptionDiscountAmount sets the "subscription_discount_amount" field.
+func (_u *PaymentOrderUpdate) SetSubscriptionDiscountAmount(v float64) *PaymentOrderUpdate {
+	_u.mutation.ResetSubscriptionDiscountAmount()
+	_u.mutation.SetSubscriptionDiscountAmount(v)
+	return _u
+}
+
+// SetNillableSubscriptionDiscountAmount sets the "subscription_discount_amount" field if the given value is not nil.
+func (_u *PaymentOrderUpdate) SetNillableSubscriptionDiscountAmount(v *float64) *PaymentOrderUpdate {
+	if v != nil {
+		_u.SetSubscriptionDiscountAmount(*v)
+	}
+	return _u
+}
+
+// AddSubscriptionDiscountAmount adds value to the "subscription_discount_amount" field.
+func (_u *PaymentOrderUpdate) AddSubscriptionDiscountAmount(v float64) *PaymentOrderUpdate {
+	_u.mutation.AddSubscriptionDiscountAmount(v)
+	return _u
+}
+
 // SetPayAmount sets the "pay_amount" field.
 func (_u *PaymentOrderUpdate) SetPayAmount(v float64) *PaymentOrderUpdate {
 	_u.mutation.ResetPayAmount()
@@ -941,6 +997,11 @@ func (_u *PaymentOrderUpdate) check() error {
 			return &ValidationError{Name: "user_name", err: fmt.Errorf(`ent: validator failed for field "PaymentOrder.user_name": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.SubscriptionDiscountCode(); ok {
+		if err := paymentorder.SubscriptionDiscountCodeValidator(v); err != nil {
+			return &ValidationError{Name: "subscription_discount_code", err: fmt.Errorf(`ent: validator failed for field "PaymentOrder.subscription_discount_code": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.RechargeCode(); ok {
 		if err := paymentorder.RechargeCodeValidator(v); err != nil {
 			return &ValidationError{Name: "recharge_code", err: fmt.Errorf(`ent: validator failed for field "PaymentOrder.recharge_code": %w`, err)}
@@ -1052,6 +1113,21 @@ func (_u *PaymentOrderUpdate) sqlSave(ctx context.Context) (_node int, err error
 	}
 	if value, ok := _u.mutation.AddedBonusAmount(); ok {
 		_spec.AddField(paymentorder.FieldBonusAmount, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.SubscriptionDiscountCode(); ok {
+		_spec.SetField(paymentorder.FieldSubscriptionDiscountCode, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.SubscriptionDiscountPercent(); ok {
+		_spec.SetField(paymentorder.FieldSubscriptionDiscountPercent, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedSubscriptionDiscountPercent(); ok {
+		_spec.AddField(paymentorder.FieldSubscriptionDiscountPercent, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.SubscriptionDiscountAmount(); ok {
+		_spec.SetField(paymentorder.FieldSubscriptionDiscountAmount, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedSubscriptionDiscountAmount(); ok {
+		_spec.AddField(paymentorder.FieldSubscriptionDiscountAmount, field.TypeFloat64, value)
 	}
 	if value, ok := _u.mutation.PayAmount(); ok {
 		_spec.SetField(paymentorder.FieldPayAmount, field.TypeFloat64, value)
@@ -1419,6 +1495,62 @@ func (_u *PaymentOrderUpdateOne) SetNillableBonusAmount(v *float64) *PaymentOrde
 // AddBonusAmount adds value to the "bonus_amount" field.
 func (_u *PaymentOrderUpdateOne) AddBonusAmount(v float64) *PaymentOrderUpdateOne {
 	_u.mutation.AddBonusAmount(v)
+	return _u
+}
+
+// SetSubscriptionDiscountCode sets the "subscription_discount_code" field.
+func (_u *PaymentOrderUpdateOne) SetSubscriptionDiscountCode(v string) *PaymentOrderUpdateOne {
+	_u.mutation.SetSubscriptionDiscountCode(v)
+	return _u
+}
+
+// SetNillableSubscriptionDiscountCode sets the "subscription_discount_code" field if the given value is not nil.
+func (_u *PaymentOrderUpdateOne) SetNillableSubscriptionDiscountCode(v *string) *PaymentOrderUpdateOne {
+	if v != nil {
+		_u.SetSubscriptionDiscountCode(*v)
+	}
+	return _u
+}
+
+// SetSubscriptionDiscountPercent sets the "subscription_discount_percent" field.
+func (_u *PaymentOrderUpdateOne) SetSubscriptionDiscountPercent(v float64) *PaymentOrderUpdateOne {
+	_u.mutation.ResetSubscriptionDiscountPercent()
+	_u.mutation.SetSubscriptionDiscountPercent(v)
+	return _u
+}
+
+// SetNillableSubscriptionDiscountPercent sets the "subscription_discount_percent" field if the given value is not nil.
+func (_u *PaymentOrderUpdateOne) SetNillableSubscriptionDiscountPercent(v *float64) *PaymentOrderUpdateOne {
+	if v != nil {
+		_u.SetSubscriptionDiscountPercent(*v)
+	}
+	return _u
+}
+
+// AddSubscriptionDiscountPercent adds value to the "subscription_discount_percent" field.
+func (_u *PaymentOrderUpdateOne) AddSubscriptionDiscountPercent(v float64) *PaymentOrderUpdateOne {
+	_u.mutation.AddSubscriptionDiscountPercent(v)
+	return _u
+}
+
+// SetSubscriptionDiscountAmount sets the "subscription_discount_amount" field.
+func (_u *PaymentOrderUpdateOne) SetSubscriptionDiscountAmount(v float64) *PaymentOrderUpdateOne {
+	_u.mutation.ResetSubscriptionDiscountAmount()
+	_u.mutation.SetSubscriptionDiscountAmount(v)
+	return _u
+}
+
+// SetNillableSubscriptionDiscountAmount sets the "subscription_discount_amount" field if the given value is not nil.
+func (_u *PaymentOrderUpdateOne) SetNillableSubscriptionDiscountAmount(v *float64) *PaymentOrderUpdateOne {
+	if v != nil {
+		_u.SetSubscriptionDiscountAmount(*v)
+	}
+	return _u
+}
+
+// AddSubscriptionDiscountAmount adds value to the "subscription_discount_amount" field.
+func (_u *PaymentOrderUpdateOne) AddSubscriptionDiscountAmount(v float64) *PaymentOrderUpdateOne {
+	_u.mutation.AddSubscriptionDiscountAmount(v)
 	return _u
 }
 
@@ -2242,6 +2374,11 @@ func (_u *PaymentOrderUpdateOne) check() error {
 			return &ValidationError{Name: "user_name", err: fmt.Errorf(`ent: validator failed for field "PaymentOrder.user_name": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.SubscriptionDiscountCode(); ok {
+		if err := paymentorder.SubscriptionDiscountCodeValidator(v); err != nil {
+			return &ValidationError{Name: "subscription_discount_code", err: fmt.Errorf(`ent: validator failed for field "PaymentOrder.subscription_discount_code": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.RechargeCode(); ok {
 		if err := paymentorder.RechargeCodeValidator(v); err != nil {
 			return &ValidationError{Name: "recharge_code", err: fmt.Errorf(`ent: validator failed for field "PaymentOrder.recharge_code": %w`, err)}
@@ -2370,6 +2507,21 @@ func (_u *PaymentOrderUpdateOne) sqlSave(ctx context.Context) (_node *PaymentOrd
 	}
 	if value, ok := _u.mutation.AddedBonusAmount(); ok {
 		_spec.AddField(paymentorder.FieldBonusAmount, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.SubscriptionDiscountCode(); ok {
+		_spec.SetField(paymentorder.FieldSubscriptionDiscountCode, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.SubscriptionDiscountPercent(); ok {
+		_spec.SetField(paymentorder.FieldSubscriptionDiscountPercent, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedSubscriptionDiscountPercent(); ok {
+		_spec.AddField(paymentorder.FieldSubscriptionDiscountPercent, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.SubscriptionDiscountAmount(); ok {
+		_spec.SetField(paymentorder.FieldSubscriptionDiscountAmount, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedSubscriptionDiscountAmount(); ok {
+		_spec.AddField(paymentorder.FieldSubscriptionDiscountAmount, field.TypeFloat64, value)
 	}
 	if value, ok := _u.mutation.PayAmount(); ok {
 		_spec.SetField(paymentorder.FieldPayAmount, field.TypeFloat64, value)

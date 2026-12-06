@@ -54,6 +54,10 @@
           {{ formatBalanceAmount(row.bonus_amount, { fractionDigits: 2 }) }}
         </div>
       </div>
+      <div v-if="row.subscription_discount_code" class="text-xs text-gray-500 dark:text-dark-400">
+        {{ row.subscription_discount_code }} · {{ t('payment.discountAmount') }}:
+        {{ formatGatewayAmount(row.subscription_discount_amount || 0, row.currency) }}
+      </div>
     </template>
     <template #cell-payment_type="{ value }">
       <span class="text-sm text-gray-700 dark:text-gray-300">{{

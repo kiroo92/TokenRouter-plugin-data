@@ -135,6 +135,17 @@
                 formatOrderAmount(order.bonus_amount || 0, 'balance')
               }}</span>
             </div>
+            <div
+              v-if="hasAmountFields(order) && order.subscription_discount_code"
+              class="flex justify-between gap-4"
+            >
+              <span class="text-gray-500 dark:text-gray-400"
+                >{{ t('payment.discountAmount') }} ({{ order.subscription_discount_code }})</span
+              >
+              <span class="font-medium text-gray-900 dark:text-white">{{
+                formatGatewayAmount(order.subscription_discount_amount || 0)
+              }}</span>
+            </div>
             <div v-if="hasPaymentType(order)" class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-400">{{
                 t('payment.orders.paymentMethod')

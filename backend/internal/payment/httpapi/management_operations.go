@@ -13,6 +13,45 @@ import (
 // ManagementOperations supplies stable permission identities and parameter descriptions
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
+	"payment.discount_codes.list": adminapi.Define(adminapi.Operation{
+		ID:          "payment.discount_codes.list",
+		Module:      "payment",
+		Title:       "List subscription discount codes",
+		Description: "List subscription discount policies with paid and reserved usage counts.",
+		Method:      "GET",
+		Path:        "/api/v1/admin/payment/discount-codes",
+		ReadOnly:    true,
+		Response:    "json",
+		BrowserPath: "/admin/settings",
+		Input:       adminapi.Arguments("/api/v1/admin/payment/discount-codes", []string{}, nil),
+	}),
+	"payment.discount_codes.create": adminapi.Define(adminapi.Operation{
+		ID:     "payment.discount_codes.create",
+		Module: "payment",
+		Title:  "Create subscription discount code",
+		Description: "Create a reusable subscription discount with payable percentage, total and " +
+			"per-user limits, eligible plans and expiration. Empty plan selection applies to all plans.",
+		Method:      "POST",
+		Path:        "/api/v1/admin/payment/discount-codes",
+		Sensitive:   true,
+		Response:    "json",
+		BrowserPath: "/admin/settings",
+		Input:       adminapi.Arguments("/api/v1/admin/payment/discount-codes", []string{}, (*payment.SubscriptionDiscountInput)(nil)),
+	}),
+	"payment.discount_codes.update": adminapi.Define(adminapi.Operation{
+		ID:     "payment.discount_codes.update",
+		Module: "payment",
+		Title:  "Update subscription discount code",
+		Description: "Replace the policy for an existing immutable subscription discount code. " +
+			"Existing orders retain their pricing snapshots. Disable the code to stop new reservations.",
+		Method:      "PUT",
+		Path:        "/api/v1/admin/payment/discount-codes/:id",
+		Sensitive:   true,
+		Response:    "json",
+		BrowserPath: "/admin/settings",
+		Input:       adminapi.Arguments("/api/v1/admin/payment/discount-codes/:id", []string{}, (*payment.SubscriptionDiscountInput)(nil)),
+	}),
+
 	"payment.config.list": adminapi.Define(adminapi.Operation{
 		ID:     "payment.config.list",
 		Module: "payment",

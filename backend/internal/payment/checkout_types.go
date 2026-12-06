@@ -33,8 +33,10 @@ type CreateOrderRequest struct {
 	// replaces an empty OrderType with balance before validation. A subscription
 	// request loads PlanID and uses the plan terms; a balance request
 	// uses Amount and the configured recharge multiplier for its credit.
-	OrderType string // purchased entitlement type
-	PlanID    int64  // selected subscription plan
+	OrderType          string  // purchased entitlement type
+	PlanID             int64   // selected subscription plan
+	DiscountCode       string  `json:"discount_code,omitempty"`        // optional subscription pricing code
+	DiscountPayPercent float64 `json:"discount_pay_percent,omitempty"` // expected quoted payable percentage
 	// BillingInfo is normalized and validated for Stripe checkout with
 	// the buyer email as a possible fallback. Other selected providers
 	// discard this invoice input before their create-payment call.
@@ -53,30 +55,37 @@ type CreateOrderResponse struct {
 	// Amount is the created order's entitlement amount in the ordinary
 	// response. The pre-creation WeChat OAuth response carries the current
 	// credit preview; resumed checkout revalidates campaign and account terms.
-	Amount        float64                 `json:"amount"`                   // returned entitlement or base
-	BonusAmount   float64                 `json:"bonus_amount"`             // free credit included in Amount
-	PayAmount     float64                 `json:"pay_amount"`               // channel amount including fees
-	FeeRate       float64                 `json:"fee_rate"`                 // supplied fee percentage
-	FeeFixed      float64                 `json:"fee_fixed"`                // calculated fixed fee
-	FeeRateAmount float64                 `json:"fee_rate_amount"`          // calculated percentage fee
-	FeeAmount     float64                 `json:"fee_amount"`               // combined channel fees
-	Status        string                  `json:"status"`                   // returned local order state
-	ResultType    CreatePaymentResultType `json:"result_type,omitempty"`    // checkout next-action variant
-	PaymentType   string                  `json:"payment_type"`             // selected payment method
-	OutTradeNo    string                  `json:"out_trade_no,omitempty"`   // merchant order number
-	PayURL        string                  `json:"pay_url,omitempty"`        // hosted checkout URL
-	QRCode        string                  `json:"qr_code,omitempty"`        // payment QR payload
-	ClientSecret  string                  `json:"client_secret,omitempty"`  // provider client-side secret
-	CustomerID    string                  `json:"customer_id,omitempty"`    // provider customer identifier
-	InvoiceID     string                  `json:"invoice_id,omitempty"`     // provider invoice identifier
-	InvoiceURL    string                  `json:"invoice_url,omitempty"`    // hosted invoice URL
-	InvoicePDF    string                  `json:"invoice_pdf,omitempty"`    // invoice PDF URL
-	InvoiceStatus string                  `json:"invoice_status,omitempty"` // recorded invoice state
-	IntentID      string                  `json:"intent_id,omitempty"`      // provider payment intent
-	Currency      string                  `json:"currency,omitempty"`       // provider payment currency
-	CountryCode   string                  `json:"country_code,omitempty"`   // provider checkout region
-	PaymentEnv    string                  `json:"payment_env,omitempty"`    // provider frontend environment
-	OAuth         *WechatOAuthInfo        `json:"oauth,omitempty"`          // WeChat authorization next step
+	Amount      float64 `json:"amount"`       // returned entitlement or base
+	BonusAmount float64 `json:"bonus_amount"` // free credit included in Amount
+
+	// SubscriptionDiscountCode, SubscriptionDiscountPercent and SubscriptionDiscountAmount
+	// freeze the applied code, payable percentage and payment-currency reduction.
+	// Subscription rights and face price remain unchanged; later code edits do not reprice orders.
+	SubscriptionDiscountCode    string                  `json:"subscription_discount_code,omitempty"`    // normalized applied code identifier
+	SubscriptionDiscountPercent float64                 `json:"subscription_discount_percent,omitempty"` // percentage of principal paid
+	SubscriptionDiscountAmount  float64                 `json:"subscription_discount_amount,omitempty"`  // reduction in gateway currency
+	PayAmount                   float64                 `json:"pay_amount"`                              // channel amount including fees
+	FeeRate                     float64                 `json:"fee_rate"`                                // supplied fee percentage
+	FeeFixed                    float64                 `json:"fee_fixed"`                               // calculated fixed fee
+	FeeRateAmount               float64                 `json:"fee_rate_amount"`                         // calculated percentage fee
+	FeeAmount                   float64                 `json:"fee_amount"`                              // combined channel fees
+	Status                      string                  `json:"status"`                                  // returned local order state
+	ResultType                  CreatePaymentResultType `json:"result_type,omitempty"`                   // checkout next-action variant
+	PaymentType                 string                  `json:"payment_type"`                            // selected payment method
+	OutTradeNo                  string                  `json:"out_trade_no,omitempty"`                  // merchant order number
+	PayURL                      string                  `json:"pay_url,omitempty"`                       // hosted checkout URL
+	QRCode                      string                  `json:"qr_code,omitempty"`                       // payment QR payload
+	ClientSecret                string                  `json:"client_secret,omitempty"`                 // provider client-side secret
+	CustomerID                  string                  `json:"customer_id,omitempty"`                   // provider customer identifier
+	InvoiceID                   string                  `json:"invoice_id,omitempty"`                    // provider invoice identifier
+	InvoiceURL                  string                  `json:"invoice_url,omitempty"`                   // hosted invoice URL
+	InvoicePDF                  string                  `json:"invoice_pdf,omitempty"`                   // invoice PDF URL
+	InvoiceStatus               string                  `json:"invoice_status,omitempty"`                // recorded invoice state
+	IntentID                    string                  `json:"intent_id,omitempty"`                     // provider payment intent
+	Currency                    string                  `json:"currency,omitempty"`                      // provider payment currency
+	CountryCode                 string                  `json:"country_code,omitempty"`                  // provider checkout region
+	PaymentEnv                  string                  `json:"payment_env,omitempty"`                   // provider frontend environment
+	OAuth                       *WechatOAuthInfo        `json:"oauth,omitempty"`                         // WeChat authorization next step
 	// JSAPI and JSAPIPayload are compatible response names assigned the
 	// same provider JSAPI pointer by BuildCreateOrderResponse. Callers
 	// treat their payload as shared when accessing either field.

@@ -1,6 +1,7 @@
 import { apiClient } from './client'
 import type {
   PaymentConfig,
+  SubscriptionDiscountQuote,
   SubscriptionPlan,
   MethodLimitsResponse,
   CheckoutInfoResponse,
@@ -37,6 +38,15 @@ export interface PublicOrderVerifyResult {
  * callers using the module's named or default API object.
  */
 export const paymentAPI = {
+  /** quoteSubscriptionDiscount checks availability and totals without consuming a code use. */
+  quoteSubscriptionDiscount(planId: number, paymentType: string, code: string) {
+    return apiClient.post<SubscriptionDiscountQuote>('/payment/discount-codes/quote', {
+      plan_id: planId,
+      payment_type: paymentType,
+      code,
+    })
+  },
+
   /**
    * getConfig retrieves payment configuration (enabled types, limits, etc.).
    */

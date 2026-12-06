@@ -32,6 +32,12 @@ type PaymentOrder struct {
 	Amount float64 `json:"amount,omitempty"`
 	// BonusAmount holds the value of the "bonus_amount" field.
 	BonusAmount float64 `json:"bonus_amount,omitempty"`
+	// SubscriptionDiscountCode holds the value of the "subscription_discount_code" field.
+	SubscriptionDiscountCode string `json:"subscription_discount_code,omitempty"`
+	// SubscriptionDiscountPercent holds the value of the "subscription_discount_percent" field.
+	SubscriptionDiscountPercent float64 `json:"subscription_discount_percent,omitempty"`
+	// SubscriptionDiscountAmount holds the value of the "subscription_discount_amount" field.
+	SubscriptionDiscountAmount float64 `json:"subscription_discount_amount,omitempty"`
 	// PayAmount holds the value of the "pay_amount" field.
 	PayAmount float64 `json:"pay_amount,omitempty"`
 	// FeeRate holds the value of the "fee_rate" field.
@@ -151,11 +157,11 @@ func (*PaymentOrder) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case paymentorder.FieldForceRefund:
 			values[i] = new(sql.NullBool)
-		case paymentorder.FieldAmount, paymentorder.FieldBonusAmount, paymentorder.FieldPayAmount, paymentorder.FieldFeeRate, paymentorder.FieldFeeFixed, paymentorder.FieldFeeRateAmount, paymentorder.FieldFeeAmount, paymentorder.FieldRefundAmount:
+		case paymentorder.FieldAmount, paymentorder.FieldBonusAmount, paymentorder.FieldSubscriptionDiscountPercent, paymentorder.FieldSubscriptionDiscountAmount, paymentorder.FieldPayAmount, paymentorder.FieldFeeRate, paymentorder.FieldFeeFixed, paymentorder.FieldFeeRateAmount, paymentorder.FieldFeeAmount, paymentorder.FieldRefundAmount:
 			values[i] = new(sql.NullFloat64)
 		case paymentorder.FieldID, paymentorder.FieldUserID, paymentorder.FieldPlanID:
 			values[i] = new(sql.NullInt64)
-		case paymentorder.FieldUserEmail, paymentorder.FieldUserName, paymentorder.FieldUserNotes, paymentorder.FieldRechargeCode, paymentorder.FieldOutTradeNo, paymentorder.FieldPaymentType, paymentorder.FieldPaymentTradeNo, paymentorder.FieldPayURL, paymentorder.FieldQrCode, paymentorder.FieldQrCodeImg, paymentorder.FieldPaymentCustomerID, paymentorder.FieldPaymentInvoiceID, paymentorder.FieldPaymentInvoiceURL, paymentorder.FieldPaymentInvoicePdfURL, paymentorder.FieldPaymentInvoiceStatus, paymentorder.FieldOrderType, paymentorder.FieldProviderInstanceID, paymentorder.FieldProviderKey, paymentorder.FieldStatus, paymentorder.FieldRefundReason, paymentorder.FieldRefundRequestReason, paymentorder.FieldRefundRequestedBy, paymentorder.FieldFailedReason, paymentorder.FieldClientIP, paymentorder.FieldSrcHost, paymentorder.FieldSrcURL:
+		case paymentorder.FieldUserEmail, paymentorder.FieldUserName, paymentorder.FieldUserNotes, paymentorder.FieldSubscriptionDiscountCode, paymentorder.FieldRechargeCode, paymentorder.FieldOutTradeNo, paymentorder.FieldPaymentType, paymentorder.FieldPaymentTradeNo, paymentorder.FieldPayURL, paymentorder.FieldQrCode, paymentorder.FieldQrCodeImg, paymentorder.FieldPaymentCustomerID, paymentorder.FieldPaymentInvoiceID, paymentorder.FieldPaymentInvoiceURL, paymentorder.FieldPaymentInvoicePdfURL, paymentorder.FieldPaymentInvoiceStatus, paymentorder.FieldOrderType, paymentorder.FieldProviderInstanceID, paymentorder.FieldProviderKey, paymentorder.FieldStatus, paymentorder.FieldRefundReason, paymentorder.FieldRefundRequestReason, paymentorder.FieldRefundRequestedBy, paymentorder.FieldFailedReason, paymentorder.FieldClientIP, paymentorder.FieldSrcHost, paymentorder.FieldSrcURL:
 			values[i] = new(sql.NullString)
 		case paymentorder.FieldRefundAt, paymentorder.FieldRefundRequestedAt, paymentorder.FieldExpiresAt, paymentorder.FieldPaidAt, paymentorder.FieldCompletedAt, paymentorder.FieldFailedAt, paymentorder.FieldCreatedAt, paymentorder.FieldUpdatedAt:
 			values[i] = new(sql.NullTime)
@@ -216,6 +222,24 @@ func (_m *PaymentOrder) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field bonus_amount", values[i])
 			} else if value.Valid {
 				_m.BonusAmount = value.Float64
+			}
+		case paymentorder.FieldSubscriptionDiscountCode:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field subscription_discount_code", values[i])
+			} else if value.Valid {
+				_m.SubscriptionDiscountCode = value.String
+			}
+		case paymentorder.FieldSubscriptionDiscountPercent:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field subscription_discount_percent", values[i])
+			} else if value.Valid {
+				_m.SubscriptionDiscountPercent = value.Float64
+			}
+		case paymentorder.FieldSubscriptionDiscountAmount:
+			if value, ok := values[i].(*sql.NullFloat64); !ok {
+				return fmt.Errorf("unexpected type %T for field subscription_discount_amount", values[i])
+			} else if value.Valid {
+				_m.SubscriptionDiscountAmount = value.Float64
 			}
 		case paymentorder.FieldPayAmount:
 			if value, ok := values[i].(*sql.NullFloat64); !ok {
@@ -556,6 +580,15 @@ func (_m *PaymentOrder) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("bonus_amount=")
 	builder.WriteString(fmt.Sprintf("%v", _m.BonusAmount))
+	builder.WriteString(", ")
+	builder.WriteString("subscription_discount_code=")
+	builder.WriteString(_m.SubscriptionDiscountCode)
+	builder.WriteString(", ")
+	builder.WriteString("subscription_discount_percent=")
+	builder.WriteString(fmt.Sprintf("%v", _m.SubscriptionDiscountPercent))
+	builder.WriteString(", ")
+	builder.WriteString("subscription_discount_amount=")
+	builder.WriteString(fmt.Sprintf("%v", _m.SubscriptionDiscountAmount))
 	builder.WriteString(", ")
 	builder.WriteString("pay_amount=")
 	builder.WriteString(fmt.Sprintf("%v", _m.PayAmount))

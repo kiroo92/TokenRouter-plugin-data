@@ -25,7 +25,9 @@ import (
 // independent update that retains empty details and zero expiration, and
 // best-effort checkout failure writes FAILED without a prior-status guard.
 // Those later writes can follow external progress, so their errors remain
-// visible to recovery callers.
+// visible to recovery callers. Subscription discount orders additionally lock
+// their code policy before capacity checks; the committed order holds one use
+// until payment or closure.
 
 // CreateCheckout persists a pending order and its order-owned recharge code in
 // one newly owned transaction. It checks pending/provider-processing count
@@ -48,6 +50,11 @@ func (s *OrderStore) CreateCheckout(ctx context.Context, draft payment.CheckoutD
 	// transaction. Successful commit completes the order/code writes before any
 	// provider initiation by checkout.
 	defer func() { _ = tx.Rollback() }()
+	// Lock discount policy before reading capacity; the pending order below reserves
+	// one use in this transaction, so competing checkouts cannot claim the last slot.
+	if err := reserveSubscriptionDiscount(ctx, tx, &draft.Order); err != nil {
+		return nil, err
+	}
 	count, err := tx.PaymentOrder.Query().Where(paymentorder.UserIDEQ(draft.Order.UserID), paymentorder.StatusIn(payment.OrderStatusPending, payment.OrderStatusProcessing)).Count(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("count pending orders: %w", err)
@@ -85,6 +92,9 @@ func (s *OrderStore) CreateCheckout(ctx context.Context, draft payment.CheckoutD
 		SetNillableUserNotes(draft.Order.UserNotes).
 		SetAmount(draft.Order.Amount).
 		SetBonusAmount(draft.Order.BonusAmount).
+		SetSubscriptionDiscountCode(draft.Order.SubscriptionDiscountCode).
+		SetSubscriptionDiscountPercent(draft.Order.SubscriptionDiscountPercent).
+		SetSubscriptionDiscountAmount(draft.Order.SubscriptionDiscountAmount).
 		SetPayAmount(draft.Order.PayAmount).
 		SetFeeRate(draft.Order.FeeRate).
 		SetFeeFixed(draft.Order.FeeFixed).

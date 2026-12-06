@@ -504,6 +504,8 @@
     </template>
   </SettingsCard>
 
+  <SubscriptionDiscountCodes v-if="form.payment_enabled" />
+
   <!-- Provider cards invoke immediate persisted actions through the shared page controller. -->
   <PaymentProviderList
     v-if="form.payment_enabled"
@@ -527,6 +529,7 @@
 <script setup lang="ts">
 import { toRef } from 'vue'
 import RechargeBonusSettings from './RechargeBonusSettings.vue'
+import SubscriptionDiscountCodes from './SubscriptionDiscountCodes.vue'
 import Collapse from '@/components/common/Collapse.vue'
 import SettingRow from '@/components/common/settings/SettingRow.vue'
 import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
@@ -547,7 +550,8 @@ import type { usePaymentSettings, PaymentSettingsForm } from './usePaymentSettin
  * PaymentSettings.vue renders bulk payment controls and the persisted provider
  * list using the page controller. Provider card actions execute immediately,
  * while payment fields remain in the shared settings draft and provider
- * dialogs are rendered by the parent outside its settings form.
+ * dialogs are rendered by the parent outside its settings form. Subscription
+ * discount policies use a separate manager with its own immediate save dialog.
  */
 
 // props supply the page-owned controller and draft used by every editable

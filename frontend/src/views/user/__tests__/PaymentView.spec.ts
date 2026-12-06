@@ -85,6 +85,7 @@ const showError = vi.hoisted(() => vi.fn())
 const showInfo = vi.hoisted(() => vi.fn())
 const showWarning = vi.hoisted(() => vi.fn())
 const getCheckoutInfo = vi.hoisted(() => vi.fn())
+const quoteSubscriptionDiscount = vi.hoisted(() => vi.fn())
 const bridgeInvoke = vi.hoisted(() => vi.fn())
 const translate = vi.hoisted(() => vi.fn((key: string) => key))
 
@@ -142,6 +143,7 @@ vi.mock('@/stores', () => ({
 vi.mock('@/api/payment', () => ({
   paymentAPI: {
     getCheckoutInfo,
+    quoteSubscriptionDiscount,
   },
 }))
 
@@ -1594,6 +1596,84 @@ describe('PaymentView recharge campaign', () => {
     expect(createOrder).toHaveBeenCalledWith(
       expect.objectContaining({ amount: 40, order_type: 'balance' }),
     )
+    wrapper.unmount()
+  })
+})
+
+describe('PaymentView subscription discount codes', () => {
+  // Applying an 88-percent code uses the server total and includes the code in
+  // the actual order request. Editing the input invalidates that accepted quote.
+  it('applies subscription pricing and sends only the code with the purchase', async () => {
+    const wrapper = await mountSubscriptionConfirm({
+      plan: { price: 100 },
+      method: { fee_rate: 2, fee_fixed: 1 },
+    })
+    quoteSubscriptionDiscount.mockResolvedValue({
+      data: {
+        code: 'SAVE88',
+        pay_percent: 88,
+        original_amount: 100,
+        discount_amount: 12,
+        fee_amount: 2.76,
+        pay_amount: 90.76,
+        currency: 'CNY',
+      },
+    })
+    createOrder.mockRejectedValue(new Error('fixture stops before payment'))
+    await wrapper.get('#subscription-code-input').setValue('save88')
+    const apply = wrapper.get('[data-test="subscription-discount"]').find('button')
+    await apply.trigger('click')
+    await flushPromises()
+    expect(quoteSubscriptionDiscount).toHaveBeenCalledWith(7, 'wxpay', 'save88')
+    expect(wrapper.get('[data-test="subscription-discount-summary"]').text()).toContain(
+      formatPaymentAmount(12, 'CNY'),
+    )
+    expect(wrapper.text()).toContain(formatPaymentAmount(90.76, 'CNY'))
+    const pay = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('payment.createOrder'))!
+    await pay.trigger('click')
+    await flushPromises()
+    expect(createOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plan_id: 7,
+        discount_code: 'SAVE88',
+        discount_pay_percent: 88,
+        order_type: 'subscription',
+      }),
+    )
+    await wrapper.get('#subscription-code-input').setValue('DIFFERENT')
+    expect(wrapper.find('[data-test="subscription-discount-summary"]').exists()).toBe(false)
+    expect(pay.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  // A slow response belongs to the code before the user edits its input.
+  // It must not restore a discount or enable checkout for the replacement code.
+  it('discards a quote response after the buyer changes the code', async () => {
+    const wrapper = await mountSubscriptionConfirm({ plan: { price: 100 } })
+    let resolve!: (value: unknown) => void
+    quoteSubscriptionDiscount.mockReturnValue(
+      new Promise((done) => {
+        resolve = done
+      }),
+    )
+    await wrapper.get('#subscription-code-input').setValue('SAVE88')
+    await wrapper.get('[data-test="subscription-discount"]').find('button').trigger('click')
+    await wrapper.get('#subscription-code-input').setValue('OTHER')
+    resolve({
+      data: {
+        code: 'SAVE88',
+        pay_percent: 88,
+        original_amount: 100,
+        discount_amount: 12,
+        fee_amount: 0,
+        pay_amount: 88,
+        currency: 'CNY',
+      },
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="subscription-discount-summary"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -13,6 +14,27 @@ import (
 // public order responses. Shared stored observations must retain subscription
 // face amounts separately from channel charges, while balance quantities omit
 // a monetary unit because account settings determine their presentation.
+
+// TestWeChatContinuationKeepsDiscount transports an applied code through OAuth
+// URL creation and a signed resume token. Returning checkout must restore that
+// code alongside the plan without accepting a different client-supplied code.
+func TestWeChatContinuationKeepsDiscount(t *testing.T) {
+	start, err := payment.BuildWeChatPaymentOAuthStartURL(payment.CreateOrderRequest{OrderType: payment.OrderTypeSubscription, PlanID: 7, PaymentType: payment.TypeWxpay, DiscountCode: "SAVE88", DiscountPayPercent: 88}, "snsapi_base")
+	require.NoError(t, err)
+	parsed, err := url.Parse(start)
+	require.NoError(t, err)
+	require.Equal(t, "SAVE88", parsed.Query().Get("discount_code"))
+	signer := payment.NewPaymentResumeService([]byte("discount-resume-fixture-key-32bytes"))
+	token, err := signer.CreateWeChatPaymentResumeToken(payment.WeChatPaymentResumeClaims{OpenID: "buyer-openid", PaymentType: payment.TypeWxpay, OrderType: payment.OrderTypeSubscription, PlanID: 7, DiscountCode: "SAVE88", DiscountPayPercent: 88})
+	require.NoError(t, err)
+	claims, err := signer.ParseWeChatPaymentResumeToken(token)
+	require.NoError(t, err)
+	req := CreateOrderRequest{DiscountCode: "WRONG", PaymentType: payment.TypeWxpay}
+	require.NoError(t, UserApplyWeChatPaymentResumeClaims(&req, claims))
+	require.Equal(t, "SAVE88", req.DiscountCode)
+	require.Equal(t, 88.0, req.DiscountPayPercent)
+	require.Equal(t, int64(7), req.PlanID)
+}
 
 // TestOrderResultsSeparatePriceAndPaymentCurrencies supplies a converted
 // subscription and a balance recharge. Both response builders retain their

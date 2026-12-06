@@ -141,6 +141,16 @@ Markdown 正文需要 JWT，并且菜单可见；管理员页面只对管理员�
 
 支付专用设置接口使用同名字段；综合设置 `GET/PUT /api/v1/admin/settings` 使用 `payment_recharge_bonus_*` 前缀。写入省略字段时保留原值，空数组停用档位，空字符串清除说明或截止时间。截止时间要求带时区的 RFC3339 格式。新建和查询订单的 `bonus_amount` 是已包含在 `amount` 中的赠送额度，不应再次加到到账金额上。计算和快照规则见[充值阶梯优惠](../domains/payments_and_entitlements.md#recharge_bonus_tiers)。
 
+### 订阅折扣码接口
+
+创建订单可同时提交 `discount_pay_percent`，用于校验此前报价的支付比例。用户界面会提交该值；优惠比例已变时返回 `SUBSCRIPTION_DISCOUNT_CHANGED`，不创建支付。微信授权上下文及签名续接令牌一并保留这个校验值。省略或零表示使用创建订单时的当前比例。
+
+管理员通过 `GET/POST /api/v1/admin/payment/discount-codes` 列出或创建折扣码，通过 `PUT /api/v1/admin/payment/discount-codes/:id` 提交完整政策。字段为 `code`、`pay_percent`、`enabled`、`max_uses`、`max_uses_per_user`、`plan_ids` 和可空的 `expires_at`。code 规范化为大写，长度 3 至 32，支持字母、数字、下划线和连字符，创建后不可修改。响应包含 `used_count` 和 `reserved_count`。管理操作登记为 `payment.discount_codes.list/create/update`，写操作沿用管理接口的审计和 MCP 浏览器确认规则。
+
+已登录用户调用 `POST /api/v1/payment/discount-codes/quote`，提交 `plan_id`、`payment_type` 和 `code`。报价返回原本金、优惠额、手续费、实付及币种，不预占次数。创建订阅订单时提交 `discount_code`，服务端重新定价和检查次数。无效、过期或停用返回 `SUBSCRIPTION_DISCOUNT_INVALID`；套餐不符返回 `SUBSCRIPTION_DISCOUNT_PLAN`；总次数、每人次数和报价期间比例变化分别返回 `SUBSCRIPTION_DISCOUNT_EXHAUSTED`、`SUBSCRIPTION_DISCOUNT_USER_LIMIT`、`SUBSCRIPTION_DISCOUNT_CHANGED`。
+
+订单响应增加 `subscription_discount_code`、`subscription_discount_percent` 和支付币种下的 `subscription_discount_amount`；无优惠订单省略这些字段。并发和退款规则见[订阅折扣码](../domains/payments_and_entitlements.md#subscription_discount_codes)。
+
 <a id="payment_admin_recovery"></a>
 ## 支付管理恢复
 
