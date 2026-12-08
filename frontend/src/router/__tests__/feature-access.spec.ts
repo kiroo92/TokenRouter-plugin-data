@@ -20,6 +20,12 @@ const featureRoutes: FeatureRouteCase[] = [
   { path: '/purchase', flag: 'payment_enabled', target: '/dashboard', isAdmin: false },
   { path: '/admin/orders', flag: 'payment_enabled', target: '/admin/dashboard', isAdmin: true },
   {
+    path: '/admin/orders/invoices',
+    flag: 'payment_enabled',
+    target: '/admin/dashboard',
+    isAdmin: true,
+  },
+  {
     path: '/admin/risk-control',
     flag: 'risk_control_enabled',
     target: '/admin/settings',

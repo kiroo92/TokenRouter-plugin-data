@@ -305,6 +305,7 @@ type SystemSettings struct {
 	OpenAIQuotaAutoPauseSettings                     ops.OpsOpenAIProviderQuotaAutoPauseSettings `json:"openai_provider_quota_auto_pause"`                      // global OpenAI quota pause thresholds
 
 	PaymentEnabled                   bool                        `json:"payment_enabled"`                      // payment system availability switch
+	PaymentInvoiceEnabled            bool                        `json:"payment_invoice_enabled"`              // new invoice application switch
 	PaymentMinAmount                 float64                     `json:"payment_min_amount"`                   // minimum recharge payment amount
 	PaymentMaxAmount                 float64                     `json:"payment_max_amount"`                   // maximum recharge payment amount
 	PaymentDailyLimit                float64                     `json:"payment_daily_limit"`                  // per-user daily recharge allowance

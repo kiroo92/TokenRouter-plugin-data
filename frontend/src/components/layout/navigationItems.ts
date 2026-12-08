@@ -265,6 +265,11 @@ export function useNavigationItems(): NavigationItems {
                   icon: 'chart' as const,
                 },
                 { path: '/admin/orders', label: t('nav.orderManagement'), icon: 'order' as const },
+                {
+                  path: '/admin/orders/invoices',
+                  label: t('invoicing.management'),
+                  icon: 'document' as const,
+                },
               ],
             },
           ]

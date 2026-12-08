@@ -46,6 +46,7 @@ export type PaymentSettingsForm = Pick<
   | 'payment_cancel_rate_limit_window_mode'
   | 'payment_daily_limit'
   | 'payment_enabled'
+  | 'payment_invoice_enabled'
   | 'payment_enabled_types'
   | 'payment_load_balance_strategy'
   | 'payment_max_amount'

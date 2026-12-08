@@ -25,6 +25,14 @@
     </SettingsSection>
 
     <template v-if="form.payment_enabled">
+      <SettingsSection>
+        <SettingToggleRow
+          id="payment-invoice-enabled"
+          v-model="form.payment_invoice_enabled"
+          :label="t('invoicing.enabled')"
+          :hint="t('invoicing.enabledHint')"
+        />
+      </SettingsSection>
       <RechargeBonusSettings :form="form" />
       <SettingsSection>
         <div class="grid gap-4 sm:grid-cols-3">
@@ -552,6 +560,8 @@ import type { usePaymentSettings, PaymentSettingsForm } from './usePaymentSettin
  * while payment fields remain in the shared settings draft and provider
  * dialogs are rendered by the parent outside its settings form. Subscription
  * discount policies use a separate manager with its own immediate save dialog.
+ * Invoice application visibility is saved with the payment draft; historical
+ * processing remains available through the independent invoice management page.
  */
 
 // props supply the page-owned controller and draft used by every editable

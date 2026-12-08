@@ -909,6 +909,7 @@ export interface SystemSettings {
 
   // Payment configuration
   payment_enabled: boolean // Configured payment enabled.
+  payment_invoice_enabled: boolean // New invoice application availability.
   /**
    * Administrator-only reporting controls use the official bStats defaults: reporting
    * starts enabled, diagnostic logging starts disabled, and public settings omit all four.
@@ -1258,6 +1259,9 @@ export interface UpdateSettingsRequest {
   user_prompt_replacement_config?: UserPromptReplacementConfig // User prompt replacement config.
   // Payment configuration
   payment_enabled?: boolean // Requested payment enabled.
+  // Omission retains the stored application switch. Explicit false blocks new
+  // requests while preserving existing invoice processing, history and document downloads.
+  payment_invoice_enabled?: boolean
   /**
    * Omitted reporting controls retain their stored values. Explicit false disables the
    * selected control after persistence, while the internal instance UUID remains inaccessible.

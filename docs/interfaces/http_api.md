@@ -166,6 +166,8 @@ Markdown 正文需要 JWT，并且菜单可见；管理员页面只对管理员�
 
 税号规范化为大写的 15 至 20 位字母数字，公司抬头不超过 200 个字符，备注不超过 1000 个字符，邮箱必须为单独的有效地址。所选订单必须属于当前用户、已付款并完成，币种为人民币且没有退款；已被有效开票申请占用时返回 `INVOICE_DUPLICATE`。普通 `/payment/orders` 不允许客户端直接创建 `service_fee` 订单。鉴权订单查询响应可包含 `pay_url` 和 `qr_code`，用于恢复本人的服务费支付。
 
+管理设置字段 `payment_invoice_enabled` 映射支付配置的 `invoice_enabled`，省略更新保留原值，未保存时默认启用。关闭时，报价和创建新开票服务订单返回 `INVOICE_DISABLED`，历史记录及管理操作、下载仍可访问。管理操作的浏览器接续指向独立页面 `/admin/orders/invoices`。
+
 后台的 `GET /api/v1/admin/payment/invoices` 列出所有申请；`POST /api/v1/admin/payment/invoices/:id/issue` 使用 multipart 字段 `file` 上传 PDF、PNG 或 JPEG，最大 10 MiB，成功后发出并尝试邮件通知。`GET /api/v1/admin/payment/invoices/:id/file` 提供鉴权下载；`POST /api/v1/admin/payment/invoices/:id/email` 主动重试失败的邮件。上述接口均使用管理员认证、限流和审计，并登记 `payment.invoices.*` 管理权限；上传使用 MCP 浏览器接续。
 
 申请处理状态为 `awaiting_payment`、`cancelled`、`pending`、`issued` 或 `needs_review`，投递状态单独使用 `pending`、`sending`、`sent` 或 `failed`。响应中的 `payment_status` 来自对应服务费订单。文件下载返回附件和 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`，不返回公开文件地址。金额和迟到付款规则见[订单人工开票](../domains/payments_and_entitlements.md#manual_invoices)。

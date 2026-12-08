@@ -2669,6 +2669,24 @@ describe('admin SettingsView payment visible method controls', () => {
     })
   })
 
+  // Older settings omit the invoice switch and preserve the already available feature.
+  // Saving an explicit false must reach the bulk request without disabling ordinary payments.
+  it('saves the invoice application switch independently of payment enablement', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await openPaymentTab(wrapper)
+    const invoiceSwitch = wrapper.get('#payment-invoice-enabled')
+    expect((invoiceSwitch.element as HTMLInputElement).checked).toBe(true)
+    await invoiceSwitch.setValue(false)
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        payment_invoice_enabled: false,
+        payment_enabled: true,
+      }),
+    )
+  })
+
   // A nonstandard tier is edited through the shared payment settings draft.
   // Saving preserves mode, deadline and rows; removing the final row sends an explicit empty array.
   it('saves configurable recharge tiers and clears the campaign', async () => {

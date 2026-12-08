@@ -4,6 +4,23 @@
 // same status names so records retain consistent meaning across both interfaces.
 
 export default {
+  enabled: '启用开票',
+  enabledHint: '控制用户端是否显示申请开票入口。关闭后不能提交新申请，已有记录仍可处理和下载。',
+  management: '发票管理',
+  managementDescription: '查看开票申请、上传发票并管理邮件投递。',
+  managementHint: '服务费支付完成后可上传发票；发票已发出但邮件失败时，可单独重发邮件。',
+  details: '查看申请',
+  requestNumber: '申请编号 / 时间',
+  emailDelivery: '邮件投递',
+  previewTitle: '发票预览',
+  electronicInvoice: '电子发票（普通发票）',
+  buyerInformation: '购买方信息',
+  buyerName: '名称',
+  itemName: '项目名称',
+  netAmount: '金额',
+  taxRate: '税率',
+  taxAmount: '税额',
+  taxInclusiveTotal: '价税合计（小写）',
   apply: '申请开票',
   records: '开票记录',
   select: '选择订单',
@@ -28,7 +45,7 @@ export default {
   pay: '支付开票费 {amount}',
   item: '开票项目：服务费',
   preview: '预览发票',
-  previewHint: '此处为信息预览，正式发票由工作人员开具并上传。',
+  previewHint: '以上为发票预览，按 3% 税率拆分，实际发票以开具为准。',
   empty: '暂无开票记录',
   status: {
     awaiting_payment: '待支付服务费',
@@ -55,5 +72,6 @@ export default {
   continuePayment: '继续支付',
   serviceFee: '服务费',
   unavailable: '当前没有可用的人民币支付方式',
+  amountUnavailable: '当前开票服务费不符合可用支付渠道的单笔金额限制。',
   requestFailed: '开票操作失败，请刷新记录后重试。',
 }

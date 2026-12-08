@@ -58,6 +58,9 @@ export type RechargeBonusMode = 'bonus' | 'discount'
 // PaymentConfig describes payment availability, limits, fees, and public checkout
 // credentials.
 export interface PaymentConfig {
+  // invoice_enabled controls new applications; older responses omit it and retain
+  // enabled behavior, while existing invoice records and downloads remain accessible.
+  invoice_enabled?: boolean
   payment_enabled: boolean // Payment checkout availability.
   min_amount: number // Minimum payment amount.
   max_amount: number // Maximum payment amount.
@@ -98,7 +101,9 @@ export interface MethodLimit {
   single_max: number // Maximum individual payment.
   fee_fixed: number // Fixed payment fee.
   fee_rate: number // Proportional payment fee.
-  available: boolean // Current payment availability.
+  // available can be absent in limits responses, where method presence permits
+  // selection. Only explicit false disables a method before its amount-bound checks.
+  available?: boolean
 }
 
 // MethodLimitsResponse combines checkout method limits with their widest shared amount

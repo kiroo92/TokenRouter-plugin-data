@@ -3,6 +3,7 @@ package payment
 import (
 	"context"
 	"errors"
+	"maps"
 	"math"
 	"testing"
 	"time"
@@ -28,6 +29,17 @@ type invoiceMailStore struct {
 	InvoiceStore          // Unsupported invoice operations intentionally panic.
 	value        Invoice  // Persisted fixture invoice application metadata.
 	trace        []string // Observed publication and notification operation sequence.
+}
+
+// invoiceSettingsStore supplies persisted flags without exposing unsupported write operations.
+type invoiceSettingsStore struct {
+	ConfigurationSettings                   // Unsupported writes intentionally panic.
+	values                map[string]string // Stored payment availability flags.
+}
+
+// GetMultiple copies fixture settings so locale resolution cannot mutate stored values.
+func (s invoiceSettingsStore) GetMultiple(context.Context, []string) (map[string]string, error) {
+	return maps.Clone(s.values), nil
 }
 
 // TestInvoiceServiceFeeThresholds covers every tier boundary and fractional charge.
@@ -66,8 +78,36 @@ func TestInvoiceServiceOrderRequiresInternalApplication(t *testing.T) {
 	checkout := &Checkout{}
 	_, err := checkout.ValidateOrderInput(t.Context(), CreateOrderRequest{OrderType: OrderTypeServiceFee, Amount: 38}, &PaymentConfig{})
 	require.Equal(t, "INVALID_CHECKOUT_ORDER_TYPE", apperror.Reason(err))
-	_, err = checkout.ValidateOrderInput(t.Context(), CreateOrderRequest{OrderType: OrderTypeServiceFee, Amount: 38, Invoice: &InvoiceInput{}}, &PaymentConfig{})
+	_, err = checkout.ValidateOrderInput(t.Context(), CreateOrderRequest{OrderType: OrderTypeServiceFee, Amount: 38, Invoice: &InvoiceInput{}}, &PaymentConfig{InvoiceEnabled: true})
 	require.NoError(t, err)
+}
+
+// TestInvoiceSwitchRejectsNewRequests checks persisted disablement at quote and checkout entry points.
+// Historical invoice storage is intentionally absent so bypassing either guard would panic before a payment could be created.
+func TestInvoiceSwitchRejectsNewRequests(t *testing.T) {
+	config := NewConfigService(nil, invoiceSettingsStore{values: map[string]string{SettingInvoiceEnabled: "false"}}, nil, nil, ConfigurationRuntime{})
+	runtime := &Runtime{Checkout: &Checkout{configService: config}, Invoices: NewInvoices(nil, nil)}
+	_, err := runtime.QuoteInvoice(t.Context(), 7, []int64{1})
+	require.Equal(t, "INVOICE_DISABLED", apperror.Reason(err))
+	_, err = runtime.CreateInvoiceRequest(t.Context(), 7, InvoiceInput{OrderIDs: []int64{1}, TaxNumber: "91310000123456789A", Title: "Example company", Email: "buyer@example.com"}, CreateOrderRequest{})
+	require.Equal(t, "INVOICE_DISABLED", apperror.Reason(err))
+	_, err = runtime.ValidateOrderInput(t.Context(), CreateOrderRequest{OrderType: OrderTypeServiceFee, Amount: 38, Invoice: &InvoiceInput{}}, &PaymentConfig{InvoiceEnabled: false})
+	require.Equal(t, "INVOICE_DISABLED", apperror.Reason(err))
+}
+
+// TestInvoiceSwitchPreservesPartialUpdates verifies default availability and explicit false persistence.
+// Omitted updates must retain the administrator's choice instead of silently re-enabling new applications during unrelated settings saves.
+func TestInvoiceSwitchPreservesPartialUpdates(t *testing.T) {
+	config := NewConfigService(nil, nil, nil, nil, ConfigurationRuntime{})
+	require.True(t, config.ConfigParsePaymentConfig(map[string]string{}).InvoiceEnabled)
+	require.False(t, config.ConfigParsePaymentConfig(map[string]string{SettingInvoiceEnabled: "false"}).InvoiceEnabled)
+	disabled := false
+	values, err := PreparePaymentConfig(UpdatePaymentConfigRequest{InvoiceEnabled: &disabled}, nil)
+	require.NoError(t, err)
+	require.Equal(t, "false", values[SettingInvoiceEnabled])
+	values, err = PreparePaymentConfig(UpdatePaymentConfigRequest{}, map[string]string{SettingInvoiceEnabled: "false"})
+	require.NoError(t, err)
+	require.NotContains(t, values, SettingInvoiceEnabled)
 }
 
 // TestInvoiceServiceFulfillmentGrantsNoWalletCredit runs actual service-order dispatch.

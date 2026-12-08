@@ -55,7 +55,7 @@ vi.mock('@/stores', () => ({
   useOnboardingStore: () => ({ isCurrentStep: () => false }),
   useAdminSettingsStore: () => ({
     customMenuItems: [],
-    paymentEnabled: false,
+    paymentEnabled: state.settings.payment_enabled === true,
     opsMonitoringEnabled: false,
     fetch: vi.fn(),
   }),
@@ -83,6 +83,17 @@ function mountSidebar() {
 }
 
 describe('AppSidebar layout controls', () => {
+  // Invoice administration has a permanent child destination under order management.
+  // Its navigation entry follows payment enablement, matching the dedicated route's access guard.
+  it.each([true, false])(
+    'shows dedicated invoice management when payments enabled=%s',
+    (enabled) => {
+      state.isAdmin = true
+      state.settings = { payment_enabled: enabled }
+      const wrapper = mountSidebar()
+      expect(wrapper.find('[to="/admin/orders/invoices"]').exists()).toBe(enabled)
+    },
+  )
   // Selecting a different administrator page can unmount the current sidebar before
   // its route watcher runs. The click must close shared mobile state immediately.
   it('closes the mobile drawer when selecting the MCP management route', async () => {

@@ -767,6 +767,7 @@ export default {
       INVALID_CREDITED_AMOUNT: '当前倍率下的到账余额超出支持范围，请调整充值金额或联系管理员。',
       INVALID_SUBSCRIPTION_DISCOUNT: '请填写有效的折扣码、支付比例和次数限制。',
       INVOICE_AMOUNT: '开票金额无效，请重新选择订单。',
+      INVOICE_DISABLED: '当前已关闭新开票申请，已有开票记录仍可查看和下载。',
       INVOICE_ORDERS: '请选择 1 至 200 笔本人的有效订单，不能重复选择。',
       INVOICE_INELIGIBLE: '仅支持已完成、未退款且未申请退款的人民币订单。',
       INVOICE_DUPLICATE: '所选订单已有关联的开票申请，请查看开票记录。',

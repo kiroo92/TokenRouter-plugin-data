@@ -31,6 +31,7 @@ var paymentCompositeFields = []struct {
 	input, target string
 }{
 	{"payment_enabled", "enabled"},
+	{"payment_invoice_enabled", "invoice_enabled"},
 	{"payment_min_amount", "min_amount"},
 	{"payment_max_amount", "max_amount"},
 	{"payment_daily_limit", "daily_limit"},
@@ -78,6 +79,7 @@ func SettingsParticipant(refresh func(context.Context) error) settings.Participa
 	}
 	return settings.Participant{Module: "payment", Fields: fields, Keys: []string{
 		SettingPaymentEnabled,
+		SettingInvoiceEnabled,
 		SettingMinRechargeAmount,
 		SettingMaxRechargeAmount,
 		SettingDailyRechargeLimit,

@@ -369,7 +369,10 @@ type UpdateSettingsRequest struct {
 	// participant skips literal null before preparing its partial configuration;
 	// PaymentEnabledTypes and PaymentMethodFees preserve supplied empty collections
 	// as clearing instructions while nil collections keep prior settings.
-	PaymentEnabled                   *bool                        `json:"payment_enabled"`                      // payment system availability switch
+	PaymentEnabled *bool `json:"payment_enabled"` // payment system availability switch
+	// PaymentInvoiceEnabled retains the stored switch when omitted; explicit false
+	// disables new applications while preserving historical invoice processing and access.
+	PaymentInvoiceEnabled            *bool                        `json:"payment_invoice_enabled"`
 	PaymentMinAmount                 *float64                     `json:"payment_min_amount"`                   // minimum recharge payment amount
 	PaymentMaxAmount                 *float64                     `json:"payment_max_amount"`                   // maximum recharge payment amount
 	PaymentDailyLimit                *float64                     `json:"payment_daily_limit"`                  // per-user daily recharge allowance

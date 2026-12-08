@@ -803,6 +803,8 @@ export default {
       INVALID_CHECKOUT_ORDER_TYPE: 'Invalid checkout order type.',
       INVALID_SUBSCRIPTION_DISCOUNT: 'Enter a valid code, payable percentage and usage limits.',
       INVOICE_AMOUNT: 'Invalid invoice amount. Select the orders again.',
+      INVOICE_DISABLED:
+        'New invoice applications are disabled. Existing records and downloads remain available.',
       INVOICE_ORDERS: 'Select between 1 and 200 unique eligible orders belonging to your account.',
       INVOICE_INELIGIBLE:
         'Invoices require completed CNY orders without refunds or refund requests.',

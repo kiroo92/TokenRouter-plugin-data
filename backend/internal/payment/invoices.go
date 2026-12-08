@@ -155,6 +155,20 @@ func (s *Invoices) QuoteInvoice(ctx context.Context, userID int64, ids []int64) 
 	return s.store.QuoteInvoice(ctx, userID, ids)
 }
 
+// QuoteInvoice checks current application availability before reading source orders.
+// Disabling new invoices rejects previews and application creation while retaining
+// existing payment fulfillment, administrator issuance, record queries and private downloads.
+func (r *Runtime) QuoteInvoice(ctx context.Context, userID int64, ids []int64) (*InvoiceQuote, error) {
+	cfg, err := r.configService.GetPaymentConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.InvoiceEnabled {
+		return nil, apperror.Forbidden("INVOICE_DISABLED", "new invoice applications are disabled")
+	}
+	return r.Invoices.QuoteInvoice(ctx, userID, ids)
+}
+
 // CreateInvoiceRequest validates applicant details and creates a service payment.
 // Amounts come from owned stored orders, never a client quote. The internal
 // invoice input reaches checkout storage so application and order commit together

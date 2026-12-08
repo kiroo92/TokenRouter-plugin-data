@@ -1474,6 +1474,7 @@ func TestAPIContracts(t *testing.T) {
 						"cyber_session_block_ttl_seconds": 3600,
 					"custom_endpoints": [],
 					"payment_enabled": false,
+					"payment_invoice_enabled": false,
 					"payment_min_amount": 0,
 					"payment_max_amount": 0,
 					"payment_daily_limit": 0,
@@ -1849,6 +1850,7 @@ func TestAPIContracts(t *testing.T) {
 									]
 								},
 						"payment_enabled": false,
+						"payment_invoice_enabled": false,
 						"payment_min_amount": 0,
 						"payment_max_amount": 0,
 					"payment_daily_limit": 0,

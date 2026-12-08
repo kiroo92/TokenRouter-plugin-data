@@ -16,8 +16,9 @@ import (
 // configuration.go translates stored payment settings into checkout
 // configuration and prepares partial updates.
 // Payment settings use string persistence while checkout consumes booleans,
-// numeric defaults, normalized methods and fee maps. Ordinary reads recognize
-// literal true and retain successfully parsed numeric values, while multiplier,
+// numeric defaults, normalized methods and fee maps. Most switches recognize
+// literal true; invoice admission remains enabled unless explicitly disabled for
+// compatibility. Numeric reads retain parsed values, while multiplier,
 // conversion rate, fee and recharge campaign operations apply their own
 // validation/normalization. Localized display settings are resolved before
 // parsing, and the mobile Alipay precreate flag has a separate environment
@@ -39,6 +40,8 @@ import (
 const (
 	// checkout system enable setting.
 	SettingPaymentEnabled = "payment_enabled"
+	// SettingInvoiceEnabled controls new applications; absence preserves existing availability.
+	SettingInvoiceEnabled = "payment_invoice_enabled"
 	// minimum balance principal setting.
 	SettingMinRechargeAmount = "MIN_RECHARGE_AMOUNT"
 	// maximum balance principal setting.
@@ -98,6 +101,9 @@ const (
 // Stripe publishable key.
 type PaymentConfig struct {
 	Enabled bool `json:"enabled"` // global checkout enable flag.
+	// InvoiceEnabled gates new quotes and applications, while existing records and
+	// paid invoices remain accessible for administration, payment completion and download.
+	InvoiceEnabled bool `json:"invoice_enabled"`
 	// minimum balance purchase principal.
 	MinAmount float64 `json:"min_amount"`
 	// maximum balance purchase principal.
@@ -171,6 +177,9 @@ type PaymentConfig struct {
 // UpdatePaymentConfigRequest carries optional settings fields whose presence
 // selects string-backed partial writes.
 type UpdatePaymentConfigRequest struct {
+	// InvoiceEnabled changes new-application availability only when supplied; nil
+	// retains the stored choice without affecting existing invoice processing or downloads.
+	InvoiceEnabled *bool `json:"invoice_enabled"`
 	// Enabled supplies system enablement only when nonnil. A supplied false is
 	// written as false text; nil retains its persisted setting.
 	Enabled *bool `json:"enabled"`
@@ -442,7 +451,7 @@ func (s *ConfigService) GetByID(ctx context.Context, id int64) (*SubscriptionPla
 // its stored normalized list.
 func (s *ConfigService) GetPaymentConfig(ctx context.Context) (*PaymentConfig, error) {
 	keys := []string{
-		SettingPaymentEnabled, SettingMinRechargeAmount, SettingMaxRechargeAmount,
+		SettingPaymentEnabled, SettingInvoiceEnabled, SettingMinRechargeAmount, SettingMaxRechargeAmount,
 		SettingDailyRechargeLimit, SettingOrderTimeoutMinutes, SettingMaxPendingOrders,
 		SettingRechargeBonusTiers, SettingRechargeBonusMode, SettingRechargeBonusNotice, SettingRechargeBonusEndsAt,
 		SettingEnabledPaymentTypes, SettingBalancePayDisabled, SettingBalanceRechargeMult, SettingSubscriptionUSDToCNYRate, SettingRechargeFeeRate, SettingPaymentMethodFees, SettingLoadBalanceStrategy,
@@ -473,7 +482,8 @@ func (s *ConfigService) GetPaymentConfig(ctx context.Context) (*PaymentConfig, e
 }
 
 // ConfigParsePaymentConfig converts supplied string settings into checkout
-// values using exact true and parser defaults. Numeric parse success can
+// values using exact true and parser defaults. Invoice availability defaults
+// to enabled and recognizes explicit false. Numeric parse success can
 // retain zero, negative or nonfinite values except where dedicated
 // multiplier/conversion normalization applies.
 //
@@ -492,6 +502,7 @@ func (s *ConfigService) ConfigParsePaymentConfig(vals map[string]string) *Paymen
 		RechargeBonusNotice:       vals[SettingRechargeBonusNotice],
 		RechargeBonusEndsAt:       vals[SettingRechargeBonusEndsAt],
 		Enabled:                   vals[SettingPaymentEnabled] == "true",
+		InvoiceEnabled:            vals[SettingInvoiceEnabled] != "false",
 		MinAmount:                 ConfigPcParseFloat(vals[SettingMinRechargeAmount], 1),
 		MaxAmount:                 ConfigPcParseFloat(vals[SettingMaxRechargeAmount], 0),
 		DailyLimit:                ConfigPcParseFloat(vals[SettingDailyRechargeLimit], 0),
@@ -786,6 +797,9 @@ func PreparePaymentConfig(req UpdatePaymentConfigRequest, stored map[string]stri
 	}
 	if req.Enabled != nil {
 		m[SettingPaymentEnabled] = ConfigFormatBoolOrEmpty(req.Enabled)
+	}
+	if req.InvoiceEnabled != nil {
+		m[SettingInvoiceEnabled] = ConfigFormatBoolOrEmpty(req.InvoiceEnabled)
 	}
 	if req.MinAmount != nil {
 		m[SettingMinRechargeAmount] = ConfigFormatPositiveFloat(req.MinAmount)

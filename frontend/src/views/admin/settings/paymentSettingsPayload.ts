@@ -17,6 +17,7 @@ export function buildPaymentSettingsPayload(
   form: Pick<
     SettingsForm,
     | 'payment_enabled'
+    | 'payment_invoice_enabled'
     | 'payment_min_amount'
     | 'payment_max_amount'
     | 'payment_daily_limit'
@@ -44,6 +45,7 @@ export function buildPaymentSettingsPayload(
 ): Pick<
   UpdateSettingsRequest,
   | 'payment_enabled'
+  | 'payment_invoice_enabled'
   | 'payment_min_amount'
   | 'payment_max_amount'
   | 'payment_daily_limit'
@@ -72,6 +74,7 @@ export function buildPaymentSettingsPayload(
     // Numeric controls can contain input strings; each coercion applies the
     // request default for that field when conversion is falsy.
     payment_enabled: form.payment_enabled,
+    payment_invoice_enabled: form.payment_invoice_enabled,
 
     payment_min_amount: Number(form.payment_min_amount) || 0,
 

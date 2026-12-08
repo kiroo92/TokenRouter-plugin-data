@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import InvoiceRequestDialog from '../InvoiceRequestDialog.vue'
-import InvoiceRecordsDialog from '../InvoiceRecordsDialog.vue'
+import InvoiceRecordsPanel from '../InvoiceRecordsPanel.vue'
 
 // InvoiceDialogs.spec.ts exercises buyer service-charge submission and administrator
-// document publication through the actual invoice dialogs. API fixtures provide
+// document publication through the actual invoice form and record panel. API fixtures provide
 // authoritative totals and email failure results; no provider, SMTP server or
 // private document storage is contacted by these browser component tests.
 
@@ -35,7 +35,19 @@ const stubs = {
     props: ['show'],
     template: '<div v-if="show"><slot /><slot name="footer" /></div>',
   },
-  PaymentMethodSelector: { props: ['methods', 'selected'], template: '<div />' },
+  PaymentMethodSelector: {
+    name: 'PaymentMethodSelector',
+    props: ['methods', 'selected'],
+    template: '<div />',
+  },
+  TablePageLayout: {
+    template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
+  },
+  DataTable: {
+    props: ['data'],
+    template:
+      '<div><div v-for="row in data" :key="row.id"><slot name="cell-applicant" :row="row" /><slot name="cell-actions" :row="row" /></div></div>',
+  },
   PaymentStatusPanel: {
     name: 'PaymentStatusPanel',
     props: ['orderId', 'amount', 'payAmount', 'orderType'],
@@ -69,7 +81,7 @@ describe('manual invoice dialogs', () => {
     vi.clearAllMocks()
     quote.mockResolvedValue({ data: { count: 4, amount: 608, service_fee: 55, total: 663 } })
     getLimits.mockResolvedValue({
-      data: { methods: { alipay: { available: true, currency: 'CNY' } } },
+      data: { methods: { alipay: { currency: 'CNY', single_min: 0, single_max: 0 } } },
     })
     create.mockResolvedValue({
       data: {
@@ -125,8 +137,8 @@ describe('manual invoice dialogs', () => {
   // Publication succeeds before a failed email, and the administrator receives that distinction.
   // The reviewed file is submitted once, while the issued record remains present for download and retry.
   it('reports an email failure after publishing the reviewed administrator file', async () => {
-    const wrapper = mount(InvoiceRecordsDialog, {
-      props: { show: true, admin: true },
+    const wrapper = mount(InvoiceRecordsPanel, {
+      props: { admin: true },
       global: { stubs },
     })
     await flushPromises()
@@ -153,5 +165,91 @@ describe('manual invoice dialogs', () => {
     expect(showError).toHaveBeenCalledWith('invoicing.emailFailed')
     expect(wrapper.text()).toContain('invoicing.download')
     expect(wrapper.text()).toContain('invoicing.retryEmail')
+  })
+
+  // Real method limits omit available, and alias duplicates must not hide a usable wallet.
+  // Explicitly disabled and foreign-currency channels stay excluded while configured names survive normalization.
+  it('shows real limits responses and canonical wallet aliases', async () => {
+    getLimits.mockResolvedValue({
+      data: {
+        methods: {
+          alipay_direct: { currency: 'CNY', single_min: 0, single_max: 0 },
+          alipay: { currency: 'CNY', display_name: 'Company Alipay', single_min: 0, single_max: 0 },
+          wxpay: { currency: 'CNY', available: false },
+          wxpay_direct: { currency: 'USD' },
+        },
+      },
+    })
+    const wrapper = mount(InvoiceRequestDialog, {
+      props: { show: true, orderIds: [1] },
+      global: { stubs },
+    })
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'PaymentMethodSelector' }).props('methods')).toEqual([
+      {
+        type: 'alipay',
+        display_name: 'Company Alipay',
+        available: true,
+        fee_fixed: 0,
+        fee_rate: 0,
+      },
+    ])
+  })
+
+  // Invoice principal can exceed a channel ceiling while its separate service payment fits.
+  // Only the service fee determines payment eligibility, and no method can submit outside its limits.
+  it.each([
+    [60, false],
+    [0, true],
+  ] as const)('checks service-charge eligibility with minimum %s', async (minimum, allowed) => {
+    getLimits.mockResolvedValue({
+      data: { methods: { alipay: { currency: 'CNY', single_min: minimum, single_max: 100 } } },
+    })
+    const wrapper = mount(InvoiceRequestDialog, {
+      props: { show: true, orderIds: [1] },
+      global: { stubs },
+    })
+    await flushPromises()
+    expect(
+      wrapper.get('button[form="invoice-application"]').attributes('disabled') !== undefined,
+    ).toBe(!allowed)
+    if (!allowed) {
+      await wrapper.get('form').trigger('submit')
+      expect(create).not.toHaveBeenCalled()
+    }
+  })
+
+  // The reference invoice has a 190 inclusive total and a three-percent included tax.
+  // Preview opens separately, preserves billing fields, and never creates or increases the service payment.
+  it('previews buyer identity and the tax-inclusive service line in its own dialog', async () => {
+    quote.mockResolvedValue({ data: { count: 1, amount: 152, service_fee: 38, total: 190 } })
+    const wrapper = mount(InvoiceRequestDialog, {
+      props: { show: true, orderIds: [1] },
+      global: { stubs },
+    })
+    await flushPromises()
+    await wrapper.get('#invoice-tax').setValue('91310000123456789A')
+    await wrapper.get('#invoice-title').setValue('Preview company')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'invoicing.preview')!
+      .trigger('click')
+    const preview = wrapper.get('[data-testid="invoice-preview"]')
+    expect(preview.text()).toContain('Preview company')
+    expect(preview.text()).toContain('91310000123456789A')
+    expect(preview.text()).toContain('184.47')
+    expect(preview.text()).toContain('5.53')
+    expect(preview.text()).toContain('190.00')
+    expect(preview.text()).toContain('3%')
+    expect(preview.text()).toContain('invoicing.serviceFee')
+    expect(create).not.toHaveBeenCalled()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'common.close')!
+      .trigger('click')
+    expect(wrapper.find('[data-testid="invoice-preview"]').exists()).toBe(false)
+    expect((wrapper.get('#invoice-title').element as HTMLInputElement).value).toBe(
+      'Preview company',
+    )
   })
 })

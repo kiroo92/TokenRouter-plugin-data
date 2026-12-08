@@ -15,6 +15,7 @@
               t('invoicing.records')
             }}</button>
             <button
+              v-if="invoiceEnabled"
               class="btn btn-primary"
               :disabled="!invoiceQuote || quoteLoading"
               @click="showInvoiceDialog = true"
@@ -64,7 +65,7 @@
         <OrderTable
           :orders="orders"
           :loading="loading"
-          invoice-selection
+          :invoice-selection="invoiceEnabled"
           :selected-order-ids="invoiceOrderIds"
           @toggle-invoice="toggleInvoice"
         >
@@ -112,7 +113,7 @@
     </TablePageLayout>
 
     <InvoiceRequestDialog
-      v-if="showInvoiceDialog"
+      v-if="showInvoiceDialog && invoiceEnabled"
       :show="showInvoiceDialog"
       :order-ids="invoiceOrderIds"
       @close="showInvoiceDialog = false"
@@ -261,12 +262,15 @@ const invoiceOrderIds = computed(() => Array.from(selectedInvoices.value.keys())
 const invoiceQuote = ref<InvoiceQuote | null>(null)
 const quoteLoading = ref(false)
 const showInvoiceDialog = ref(false)
+// invoiceEnabled starts closed until payment settings confirm admission; existing
+// records remain accessible so disabling applications never hides issued documents.
+const invoiceEnabled = ref(false)
 const showInvoiceRecords = ref(Boolean(router.currentRoute?.value.query.invoice))
 let invoiceQuoteGeneration = 0
 
 // toggleInvoice preserves all other selected pages when one eligible row changes.
 function toggleInvoice(order: PaymentOrder) {
-  if (!isInvoiceEligible(order)) return
+  if (!invoiceEnabled.value || !isInvoiceEligible(order)) return
   const next = new Map(selectedInvoices.value)
   if (next.has(order.id)) next.delete(order.id)
   else next.set(order.id, { ...order })
@@ -303,6 +307,20 @@ async function loadInvoiceQuote() {
 function invoiceCreated() {
   selectedInvoices.value = new Map()
   void fetchOrders()
+}
+
+// loadInvoiceSettings reads application visibility without changing historical access.
+// A settings failure keeps new applications disabled and reports the API error;
+// buyers can still open existing records and download previously issued invoices.
+async function loadInvoiceSettings() {
+  try {
+    const result = await paymentAPI.getConfig()
+    invoiceEnabled.value = result.data.invoice_enabled !== false
+  } catch (error) {
+    appStore.showError(
+      extractI18nErrorMessage(error, t, 'payment.errors', t('invoicing.requestFailed')),
+    )
+  }
 }
 
 watch(invoiceOrderIds, loadInvoiceQuote)
@@ -474,6 +492,7 @@ async function loadRefundEligibility() {
 // Load the table and eligibility independently so either response can become
 // visible without waiting for the other request to finish.
 onMounted(() => {
+  void loadInvoiceSettings()
   fetchOrders()
   loadRefundEligibility()
 })

@@ -4,6 +4,25 @@
 // payment, issuance and email progress independently throughout the invoice workflow.
 
 export default {
+  enabled: 'Enable invoicing',
+  enabledHint:
+    'Show invoice applications to buyers. Disabling prevents new requests; existing records remain available for processing and download.',
+  management: 'Invoice management',
+  managementDescription: 'Review requests, upload invoices and manage email delivery.',
+  managementHint:
+    'Upload invoices after service payment completes. Retry failed emails separately after issuance.',
+  details: 'View request',
+  requestNumber: 'Request / date',
+  emailDelivery: 'Email delivery',
+  previewTitle: 'Invoice preview',
+  electronicInvoice: 'Electronic invoice (ordinary invoice)',
+  buyerInformation: 'Buyer information',
+  buyerName: 'Name',
+  itemName: 'Item name',
+  netAmount: 'Amount',
+  taxRate: 'Tax rate',
+  taxAmount: 'Tax',
+  taxInclusiveTotal: 'Total including tax',
   apply: 'Request invoice',
   records: 'Invoice requests',
   select: 'Select orders',
@@ -29,7 +48,7 @@ export default {
   pay: 'Pay service charge {amount}',
   item: 'Invoice item: service fee',
   preview: 'Preview invoice',
-  previewHint: 'This is an information preview. Staff will issue and upload the official invoice.',
+  previewHint: 'Preview uses a 3% tax split. The issued invoice takes precedence.',
   empty: 'No invoice requests',
   status: {
     awaiting_payment: 'Awaiting service payment',
@@ -57,5 +76,7 @@ export default {
   continuePayment: 'Continue payment',
   serviceFee: 'Service fee',
   unavailable: 'No CNY payment method is available',
+  amountUnavailable:
+    'The service charge falls outside the available payment methods’ amount limits.',
   requestFailed: 'Invoice operation failed. Refresh the records and try again.',
 }

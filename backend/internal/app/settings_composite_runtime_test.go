@@ -477,7 +477,7 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 293, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 294, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
 }
 
@@ -514,18 +514,19 @@ func (r *settingAtomicRepo) GetAll(ctx context.Context) (map[string]string, erro
 
 // TestSettingsCombinedUpdateCommitsOnce updates site, payment, and Fast policy
 // through combined HTTP. It checks successful response, one fixture batch
-// write, and all three stored values from that accepted update.
+// write, and the site, payment, invoice and policy values from that accepted update.
 func TestSettingsCombinedUpdateCommitsOnce(t *testing.T) {
 	repo := &settingAtomicRepo{settingHandlerRepoStub: &settingHandlerRepoStub{values: map[string]string{site.SettingKeySiteName: "before"}}}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
 	payment := paymentcore.NewConfigService(nil, repo, nil, nil, paymentcore.ConfigurationRuntime{})
 	options.Payment = payment
 	h := settingshttp.NewHandler(options)
-	rec := doUpdateSettings(t, h, map[string]any{"site_name": "after", "payment_enabled": true, "openai_fast_policy_settings": map[string]any{"rules": []any{}}}, nil)
+	rec := doUpdateSettings(t, h, map[string]any{"site_name": "after", "payment_enabled": true, "payment_invoice_enabled": false, "openai_fast_policy_settings": map[string]any{"rules": []any{}}}, nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, 1, repo.writes)
 	require.Equal(t, "after", repo.values[site.SettingKeySiteName])
 	require.Equal(t, "true", repo.values[paymentcore.SettingPaymentEnabled])
+	require.Equal(t, "false", repo.values[paymentcore.SettingInvoiceEnabled])
 	require.Equal(t, `{"rules":[]}`, repo.values[gateway.SettingKeyOpenAIFastPolicySettings])
 }
 

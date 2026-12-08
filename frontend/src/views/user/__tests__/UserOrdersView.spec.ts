@@ -12,19 +12,19 @@ enableAutoUnmount(afterEach)
 
 // API replacements keep order loading and refund submission observable without
 // contacting a payment provider or changing an account's stored balance.
-const { getMyOrders, getRefundEligibleProviders, requestRefund, quoteInvoices } = vi.hoisted(
-  () => ({
+const { getMyOrders, getRefundEligibleProviders, requestRefund, quoteInvoices, getConfig } =
+  vi.hoisted(() => ({
     getMyOrders: vi.fn(),
     getRefundEligibleProviders: vi.fn(),
     requestRefund: vi.fn(),
     quoteInvoices: vi.fn(),
-  }),
-)
+    getConfig: vi.fn(),
+  }))
 
 vi.mock('@/api/invoices', () => ({ invoicesAPI: { quote: quoteInvoices } }))
 
 vi.mock('@/api/payment', () => ({
-  paymentAPI: { getMyOrders, getRefundEligibleProviders, requestRefund },
+  paymentAPI: { getMyOrders, getRefundEligibleProviders, requestRefund, getConfig },
 }))
 vi.mock('@/stores', () => ({
   useAppStore: () => ({ showError: vi.fn(), showSuccess: vi.fn() }),
@@ -78,9 +78,9 @@ function mountView() {
             '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
         },
         OrderTable: {
-          props: ['orders', 'selectedOrderIds'],
+          props: ['orders', 'selectedOrderIds', 'invoiceSelection'],
           template:
-            '<div><div v-for="row in orders" :key="row.id"><button :data-testid="`invoice-${row.id}`" @click="$emit(\'toggleInvoice\', row)">select</button><slot name="actions" :row="row" /></div></div>',
+            '<div><div v-for="row in orders" :key="row.id"><button v-if="invoiceSelection" :data-testid="`invoice-${row.id}`" @click="$emit(\'toggleInvoice\', row)">select</button><slot name="actions" :row="row" /></div></div>',
         },
         BaseDialog: {
           props: ['show'],
@@ -100,6 +100,7 @@ function mountView() {
 
 describe('UserOrdersView refund actions', () => {
   beforeEach(() => {
+    getConfig.mockReset().mockResolvedValue({ data: { invoice_enabled: true } })
     getMyOrders.mockReset().mockResolvedValue({ data: { items: [orderFixture()], total: 1 } })
     getRefundEligibleProviders
       .mockReset()
@@ -108,6 +109,18 @@ describe('UserOrdersView refund actions', () => {
     quoteInvoices
       .mockReset()
       .mockResolvedValue({ data: { count: 1, amount: 152, service_fee: 38, total: 190 } })
+  })
+
+  // An administrator disables new invoice applications while earlier documents remain valid.
+  // The buyer loses selection and application controls but keeps the history entry for downloads.
+  it('hides new applications while retaining existing invoice records when disabled', async () => {
+    getConfig.mockResolvedValue({ data: { invoice_enabled: false } })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('invoicing.apply')
+    expect(wrapper.find('[data-testid="invoice-42"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('invoicing.records')
+    expect(quoteInvoices).not.toHaveBeenCalled()
   })
 
   // Completed subscriptions share refundable providers with balance orders but cannot use
