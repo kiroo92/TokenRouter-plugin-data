@@ -90,3 +90,40 @@ func TestUserInvoiceClaimProjection(t *testing.T) {
 		}
 	}
 }
+
+// TestBuyerOrderProductName uses historical purchase names for invoice selection.
+// A saved payment subject wins over plan fields, while legacy snapshots fall back
+// to their product or plan name without exposing private provider configuration.
+func TestBuyerOrderProductName(t *testing.T) {
+	cases := []struct {
+		name    string // fixture scenario name
+		subject any    // recorded subject representation
+		product string // saved plan product
+		plan    string // saved plan name
+		want    string // expected buyer label
+	}{
+		{name: "payment subject", subject: " Original recharge ", product: "Plan product", plan: "Plan name", want: "Original recharge"},
+		{name: "legacy plan product", product: " Original product ", plan: "Plan name", want: "Original product"},
+		{name: "legacy plan name", product: "  ", plan: " Original plan ", want: "Original plan"},
+		{name: "nonstring subject", subject: 42, plan: "Plan name", want: "Plan name"},
+		{name: "empty legacy name"},
+	}
+	for _, fixture := range cases {
+		t.Run(fixture.name, func(t *testing.T) {
+			order := &payment.Order{ProviderSnapshot: map[string]any{"display_subject": fixture.subject, "api_key": "private-provider-fixture"}}
+			order.PlanSnapshot.ProductName = fixture.product
+			order.PlanSnapshot.Name = fixture.plan
+			result := UserSanitizePaymentOrderForResponse(order)
+			require.Equal(t, fixture.want, result.ProductName)
+			body, err := json.Marshal(result)
+			require.NoError(t, err)
+			require.NotContains(t, string(body), "private-provider-fixture")
+			require.NotContains(t, string(body), "provider_snapshot")
+			if fixture.want == "" {
+				require.NotContains(t, string(body), "product_name")
+			} else {
+				require.Contains(t, string(body), `"product_name":"`+fixture.want+`"`)
+			}
+		})
+	}
+}

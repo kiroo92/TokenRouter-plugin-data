@@ -288,6 +288,9 @@ type PublicOrderVerifyResult struct {
 // PaymentOrderResult exposes order fields and observed invoice claims to an
 // authenticated buyer.
 type PaymentOrderResult struct {
+	// ProductName uses the recorded payment subject, then the saved plan product
+	// or plan name. Empty legacy names remain omitted for browser category fallback.
+	ProductName string `json:"product_name,omitempty"`
 	// InvoiceClaimed disables buyer selection when the list observes an active
 	// invoice application. Omission on other reads does not promise invoice eligibility.
 	InvoiceClaimed bool    `json:"invoice_claimed,omitempty"`
@@ -935,12 +938,23 @@ func UserSanitizePaymentOrdersForResponse(orders []*payment.Order) []PaymentOrde
 // UserSanitizePaymentOrderForResponse selects buyer-visible fields from an
 // order, returning nil for nil input. Price and payment currencies are resolved
 // separately, and optional timestamps/reasons/IDs remain shared; this is field selection
-// rather than a deep copy of mutable values.
+// rather than a deep copy of mutable values. Product names use the saved payment
+// subject before plan display fields, without reading current product settings.
 func UserSanitizePaymentOrderForResponse(order *payment.Order) *PaymentOrderResult {
 	if order == nil {
 		return nil
 	}
+	productName := payment.PsSnapshotStringValue(order.ProviderSnapshot["display_subject"])
+	if productName == "" {
+		// Legacy purchases can predate the saved payment subject. Their plan snapshot
+		// retains the original sale name even after current product settings change.
+		productName = strings.TrimSpace(order.PlanSnapshot.ProductName)
+		if productName == "" {
+			productName = strings.TrimSpace(order.PlanSnapshot.Name)
+		}
+	}
 	return &PaymentOrderResult{
+		ProductName:                 productName,
 		InvoiceClaimed:              order.InvoiceClaimed,
 		PayURL:                      order.PayURL,
 		QRCode:                      order.QrCode,

@@ -41,7 +41,6 @@
         <p class="mt-4 text-xs text-gray-500 dark:text-dark-400">{{
           t('invoicing.totalHint', { amount: money(quote.total) })
         }}</p>
-        <p class="mt-2 text-xs text-gray-500 dark:text-dark-400">{{ t('invoicing.rules') }}</p>
       </div>
       <section class="rounded-surface border border-gray-200 p-4 dark:border-dark-700">
         <h3 class="mb-4 text-sm font-medium">{{
@@ -54,7 +53,14 @@
             class="flex items-center justify-between gap-4 rounded-control bg-gray-50 p-3 dark:bg-dark-800"
           >
             <div class="min-w-0">
-              <p class="text-sm font-medium">{{ t('invoicing.serviceFee') }}</p>
+              <p class="break-words text-sm font-medium">{{
+                order.product_name ||
+                t(
+                  order.order_type === 'subscription'
+                    ? 'payment.admin.subscriptionOrder'
+                    : 'payment.admin.balanceOrder',
+                )
+              }}</p>
               <p class="truncate text-xs text-gray-500 dark:text-dark-400">{{
                 order.out_trade_no
               }}</p>
@@ -213,6 +219,8 @@ import InvoicePreview from './InvoicePreview.vue'
 // service payment. A server quote supplies every displayed monetary value, while
 // available CNY wallet methods reuse the ordinary payment selector and waiting
 // panel. The parent supplies its selected source orders and handles removal events.
+// Source rows show their saved purchase names, with a translated category for
+// legacy records that contain no display name; invoice item naming remains separate.
 //
 // Removing an order invalidates the displayed quote before loading a replacement.
 // Closing or unmounting prevents stale responses from publishing into another

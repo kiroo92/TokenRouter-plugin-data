@@ -49,8 +49,6 @@ export default {
   fee: 'Invoicing service charge',
   total: 'Final invoice amount',
   totalHint: 'The service charge is included in the invoice. The final invoice amount is {amount}.',
-  rules:
-    'Below CNY 500: 38; 500 to below 1,000: 55; 1,000 to below 5,000: 10%; 5,000 and above: 6%.',
   information: 'Invoice information',
   taxNumber: 'Tax number',
   taxPlaceholder: 'Enter taxpayer identification number',

@@ -47,8 +47,6 @@ export default {
   fee: '开票服务费',
   total: '最终发票金额',
   totalHint: '发票金额将包含开票服务费，即最终开具 {amount} 的发票。',
-  rules:
-    '不足 ¥500 收 ¥38；¥500 至不足 ¥1,000 收 ¥55；¥1,000 至不足 ¥5,000 收 10%；¥5,000 起收 6%。',
   information: '开票信息',
   taxNumber: '税号',
   taxPlaceholder: '请输入纳税人识别号',

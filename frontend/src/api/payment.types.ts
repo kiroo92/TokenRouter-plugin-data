@@ -150,6 +150,9 @@ export interface CheckoutInfoResponse {
 
 // PaymentOrder records a purchase, its provider payment identifiers, and refund state.
 export interface PaymentOrder {
+  // product_name preserves the checkout subject or saved plan name. Legacy orders
+  // without recorded display text omit it and use a translated purchase category.
+  product_name?: string
   // invoice_claimed marks an active application observed by the buyer list. Other
   // endpoints may omit it; invoice checkout always verifies claims on the server.
   invoice_claimed?: boolean

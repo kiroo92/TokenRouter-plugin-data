@@ -101,6 +101,7 @@ function selectedOrder(id: number): PaymentOrder {
     fee_amount: 0,
     payment_type: 'alipay',
     out_trade_no: `trade-${id}`,
+    product_name: `Original purchase ${id}`,
     status: 'COMPLETED',
     order_type: 'balance',
     created_at: '2026-12-08T00:00:00Z',
@@ -146,6 +147,9 @@ describe('manual invoice dialogs', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('608.00')
     expect(wrapper.text()).toContain('663.00')
+    expect(wrapper.get('ul').text()).toContain('Original purchase 1')
+    expect(wrapper.get('ul').text()).not.toContain('invoicing.serviceFee')
+    expect(wrapper.text()).not.toContain('invoicing.rules')
     await wrapper.get('#invoice-tax').setValue('91310000123456789A')
     await wrapper.get('#invoice-title').setValue('Fixture company')
     await wrapper.get('form').trigger('submit')
@@ -166,6 +170,22 @@ describe('manual invoice dialogs', () => {
     })
     expect(wrapper.emitted('created')).toHaveLength(1)
   })
+
+  // Historical orders may lack a recorded payment subject or plan display name.
+  // The selected list then identifies the original purchase category instead of labeling every source as an invoice service fee.
+  it.each(['balance', 'subscription'] as const)(
+    'labels a legacy %s source by purchase category',
+    async (orderType) => {
+      const order = { ...selectedOrder(1), order_type: orderType, product_name: undefined }
+      const wrapper = mount(InvoiceApplication, { props: { orders: [order] }, global: { stubs } })
+      await flushPromises()
+      const sources = wrapper.get('ul')
+      expect(sources.text()).toContain(
+        orderType === 'balance' ? 'payment.admin.balanceOrder' : 'payment.admin.subscriptionOrder',
+      )
+      expect(sources.text()).not.toContain('invoicing.serviceFee')
+    },
+  )
 
   // Buyer requests initially render compact rows without fees, tax or private billing details.
   // Their state-specific actions remain available, and selecting details opens only that request's shared invoice preview.
