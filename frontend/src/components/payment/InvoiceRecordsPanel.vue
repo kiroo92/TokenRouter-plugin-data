@@ -91,42 +91,29 @@
       :key="record.id"
       class="rounded-surface border border-gray-200 p-4 dark:border-dark-700"
     >
-      <div class="flex flex-wrap items-start justify-between gap-2">
-        <div
-          ><h3 class="font-medium">#{{ record.id }} · {{ record.title }}</h3
-          ><p class="mt-2 text-sm text-gray-500">{{ record.email }}</p></div
-        >
+      <header class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <p v-if="record.created_at" class="text-xs text-gray-500 dark:text-dark-400">{{
+          formatOrderDateTime(record.created_at)
+        }}</p>
         <span
           class="rounded-compact bg-primary-50 px-2 py-1 text-xs text-primary-600 dark:bg-primary-500/8 dark:text-primary-500"
           >{{ t(`invoicing.status.${record.status}`) }}</span
         >
+      </header>
+      <InvoicePreview :title="record.title" :tax-number="record.tax_number" :total="record.total" />
+      <div class="mt-4 space-y-2 border-t border-gray-200 pt-4 text-sm dark:border-dark-700">
+        <p class="flex flex-wrap justify-between gap-x-4 gap-y-1 text-gray-500 dark:text-dark-400">
+          <span>{{ t('invoicing.amount') }} {{ money(record.amount) }}</span>
+          <span>{{ t('invoicing.fee') }} {{ money(record.service_fee) }}</span>
+        </p>
+        <p class="break-all text-gray-500 dark:text-dark-400"
+          >{{ t('invoicing.email') }}：{{ record.email }}</p
+        >
+        <p v-if="record.remark" class="whitespace-pre-wrap">{{ record.remark }}</p>
+        <p v-if="record.status === 'issued'" class="text-xs text-gray-500 dark:text-dark-400">{{
+          t(`invoicing.delivery.${record.email_status}`)
+        }}</p>
       </div>
-      <dl class="mt-4 grid gap-2 text-sm sm:grid-cols-3">
-        <div
-          ><dt class="text-gray-500">{{ t('invoicing.amount') }}</dt
-          ><dd class="mt-1 tabular-nums">{{ money(record.amount) }}</dd></div
-        >
-        <div
-          ><dt class="text-gray-500">{{ t('invoicing.fee') }}</dt
-          ><dd class="mt-1 tabular-nums">{{ money(record.service_fee) }}</dd></div
-        >
-        <div
-          ><dt class="text-gray-500">{{ t('invoicing.total') }}</dt
-          ><dd class="mt-1 font-semibold tabular-nums">{{ money(record.total) }}</dd></div
-        >
-      </dl>
-      <p class="mt-4 text-sm">{{ t('invoicing.taxNumber') }}：{{ record.tax_number }}</p>
-      <p class="mt-2 break-all text-xs text-gray-500"
-        >{{ t('invoicing.orderIds') }}：{{ record.order_ids.map((id) => `#${id}`).join(', ') }}</p
-      >
-      <p class="mt-2 text-xs text-gray-500"
-        >{{ t('invoicing.feeOrder') }}：#{{ record.fee_order_id }} ·
-        {{ t(`payment.status.${record.payment_status.toLowerCase()}`, record.payment_status) }}</p
-      >
-      <p v-if="record.remark" class="mt-2 whitespace-pre-wrap text-sm">{{ record.remark }}</p>
-      <p v-if="record.status === 'issued'" class="mt-2 text-xs text-gray-500">{{
-        t(`invoicing.delivery.${record.email_status}`)
-      }}</p>
       <div class="mt-4 flex flex-wrap gap-2">
         <button
           v-if="record.status === 'issued'"
@@ -253,6 +240,7 @@ import { formatPaymentAmount } from '@/utils/payment/currency'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import PaymentStatusPanel from './PaymentStatusPanel.vue'
+import InvoicePreview from './InvoicePreview.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/table/DataTable.vue'
 import type { Column } from '@/components/common/table/types'
@@ -262,7 +250,8 @@ import { formatOrderDateTime } from '@/utils/payment/orderUtils'
 // administrator issuance in role-specific record layouts. The selected role chooses
 // the endpoint; backend middleware and ownership checks independently authorize
 // every list, upload and download. A failed email remains visible beside the
-// already issued document and offers an explicit administrator retry.
+// already issued document and offers an explicit administrator retry. Buyer records
+// reuse the application preview without exposing internal request or order IDs.
 //
 // List generations discard older refresh results after pagination changes or
 // unmount. File selection belongs to one application and is cleared when another

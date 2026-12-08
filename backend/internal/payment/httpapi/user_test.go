@@ -10,8 +10,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 )
 
-// user_test.go checks the monetary identities published by authenticated and
-// public order responses. Shared stored observations must retain subscription
+// user_test.go checks monetary identities and buyer invoice claims published by
+// order responses. Shared stored observations must retain subscription
 // face amounts separately from channel charges, while balance quantities omit
 // a monetary unit because account settings determine their presentation.
 
@@ -71,5 +71,22 @@ func TestOrderResultsSeparatePriceAndPaymentCurrencies(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestUserInvoiceClaimProjection retains the buyer-list claim observation in JSON.
+// A claimed purchase must reach browser eligibility checks without exposing any
+// application identity, and unclaimed purchases omit the optional marker.
+func TestUserInvoiceClaimProjection(t *testing.T) {
+	for _, claimed := range []bool{false, true} {
+		result := UserSanitizePaymentOrderForResponse(&payment.Order{InvoiceClaimed: claimed})
+		body, err := json.Marshal(result)
+		require.NoError(t, err)
+		require.Equal(t, claimed, result.InvoiceClaimed)
+		if claimed {
+			require.Contains(t, string(body), `"invoice_claimed":true`)
+		} else {
+			require.NotContains(t, string(body), "invoice_claimed")
+		}
 	}
 }

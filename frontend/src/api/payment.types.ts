@@ -150,6 +150,9 @@ export interface CheckoutInfoResponse {
 
 // PaymentOrder records a purchase, its provider payment identifiers, and refund state.
 export interface PaymentOrder {
+  // invoice_claimed marks an active application observed by the buyer list. Other
+  // endpoints may omit it; invoice checkout always verifies claims on the server.
+  invoice_claimed?: boolean
   pay_url?: string // Owned hosted payment continuation URL.
   qr_code?: string // Owned scannable checkout payment payload.
   id: number // Record numeric identifier.

@@ -142,55 +142,12 @@
     trap-focus
     @close="preview = false"
   >
-    <div v-if="quote" class="space-y-4" data-testid="invoice-preview">
-      <h3 class="py-2 text-center text-lg font-semibold text-red-600 dark:text-red-400">{{
-        t('invoicing.electronicInvoice')
-      }}</h3>
-      <section class="rounded-surface border border-gray-200 p-4 dark:border-dark-700">
-        <h4 class="mb-4 text-sm font-medium">{{ t('invoicing.buyerInformation') }}</h4>
-        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-          <dt class="text-gray-500 dark:text-dark-400">{{ t('invoicing.buyerName') }}</dt>
-          <dd class="break-words">{{ form.title || '—' }}</dd>
-          <dt class="text-gray-500 dark:text-dark-400">{{ t('invoicing.taxNumber') }}</dt>
-          <dd class="break-all">{{ form.tax_number || '—' }}</dd>
-        </dl>
-      </section>
-      <div class="overflow-x-auto rounded-surface border border-gray-200 p-4 dark:border-dark-700">
-        <table class="w-full text-sm">
-          <thead class="text-xs font-medium text-gray-500 dark:text-dark-400">
-            <tr>
-              <th class="pb-4 text-left font-medium">{{ t('invoicing.itemName') }}</th>
-              <th class="whitespace-nowrap pb-4 pl-4 text-right font-medium">{{
-                t('invoicing.netAmount')
-              }}</th>
-              <th class="whitespace-nowrap pb-4 pl-4 text-right font-medium">{{
-                t('invoicing.taxRate')
-              }}</th>
-              <th class="whitespace-nowrap pb-4 pl-4 text-right font-medium">{{
-                t('invoicing.taxAmount')
-              }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr class="tabular-nums">
-              <td class="whitespace-nowrap">{{ t('invoicing.serviceFee') }}</td>
-              <td class="whitespace-nowrap pl-4 text-right">{{ money(previewAmounts.net) }}</td>
-              <td class="whitespace-nowrap pl-4 text-right">3%</td>
-              <td class="whitespace-nowrap pl-4 text-right">{{ money(previewAmounts.tax) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div
-        class="flex items-center justify-between gap-4 rounded-surface border border-gray-200 p-4 dark:border-dark-700"
-      >
-        <span class="text-sm">{{ t('invoicing.taxInclusiveTotal') }}</span>
-        <strong class="text-lg tabular-nums">{{ money(quote.total) }}</strong>
-      </div>
-      <p class="text-center text-xs text-gray-500 dark:text-dark-400">{{
-        t('invoicing.previewHint')
-      }}</p>
-    </div>
+    <InvoicePreview
+      v-if="quote"
+      :title="form.title"
+      :tax-number="form.tax_number"
+      :total="quote.total"
+    />
     <template #footer>
       <div class="flex justify-end">
         <button class="btn btn-secondary" type="button" @click="preview = false">{{
@@ -217,6 +174,7 @@ import { extractI18nErrorMessage } from '@/utils/apiError'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import PaymentMethodSelector, { type PaymentMethodOption } from './PaymentMethodSelector.vue'
 import PaymentStatusPanel from './PaymentStatusPanel.vue'
+import InvoicePreview from './InvoicePreview.vue'
 
 // InvoiceRequestDialog.vue collects invoice identity and initiates its dedicated
 // service payment. A server quote supplies every displayed monetary value, while
@@ -270,16 +228,6 @@ let active = true
 const selectedMethodAvailable = computed(() =>
   methods.value.some((method) => method.type === form.payment_type && method.available),
 )
-
-// previewAmounts splits the inclusive face amount at the reference invoice's three
-// percent rate. Round the net to cents and derive tax by subtraction so displayed
-// components always add to the unchanged quoted total; this never adds a payment fee.
-const previewAmounts = computed(() => {
-  // The reference preview includes tax in its total.
-  const cents = Math.round((quote.value?.total || 0) * 100)
-  const net = Math.round((cents * 100) / 103)
-  return { net: net / 100, tax: (cents - net) / 100 }
-})
 
 // money formats invoice currency consistently across principal, fees and totals.
 function money(value: number) {

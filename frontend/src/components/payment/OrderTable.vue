@@ -10,8 +10,9 @@
         type="checkbox"
         class="checkbox"
         :aria-label="`${t('invoicing.select')} #${row.id}`"
-        :checked="selectedOrderIds?.includes(row.id)"
+        :checked="isInvoiceEligible(row) && selectedOrderIds?.includes(row.id)"
         :disabled="!isInvoiceEligible(row)"
+        :title="row.invoice_claimed ? t('invoicing.alreadyRequested') : undefined"
         @change="emit('toggleInvoice', row)"
       />
     </template>

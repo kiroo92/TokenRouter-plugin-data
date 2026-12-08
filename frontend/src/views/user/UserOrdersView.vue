@@ -344,6 +344,11 @@ const statusFilters = computed(() => [
 // fetchOrders loads the selected page and status into the visible table.
 // Failures keep existing rows and report an error. Concurrent requests can each
 // publish their result and clear loading when they finish.
+// Refreshed ineligible purchases leave the selection, while purchases on other
+// pages remain selected until a later observation or server quote rejects them.
+// Replacing the selection triggers its quote watcher, which discards the previous
+// price before requesting fresh totals, so a claimed purchase cannot keep its
+// earlier quote available for opening an invoice application.
 async function fetchOrders() {
   loading.value = true
   try {
@@ -354,6 +359,16 @@ async function fetchOrders() {
     })
     orders.value = res.data.items || []
     pagination.total = res.data.total || 0
+    // Reconcile only rows observed on this page; clearing unseen IDs would lose
+    // legitimate invoice selections retained from earlier pages.
+    const ineligible = orders.value.filter(
+      (order) => selectedInvoices.value.has(order.id) && !isInvoiceEligible(order),
+    )
+    if (ineligible.length) {
+      const next = new Map(selectedInvoices.value)
+      for (const order of ineligible) next.delete(order.id)
+      selectedInvoices.value = next
+    }
   } catch (err: unknown) {
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
   } finally {

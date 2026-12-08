@@ -41,6 +41,43 @@ const (
  AND (o.paid_at IS NOT NULL OR o.status NOT IN ('CANCELLED','EXPIRED','FAILED'))))`
 )
 
+// populateInvoiceClaims marks active invoice sources in an already scoped buyer
+// page using one batch query. Empty pages require no read. Its observation uses
+// the same claim predicate as checkout, including paid but unfulfilled fees and
+// excluding unpaid closed fees; checkout still rechecks availability under locks.
+func (s *OrderStore) populateInvoiceClaims(ctx context.Context, orders []*payment.Order) error {
+	if len(orders) == 0 {
+		return nil
+	}
+	args := make([]any, len(orders))
+	marks := make([]string, len(orders))
+	for index, order := range orders {
+		args[index] = order.ID
+		marks[index] = fmt.Sprintf("$%d", index+1)
+	}
+	rows, err := s.client.QueryContext(ctx, "SELECT DISTINCT c.order_id"+invoiceClaimTables+
+		"WHERE c.order_id IN ("+strings.Join(marks, ",")+") AND "+invoiceActiveClaim, args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	claimed := make(map[int64]bool)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		claimed[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, order := range orders {
+		order.InvoiceClaimed = claimed[order.ID]
+	}
+	return nil
+}
+
 // QuoteInvoice checks source eligibility without locking or reserving purchases.
 // The application checkout repeats this calculation while holding source row
 // locks; this preview cannot promise availability after another request commits.

@@ -61,6 +61,25 @@ describe('OrderTable', () => {
     })
   })
 
+  // A claimed purchase stays visible beside purchases that can still be invoiced.
+  // Its checkbox is disabled and unchecked even when the parent retains an older selection.
+  it.each([true, false])('reflects an active invoice claim of %s before selection', (claimed) => {
+    const wrapper = mount(OrderTable, {
+      props: {
+        orders: [{ ...baseOrder, currency: 'CNY', invoice_claimed: claimed }],
+        loading: false,
+        invoiceSelection: true,
+        selectedOrderIds: [42],
+      },
+      global: { stubs: { OrderStatusBadge: true } },
+    })
+    const checkbox = wrapper.get('input[aria-label="invoicing.select #42"]')
+      .element as HTMLInputElement
+    expect(checkbox.disabled).toBe(claimed)
+    expect(checkbox.checked).toBe(!claimed)
+    if (claimed) expect(checkbox.title).toBe('invoicing.alreadyRequested')
+  })
+
   // A balance order uses a custom account unit in its credited amount. The table must invoke the
   // shared balance formatter so credited quantity is distinct from gateway currency.
   it('uses configured balance unit for credited balance orders', () => {

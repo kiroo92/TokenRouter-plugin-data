@@ -24,8 +24,10 @@ export default {
   apply: '申请开票',
   records: '开票记录',
   select: '选择订单',
+  alreadyRequested: '已申请开票，不能重复选择',
   selected: '已选 {count} 单',
-  selectionHint: '可翻页继续勾选，已选订单会一直保留。仅支持已完成且未退款的人民币订单。',
+  selectionHint:
+    '可翻页继续勾选，已选订单会一直保留。仅支持已完成、未退款且未申请开票的人民币订单。',
   clear: '清空选择',
   amount: '开票金额',
   fee: '开票服务费',

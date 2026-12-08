@@ -26,9 +26,10 @@ export default {
   apply: 'Request invoice',
   records: 'Invoice requests',
   select: 'Select orders',
+  alreadyRequested: 'Already requested for invoicing; cannot select again',
   selected: '{count} orders selected',
   selectionHint:
-    'Selections remain while paging. Only completed CNY orders without refunds are eligible.',
+    'Selections remain while paging. Only completed CNY orders without refunds or an active invoice request are eligible.',
   clear: 'Clear selection',
   amount: 'Invoice principal',
   fee: 'Invoicing service charge',

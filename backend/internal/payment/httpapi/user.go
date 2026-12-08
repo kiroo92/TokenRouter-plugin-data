@@ -285,11 +285,14 @@ type PublicOrderVerifyResult struct {
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
-// PaymentOrderResult exposes selected persisted order fields to an
+// PaymentOrderResult exposes order fields and observed invoice claims to an
 // authenticated buyer.
 type PaymentOrderResult struct {
-	PayURL *string `json:"pay_url,omitempty"` // Owned checkout continuation URL.
-	QRCode *string `json:"qr_code,omitempty"` // Owned checkout scannable payment payload.
+	// InvoiceClaimed disables buyer selection when the list observes an active
+	// invoice application. Omission on other reads does not promise invoice eligibility.
+	InvoiceClaimed bool    `json:"invoice_claimed,omitempty"`
+	PayURL         *string `json:"pay_url,omitempty"` // Owned checkout continuation URL.
+	QRCode         *string `json:"qr_code,omitempty"` // Owned checkout scannable payment payload.
 	// AmountCurrency labels subscription Amount; balance quantities use the
 	// site's configurable unit and therefore omit this monetary currency field.
 	AmountCurrency string  `json:"amount_currency,omitempty"`
@@ -936,6 +939,7 @@ func UserSanitizePaymentOrderForResponse(order *payment.Order) *PaymentOrderResu
 		return nil
 	}
 	return &PaymentOrderResult{
+		InvoiceClaimed:              order.InvoiceClaimed,
 		PayURL:                      order.PayURL,
 		QRCode:                      order.QrCode,
 		AmountCurrency:              payment.PaymentOrderAmountCurrency(order),

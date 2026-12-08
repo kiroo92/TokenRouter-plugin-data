@@ -20,10 +20,11 @@ import (
 // Page sizes and numbers use the shared normalization helper before offset
 // calculation. Returned orders are sorted by creation time descending and
 // converted through OrderFromEntity; equal timestamps have no added ID
-// ordering here. Count or page errors abort that query result, while the bound
-// client's own transaction context determines any stronger snapshot
-// guarantees. The repository does not apply HTTP authentication to an
-// administrator list call.
+// ordering here. Buyer pages additionally observe active invoice claims in one
+// batch so reserved sources cannot be selected again. Count, page or claim errors
+// abort that query result, while the bound client's own transaction context
+// determines any stronger snapshot guarantees. The repository does not apply
+// HTTP authentication to an administrator list call.
 
 // GetUserOrders returns the supplied user's matching order count and
 // creation-descending page. Nonempty status, order type, and method filters
@@ -36,6 +37,8 @@ import (
 // returns an error instead of a partial list. Converted orders use
 // OrderFromEntity ownership rules, and equal creation times have no additional
 // sort key.
+// A batch claim read marks sources already reserved for invoicing; a failed claim
+// read fails the list instead of presenting those purchases as selectable.
 func (s *OrderStore) GetUserOrders(ctx context.Context, userID int64, p payment.OrderListParams) ([]*payment.Order, int, error) {
 	q := s.client.PaymentOrder.Query().Where(paymentorder.UserIDEQ(userID))
 	if p.Status != "" {
@@ -56,7 +59,11 @@ func (s *OrderStore) GetUserOrders(ctx context.Context, userID int64, p payment.
 	if err != nil {
 		return nil, 0, fmt.Errorf("query user orders: %w", err)
 	}
-	return orderValues(orders), total, nil
+	values := orderValues(orders)
+	if err := s.populateInvoiceClaims(ctx, values); err != nil {
+		return nil, 0, fmt.Errorf("query user invoice claims: %w", err)
+	}
+	return values, total, nil
 }
 
 // AdminListOrders returns the administrator-selected count and

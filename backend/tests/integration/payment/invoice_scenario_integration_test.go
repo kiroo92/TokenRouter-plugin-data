@@ -32,6 +32,7 @@ func TestInvoiceCheckoutAndDocumentOwnership(t *testing.T) {
 	require.NoError(t, err)
 	source := invoiceSourceOrder(t, client, user.ID)
 	store := paymentpostgres.NewOrderStore(client)
+	assertInvoiceSourceClaim(t, store, user.ID, source.ID, false)
 	service := payment.NewInvoices(store, nil)
 	input := &payment.InvoiceInput{OrderIDs: []int64{source.ID}, TaxNumber: "91310000123456789A", Title: "Invoice fixture", Email: user.Email, Locale: "zh-Hans"}
 	// Delete application claims before independent payment rows; user truncation
@@ -57,6 +58,7 @@ func TestInvoiceCheckoutAndDocumentOwnership(t *testing.T) {
 	}}
 	fee, err := store.CreateCheckout(ctx, draft)
 	require.NoError(t, err)
+	assertInvoiceSourceClaim(t, store, user.ID, source.ID, true)
 	_, err = store.CreateCheckout(ctx, draft)
 	require.Error(t, err)
 	count, err := client.PaymentOrder.Query().Where(paymentorder.UserIDEQ(user.ID)).Count(ctx)
@@ -73,10 +75,12 @@ func TestInvoiceCheckoutAndDocumentOwnership(t *testing.T) {
 	require.Equal(t, 1, total)
 	require.Len(t, records, 1)
 	require.Equal(t, "pending", records[0].Status)
+	assertInvoiceSourceClaim(t, store, user.ID, source.ID, true)
 	file := payment.InvoiceFile{Name: "invoice.pdf", ContentType: "application/pdf", Data: []byte("%PDF-1.7\nfixture")}
 	issued, err := store.IssueInvoice(ctx, records[0].ID, file)
 	require.NoError(t, err)
 	require.Equal(t, "issued", issued.Status)
+	assertInvoiceSourceClaim(t, store, user.ID, source.ID, true)
 	require.Equal(t, 190.0, issued.Total)
 	_, err = store.IssueInvoice(ctx, issued.ID, file)
 	require.Error(t, err)
@@ -103,12 +107,21 @@ func TestInvoiceCheckoutAndDocumentOwnership(t *testing.T) {
 	input.OrderIDs = []int64{secondSource.ID}
 	closedFee, err := store.CreateCheckout(ctx, draft)
 	require.NoError(t, err)
-	_, err = client.PaymentOrder.UpdateOneID(closedFee.ID).SetStatus(payment.OrderStatusCancelled).Save(ctx)
+	for _, status := range []string{payment.OrderStatusCancelled, payment.OrderStatusExpired, payment.OrderStatusFailed} {
+		_, err = client.PaymentOrder.UpdateOneID(closedFee.ID).SetStatus(status).Save(ctx)
+		require.NoError(t, err)
+		assertInvoiceSourceClaim(t, store, user.ID, secondSource.ID, false)
+		_, err = service.QuoteInvoice(ctx, user.ID, input.OrderIDs)
+		require.NoError(t, err)
+	}
+	_, err = client.PaymentOrder.UpdateOneID(closedFee.ID).SetPaidAt(time.Now()).Save(ctx)
 	require.NoError(t, err)
-	_, err = service.QuoteInvoice(ctx, user.ID, input.OrderIDs)
+	assertInvoiceSourceClaim(t, store, user.ID, secondSource.ID, true)
+	_, err = client.PaymentOrder.UpdateOneID(closedFee.ID).ClearPaidAt().Save(ctx)
 	require.NoError(t, err)
 	replacement, err := store.CreateCheckout(ctx, draft)
 	require.NoError(t, err)
+	assertInvoiceSourceClaim(t, store, user.ID, secondSource.ID, true)
 	for _, feeID := range []int64{replacement.ID, closedFee.ID} {
 		_, err := client.PaymentOrder.UpdateOneID(feeID).SetPaidAt(time.Now()).SetStatus(payment.OrderStatusPaid).Save(ctx)
 		require.NoError(t, err)
@@ -122,6 +135,22 @@ func TestInvoiceCheckoutAndDocumentOwnership(t *testing.T) {
 	}
 	require.Equal(t, "pending", states[replacement.ID])
 	require.Equal(t, "needs_review", states[closedFee.ID])
+}
+
+// assertInvoiceSourceClaim reads a buyer page and checks the source's observed
+// claim. Filtering to completed purchases leaves fee orders out while exercising
+// the same projection used to disable invoice checkboxes in the buyer interface.
+func assertInvoiceSourceClaim(t *testing.T, store *paymentpostgres.OrderStore, userID, sourceID int64, claimed bool) {
+	t.Helper()
+	orders, _, err := store.GetUserOrders(t.Context(), userID, payment.OrderListParams{Status: payment.OrderStatusCompleted})
+	require.NoError(t, err)
+	for _, order := range orders {
+		if order.ID == sourceID {
+			require.Equal(t, claimed, order.InvoiceClaimed)
+			return
+		}
+	}
+	t.Fatalf("source order %d missing from buyer page", sourceID)
 }
 
 // invoiceSourceOrder saves a completed CNY purchase for the supplied fixture buyer.

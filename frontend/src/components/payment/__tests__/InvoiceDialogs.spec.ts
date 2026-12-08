@@ -134,6 +134,50 @@ describe('manual invoice dialogs', () => {
     expect(wrapper.emitted('created')).toHaveLength(1)
   })
 
+  // Saved buyer requests share the same identity, service line and tax split as previews.
+  // Issued, pending and unpaid records preserve their actions without displaying internal request or payment IDs.
+  it.each(['pending', 'issued', 'awaiting_payment'])(
+    'shows %s buyer history as an invoice preview without internal IDs',
+    async (status) => {
+      list.mockResolvedValue({
+        data: {
+          items: [
+            {
+              ...pendingInvoice,
+              id: 1,
+              status,
+              amount: 152,
+              service_fee: 38,
+              total: 190,
+              payment_status: status === 'awaiting_payment' ? 'PENDING' : 'COMPLETED',
+              email_status: 'sent',
+            },
+          ],
+          total: 1,
+        },
+      })
+      const wrapper = mount(InvoiceRecordsPanel, { global: { stubs } })
+      await flushPromises()
+      const record = wrapper.get('article')
+      const preview = record.get('[data-testid="invoice-preview"]')
+      expect(preview.text()).toContain('Fixture company')
+      expect(preview.text()).toContain('91310000123456789A')
+      expect(preview.text()).toContain('invoicing.serviceFee')
+      expect(preview.text()).toContain('184.47')
+      expect(preview.text()).toContain('5.53')
+      expect(preview.text()).toContain('190.00')
+      expect(record.text()).toContain('buyer@example.com')
+      expect(record.text()).not.toContain('#1')
+      expect(record.text()).not.toContain('1024')
+      expect(record.text()).not.toContain('invoicing.orderIds')
+      expect(record.text()).not.toContain('invoicing.feeOrder')
+      expect(record.text().includes('invoicing.download')).toBe(status === 'issued')
+      expect(record.text().includes('invoicing.continuePayment')).toBe(
+        status === 'awaiting_payment',
+      )
+    },
+  )
+
   // Publication succeeds before a failed email, and the administrator receives that distinction.
   // The reviewed file is submitted once, while the issued record remains present for download and retry.
   it('reports an email failure after publishing the reviewed administrator file', async () => {

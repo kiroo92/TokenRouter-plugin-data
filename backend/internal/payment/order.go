@@ -33,9 +33,12 @@ const (
 // Order retains checkout snapshots, payment progress, and refund observations
 // for one purchase.
 type Order struct {
-	ID        int64  `json:"id,omitempty"`         // local payment order ID
-	UserID    int64  `json:"user_id,omitempty"`    // purchasing account ID
-	UserEmail string `json:"user_email,omitempty"` // checkout buyer email
+	// InvoiceClaimed is a buyer-list observation of an active invoice application.
+	// Other reads leave it false; checkout independently rechecks claims under locks.
+	InvoiceClaimed bool   `json:"invoice_claimed,omitempty"`
+	ID             int64  `json:"id,omitempty"`         // local payment order ID
+	UserID         int64  `json:"user_id,omitempty"`    // purchasing account ID
+	UserEmail      string `json:"user_email,omitempty"` // checkout buyer email
 	// checkout buyer display name
 	UserName string `json:"user_name,omitempty"`
 	// checkout buyer administration notes

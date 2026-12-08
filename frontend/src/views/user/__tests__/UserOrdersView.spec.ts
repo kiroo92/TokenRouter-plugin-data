@@ -203,6 +203,41 @@ describe('UserOrdersView refund actions', () => {
     expect(quoteInvoices).toHaveBeenLastCalledWith([42, 43])
   })
 
+  // A previously invoiced purchase can still appear in the ordinary order list.
+  // The page rejects its selection even if a child emits a stale or synthetic toggle event.
+  it('rejects selection of an already claimed invoice source', async () => {
+    getMyOrders.mockResolvedValue({
+      data: { items: [orderFixture({ invoice_claimed: true })], total: 1 },
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-testid="invoice-42"]').trigger('click')
+    await flushPromises()
+    expect(quoteInvoices).not.toHaveBeenCalled()
+  })
+
+  // A purchase selected earlier can become claimed before another page refreshes it.
+  // Remove that purchase from the next quote while retaining selections from other pages.
+  it('removes a newly claimed source while preserving selections on other pages', async () => {
+    getMyOrders
+      .mockResolvedValueOnce({ data: { items: [orderFixture()], total: 40 } })
+      .mockResolvedValueOnce({ data: { items: [orderFixture({ id: 43 })], total: 40 } })
+      .mockResolvedValueOnce({
+        data: { items: [orderFixture({ invoice_claimed: true })], total: 40 },
+      })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-testid="invoice-42"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="next-page"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="invoice-43"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="next-page"]').trigger('click')
+    await flushPromises()
+    expect(quoteInvoices).toHaveBeenLastCalledWith([43])
+  })
+
   // A slow first quote can complete after the applicant adds another purchase.
   // Only the latest selection may publish its total or enable invoice payment controls.
   it('ignores a quote that finishes after a newer invoice selection', async () => {
