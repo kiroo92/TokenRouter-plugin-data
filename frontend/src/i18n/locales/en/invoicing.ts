@@ -4,6 +4,20 @@
 // payment, issuance and email progress independently throughout the invoice workflow.
 
 export default {
+  oneClick: 'Invoice all eligible orders',
+  chooseOrders: 'Choose orders to invoice',
+  selectPage: 'Select this page',
+  exitSelection: 'Exit selection',
+  selectionLimit: 'Each request accepts up to 200 orders. Submit remaining orders separately.',
+  noEligibleOrders: 'No orders are eligible for invoicing',
+  backToOrders: 'Back to orders',
+  removeOrder: 'Remove',
+  noSelectedOrders: 'No orders selected. Return to the order list to choose orders.',
+  recordsNavigation: 'Order and invoice records',
+  orderRecords: 'Order records',
+  requestedAt: 'Requested at',
+  invoiceAmount: 'Invoice amount',
+  viewDetails: 'View details',
   enabled: 'Enable invoicing',
   enabledHint:
     'Show invoice applications to buyers. Disabling prevents new requests; existing records remain available for processing and download.',

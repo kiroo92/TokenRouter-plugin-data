@@ -164,7 +164,7 @@ Markdown 正文需要 JWT，并且菜单可见；管理员页面只对管理员�
 | `GET /api/v1/payment/invoices` | 按 `page`、`page_size` 查询本人的开票记录 |
 | `GET /api/v1/payment/invoices/:id/file` | 下载本人已发出的发票，未授权和未发出均不可读取 |
 
-税号规范化为大写的 15 至 20 位字母数字，公司抬头不超过 200 个字符，备注不超过 1000 个字符，邮箱必须为单独的有效地址。所选订单必须属于当前用户、已付款并完成，币种为人民币且没有退款；已被有效开票申请占用时返回 `INVOICE_DUPLICATE`。普通 `/payment/orders` 不允许客户端直接创建 `service_fee` 订单。鉴权订单查询响应可包含 `pay_url` 和 `qr_code`，用于恢复本人的服务费支付。用户订单列表 `/payment/orders` 在存在有效申请占用时返回 `invoice_claimed: true`，未占用时省略；此字段用于提前禁用选择，不替代报价与创建时的服务端检查。
+税号规范化为大写的 15 至 20 位字母数字，公司抬头不超过 200 个字符，备注不超过 1000 个字符，邮箱必须为单独的有效地址。所选订单必须属于当前用户、已付款并完成，币种为人民币且没有退款；已被有效开票申请占用时返回 `INVOICE_DUPLICATE`。普通 `/payment/orders` 不允许客户端直接创建 `service_fee` 订单。鉴权订单查询响应可包含 `pay_url` 和 `qr_code`，用于恢复本人的服务费支付。用户订单列表 `/payment/orders/my` 支持 `invoice_eligible=true`，在计数与分页之前过滤完成、已付、未退款且无有效开票申请占用的人民币购买订单，供选择开票和一键开票使用。列表在存在有效申请占用时返回 `invoice_claimed: true`，未占用时省略；此字段用于提前禁用选择，不替代报价与创建时的服务端检查。
 
 管理设置字段 `payment_invoice_enabled` 映射支付配置的 `invoice_enabled`，省略更新保留原值，未保存时默认启用。关闭时，报价和创建新开票服务订单返回 `INVOICE_DISABLED`，历史记录及管理操作、下载仍可访问。管理操作的浏览器接续指向独立页面 `/admin/orders/invoices`。
 

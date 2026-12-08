@@ -4,6 +4,20 @@
 // same status names so records retain consistent meaning across both interfaces.
 
 export default {
+  oneClick: '一键开票',
+  chooseOrders: '选择开票',
+  selectPage: '本页全选',
+  exitSelection: '退出选择',
+  selectionLimit: '每次最多申请 200 单，剩余订单可分批开票。',
+  noEligibleOrders: '暂无可开票订单',
+  backToOrders: '返回订单列表',
+  removeOrder: '移除',
+  noSelectedOrders: '尚未选择订单，请返回订单列表选择。',
+  recordsNavigation: '订单与开票记录',
+  orderRecords: '订单记录',
+  requestedAt: '申请时间',
+  invoiceAmount: '发票金额',
+  viewDetails: '查看详情',
   enabled: '启用开票',
   enabledHint: '控制用户端是否显示申请开票入口。关闭后不能提交新申请，已有记录仍可处理和下载。',
   management: '发票管理',

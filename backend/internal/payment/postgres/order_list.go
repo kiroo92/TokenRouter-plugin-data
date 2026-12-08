@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"entgo.io/ent/dialect/sql"
+
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/paymentorder"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -19,9 +21,10 @@ import (
 //
 // Page sizes and numbers use the shared normalization helper before offset
 // calculation. Returned orders are sorted by creation time descending and
-// converted through OrderFromEntity; equal timestamps have no added ID
-// ordering here. Buyer pages additionally observe active invoice claims in one
-// batch so reserved sources cannot be selected again. Count, page or claim errors
+// converted through OrderFromEntity. Buyer pages break timestamp ties by ID so
+// cross-page invoice collection follows a deterministic order. Buyer pages also
+// observe active invoice claims in one batch so reserved sources cannot be
+// selected again. Count, page or claim errors
 // abort that query result, while the bound client's own transaction context
 // determines any stronger snapshot guarantees. The repository does not apply
 // HTTP authentication to an administrator list call.
@@ -35,12 +38,34 @@ import (
 // established here, so concurrent updates can change page membership after
 // counting. Count failure returns before the page query, and page failure
 // returns an error instead of a partial list. Converted orders use
-// OrderFromEntity ownership rules, and equal creation times have no additional
-// sort key.
+// OrderFromEntity ownership rules; buyer timestamp ties sort by descending ID.
+// InvoiceEligible applies purchase, refund, currency and active-claim filters
+// before counting and paging, so selection mode receives complete eligible pages.
 // A batch claim read marks sources already reserved for invoicing; a failed claim
 // read fails the list instead of presenting those purchases as selectable.
 func (s *OrderStore) GetUserOrders(ctx context.Context, userID int64, p payment.OrderListParams) ([]*payment.Order, int, error) {
 	q := s.client.PaymentOrder.Query().Where(paymentorder.UserIDEQ(userID))
+	if p.InvoiceEligible {
+		q = q.Where(
+			paymentorder.StatusEQ(payment.OrderStatusCompleted),
+			paymentorder.PaidAtNotNil(),
+			paymentorder.OrderTypeIn(payment.OrderTypeBalance, payment.OrderTypeSubscription),
+			paymentorder.RefundAmountEQ(0),
+			paymentorder.RefundRequestedAtIsNil(),
+			paymentorder.PayAmountGT(0),
+			paymentorder.PayAmountLT(1e12),
+			func(selector *sql.Selector) {
+				// Match the saved currency's syntax and legacy CNY fallback before pagination;
+				// filtering returned rows would leave partial pages and incorrect eligible counts.
+				snapshot := selector.C(paymentorder.FieldProviderSnapshot)
+				currency := "UPPER(REGEXP_REPLACE(" + snapshot + "->>'currency', '^[[:space:]]+|[[:space:]]+$', '', 'g'))"
+				selector.Where(sql.ExprP("(CASE WHEN jsonb_typeof(" + snapshot + "->'currency')='string' AND " +
+					currency + " ~ '^[A-Z]{3}$' THEN " + currency + " ELSE 'CNY' END) = 'CNY'"))
+				selector.Where(sql.ExprP("NOT EXISTS (SELECT 1" + invoiceClaimTables +
+					"WHERE c.order_id=" + selector.C(paymentorder.FieldID) + " AND " + invoiceActiveClaim + ")"))
+			},
+		)
+	}
 	if p.Status != "" {
 		q = q.Where(paymentorder.StatusEQ(p.Status))
 	}
@@ -55,7 +80,7 @@ func (s *OrderStore) GetUserOrders(ctx context.Context, userID int64, p payment.
 		return nil, 0, fmt.Errorf("count user orders: %w", err)
 	}
 	ps, pg := payment.QueryPagination(p.PageSize, p.Page)
-	orders, err := q.Order(dbent.Desc(paymentorder.FieldCreatedAt)).Limit(ps).Offset((pg - 1) * ps).All(ctx)
+	orders, err := q.Order(dbent.Desc(paymentorder.FieldCreatedAt), dbent.Desc(paymentorder.FieldID)).Limit(ps).Offset((pg - 1) * ps).All(ctx)
 	if err != nil {
 		return nil, 0, fmt.Errorf("query user orders: %w", err)
 	}

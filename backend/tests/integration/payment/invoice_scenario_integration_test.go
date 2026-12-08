@@ -135,6 +135,50 @@ func TestInvoiceCheckoutAndDocumentOwnership(t *testing.T) {
 	}
 	require.Equal(t, "pending", states[replacement.ID])
 	require.Equal(t, "needs_review", states[closedFee.ID])
+
+	// Invoice selection filters before counting and paging. Unsupported purchases
+	// cannot create empty pages, and tied eligible timestamps retain ID ordering.
+	invalid := map[string]func(*dbent.PaymentOrderUpdateOne){
+		"unpaid":           func(update *dbent.PaymentOrderUpdateOne) { update.ClearPaidAt() },
+		"refund":           func(update *dbent.PaymentOrderUpdateOne) { update.SetRefundAmount(1) },
+		"refund_requested": func(update *dbent.PaymentOrderUpdateOne) { update.SetRefundRequestedAt(time.Now()) },
+		"foreign": func(update *dbent.PaymentOrderUpdateOne) {
+			update.SetProviderSnapshot(map[string]any{"currency": "\tusd\n"})
+		},
+		"incomplete":  func(update *dbent.PaymentOrderUpdateOne) { update.SetStatus(payment.OrderStatusPending) },
+		"service_fee": func(update *dbent.PaymentOrderUpdateOne) { update.SetOrderType(payment.OrderTypeServiceFee) },
+		"zero":        func(update *dbent.PaymentOrderUpdateOne) { update.SetPayAmount(0) },
+		"too_large":   func(update *dbent.PaymentOrderUpdateOne) { update.SetPayAmount(1e12) },
+	}
+	for _, mutate := range invalid {
+		row := invoiceSourceOrder(t, client, user.ID)
+		update := client.PaymentOrder.UpdateOne(row)
+		mutate(update)
+		_, err := update.Save(ctx)
+		require.NoError(t, err)
+	}
+	foreignOwnerSource := invoiceSourceOrder(t, client, other.ID)
+	t.Cleanup(func() {
+		_, err := client.PaymentOrder.Delete().Where(paymentorder.IDEQ(foreignOwnerSource.ID)).Exec(context.Background())
+		require.NoError(t, err)
+	})
+	var eligibleIDs []int64
+	tiedTime := time.Now().Add(time.Hour)
+	for _, snapshot := range []map[string]any{{"currency": " cny "}, {}, {"currency": 123}} {
+		row := invoiceSourceOrder(t, client, user.ID, tiedTime)
+		_, err := client.PaymentOrder.UpdateOne(row).SetProviderSnapshot(snapshot).Save(ctx)
+		require.NoError(t, err)
+		eligibleIDs = append(eligibleIDs, row.ID)
+	}
+	for page := 1; page <= len(eligibleIDs); page++ {
+		rows, count, err := store.GetUserOrders(ctx, user.ID, payment.OrderListParams{InvoiceEligible: true, Page: page, PageSize: 1})
+		require.NoError(t, err)
+		require.Equal(t, 3, count)
+		require.Len(t, rows, 1)
+		require.Equal(t, eligibleIDs[len(eligibleIDs)-page], rows[0].ID)
+		_, err = service.QuoteInvoice(ctx, user.ID, []int64{rows[0].ID})
+		require.NoError(t, err)
+	}
 }
 
 // assertInvoiceSourceClaim reads a buyer page and checks the source's observed
@@ -147,6 +191,16 @@ func assertInvoiceSourceClaim(t *testing.T, store *paymentpostgres.OrderStore, u
 	for _, order := range orders {
 		if order.ID == sourceID {
 			require.Equal(t, claimed, order.InvoiceClaimed)
+			eligible, count, err := store.GetUserOrders(t.Context(), userID, payment.OrderListParams{InvoiceEligible: true})
+			require.NoError(t, err)
+			require.Equal(t, len(eligible), count)
+			found := false
+			for _, candidate := range eligible {
+				if candidate.ID == sourceID {
+					found = true
+				}
+			}
+			require.Equal(t, !claimed, found)
 			return
 		}
 	}
@@ -154,16 +208,22 @@ func assertInvoiceSourceClaim(t *testing.T, store *paymentpostgres.OrderStore, u
 }
 
 // invoiceSourceOrder saves a completed CNY purchase for the supplied fixture buyer.
-func invoiceSourceOrder(t *testing.T, client *dbent.Client, userID int64) *dbent.PaymentOrder {
+// An optional creation time reproduces timestamp ties during eligible-order paging;
+// ordinary fixtures use the database writer's current-time default.
+func invoiceSourceOrder(t *testing.T, client *dbent.Client, userID int64, createdAt ...time.Time) *dbent.PaymentOrder {
 	t.Helper()
-	order, err := client.PaymentOrder.Create().SetUserID(userID).
+	create := client.PaymentOrder.Create().SetUserID(userID).
 		SetUserEmail("invoice-buyer@example.com").SetUserName("Invoice buyer").
 		SetAmount(1520).SetPayAmount(152).SetFeeRate(0).
 		SetOutTradeNo(payment.GenerateOutTradeNo()).SetRechargeCode("INVOICE-SOURCE").
 		SetOrderType(payment.OrderTypeBalance).SetPaymentType(payment.TypeAlipay).
 		SetPaymentTradeNo("invoice-source-trade").SetClientIP("127.0.0.1").SetSrcHost("api.example.com").
 		SetProviderSnapshot(map[string]any{"currency": "CNY"}).
-		SetStatus(payment.OrderStatusCompleted).SetPaidAt(time.Now()).SetExpiresAt(time.Now()).Save(t.Context())
+		SetStatus(payment.OrderStatusCompleted).SetPaidAt(time.Now()).SetExpiresAt(time.Now())
+	if len(createdAt) > 0 {
+		create.SetCreatedAt(createdAt[0])
+	}
+	order, err := create.Save(t.Context())
 	require.NoError(t, err)
 	return order
 }

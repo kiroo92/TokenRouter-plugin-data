@@ -5,6 +5,10 @@ import type { PaymentOrder } from '@/api/payment.types'
 // the server independently verifies ownership, refunds and prior invoice claims
 // when quoting the selection and again when creating its service payment.
 
+// MAX_INVOICE_ORDERS mirrors the server's admission limit for one application;
+// bulk selection must leave additional sources available for a later request.
+export const MAX_INVOICE_ORDERS = 200
+
 // isInvoiceEligible reports whether a row can enter a buyer invoice selection.
 // An active claim excludes the purchase; omitted markers retain compatibility
 // with older order responses, and server quotes independently recheck availability.

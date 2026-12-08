@@ -84,9 +84,14 @@ export const paymentAPI = {
   },
 
   /**
-   * getMyOrders retrieves current user's orders and returns the server result.
+   * getMyOrders retrieves the buyer's paginated orders and matching total.
+   * invoice_eligible filters the full source set before pagination; callers still
+   * obtain a server quote before submitting an invoice application.
    */
   getMyOrders(params?: {
+    // invoice_eligible=true filters available invoice sources before counting and
+    // paging; omission keeps the ordinary buyer order list and its existing filters.
+    invoice_eligible?: boolean
     page?: number // Requested page number.
     page_size?: number // Requested page size.
     status?: string // Current server-reported status.

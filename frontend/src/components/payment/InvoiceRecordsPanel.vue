@@ -83,57 +83,60 @@
         t('common.refresh')
       }}</button></div
     >
-    <p v-if="!loading && !records.length" class="py-8 text-center text-sm text-gray-500">{{
-      t('invoicing.empty')
-    }}</p>
-    <article
-      v-for="record in records"
-      :key="record.id"
-      class="rounded-surface border border-gray-200 p-4 dark:border-dark-700"
-    >
-      <header class="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <p v-if="record.created_at" class="text-xs text-gray-500 dark:text-dark-400">{{
-          formatOrderDateTime(record.created_at)
-        }}</p>
-        <span
-          class="rounded-compact bg-primary-50 px-2 py-1 text-xs text-primary-600 dark:bg-primary-500/8 dark:text-primary-500"
-          >{{ t(`invoicing.status.${record.status}`) }}</span
-        >
-      </header>
-      <InvoicePreview :title="record.title" :tax-number="record.tax_number" :total="record.total" />
-      <div class="mt-4 space-y-2 border-t border-gray-200 pt-4 text-sm dark:border-dark-700">
-        <p class="flex flex-wrap justify-between gap-x-4 gap-y-1 text-gray-500 dark:text-dark-400">
-          <span>{{ t('invoicing.amount') }} {{ money(record.amount) }}</span>
-          <span>{{ t('invoicing.fee') }} {{ money(record.service_fee) }}</span>
-        </p>
-        <p class="break-all text-gray-500 dark:text-dark-400"
-          >{{ t('invoicing.email') }}：{{ record.email }}</p
-        >
-        <p v-if="record.remark" class="whitespace-pre-wrap">{{ record.remark }}</p>
-        <p v-if="record.status === 'issued'" class="text-xs text-gray-500 dark:text-dark-400">{{
-          t(`invoicing.delivery.${record.email_status}`)
-        }}</p>
-      </div>
-      <div class="mt-4 flex flex-wrap gap-2">
-        <button
-          v-if="record.status === 'issued'"
-          class="btn btn-secondary"
-          :disabled="busy"
-          @click="download(record)"
-          >{{ t('invoicing.download') }}</button
-        >
-        <button
-          v-if="
-            record.status === 'awaiting_payment' &&
-            ['PENDING', 'PROCESSING', 'PAID', 'RECHARGING'].includes(record.payment_status)
-          "
-          class="btn btn-primary"
-          :disabled="busy"
-          @click="continuePayment(record)"
-          >{{ t('invoicing.continuePayment') }}</button
-        >
-      </div>
-    </article>
+    <div class="overflow-hidden rounded-surface border border-gray-200 dark:border-dark-700">
+      <DataTable :columns="columns" :data="records" :loading="loading">
+        <template #cell-created_at="{ row }">
+          <span class="whitespace-nowrap text-xs text-gray-500 dark:text-dark-400">{{
+            row.created_at ? formatOrderDateTime(row.created_at) : '—'
+          }}</span>
+        </template>
+        <template #cell-title="{ row }">
+          <span class="block max-w-48 truncate font-medium" :title="row.title">{{
+            row.title
+          }}</span>
+        </template>
+        <template #cell-total="{ row }">
+          <span class="whitespace-nowrap font-semibold tabular-nums">{{ money(row.total) }}</span>
+        </template>
+        <template #cell-status="{ row }">
+          <span class="text-sm">{{ t(`invoicing.status.${row.status}`) }}</span>
+        </template>
+        <template #cell-actions="{ row }">
+          <div class="flex flex-wrap gap-2">
+            <button class="btn btn-secondary btn-sm" @click="previewTarget = row">{{
+              t('invoicing.viewDetails')
+            }}</button>
+            <button
+              v-if="row.status === 'issued'"
+              class="btn btn-secondary btn-sm"
+              :disabled="busy"
+              @click="download(row)"
+              >{{ t('invoicing.download') }}</button
+            >
+            <button
+              v-if="
+                row.status === 'awaiting_payment' &&
+                ['PENDING', 'PROCESSING', 'PAID', 'RECHARGING'].includes(row.payment_status)
+              "
+              class="btn btn-primary btn-sm"
+              :disabled="busy"
+              @click="continuePayment(row)"
+              >{{ t('invoicing.continuePayment') }}</button
+            >
+          </div>
+        </template>
+        <template #empty>
+          <p class="text-sm text-gray-500 dark:text-dark-400">{{ t('invoicing.empty') }}</p>
+        </template>
+      </DataTable>
+      <Pagination
+        v-if="total > 20"
+        :page="page"
+        :total="total"
+        :page-size="20"
+        @update:page="changePage"
+      />
+    </div>
     <PaymentStatusPanel
       v-if="payment"
       :order-id="payment.id"
@@ -152,14 +155,41 @@
         load();
       "
     />
-    <Pagination
-      v-if="total > 20"
-      :page="page"
-      :total="total"
-      :page-size="20"
-      @update:page="changePage"
-    />
   </div>
+  <BaseDialog
+    v-if="!admin"
+    :show="!!previewTarget"
+    :title="t('invoicing.viewDetails')"
+    :z-index="Z_INDEX.MODAL_NESTED"
+    trap-focus
+    @close="previewTarget = null"
+  >
+    <template v-if="previewTarget">
+      <InvoicePreview
+        :title="previewTarget.title"
+        :tax-number="previewTarget.tax_number"
+        :total="previewTarget.total"
+      />
+      <div class="mt-4 space-y-2 border-t border-gray-200 pt-4 text-sm dark:border-dark-700">
+        <p class="break-all text-gray-500 dark:text-dark-400"
+          >{{ t('invoicing.email') }}：{{ previewTarget.email }}</p
+        >
+        <p v-if="previewTarget.remark" class="whitespace-pre-wrap">{{ previewTarget.remark }}</p>
+        <p
+          v-if="previewTarget.status === 'issued'"
+          class="text-xs text-gray-500 dark:text-dark-400"
+          >{{ t(`invoicing.delivery.${previewTarget.email_status}`) }}</p
+        >
+      </div>
+    </template>
+    <template #footer>
+      <div class="flex justify-end">
+        <button class="btn btn-secondary" @click="previewTarget = null">{{
+          t('common.close')
+        }}</button>
+      </div>
+    </template>
+  </BaseDialog>
   <BaseDialog
     v-if="admin"
     :show="!!uploadTarget"
@@ -245,13 +275,16 @@ import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/table/DataTable.vue'
 import type { Column } from '@/components/common/table/types'
 import { formatOrderDateTime } from '@/utils/payment/orderUtils'
+import { Z_INDEX } from '@/constants/overlay'
 
 // InvoiceRecordsPanel.vue presents authenticated invoice history and manual
 // administrator issuance in role-specific record layouts. The selected role chooses
 // the endpoint; backend middleware and ownership checks independently authorize
 // every list, upload and download. A failed email remains visible beside the
-// already issued document and offers an explicit administrator retry. Buyer records
-// reuse the application preview without exposing internal request or order IDs.
+// already issued document and offers an explicit administrator retry. Buyer rows
+// show only application time, title, face amount, status and available actions.
+// A detail dialog mounts the shared preview only for the selected request,
+// keeping multiple records compact without exposing internal request or order IDs.
 //
 // List generations discard older refresh results after pagination changes or
 // unmount. File selection belongs to one application and is cleared when another
@@ -273,22 +306,36 @@ const page = ref(1)
 const total = ref(0)
 const loading = ref(false)
 const busy = ref(false)
+// previewTarget holds the buyer's chosen row until its detail dialog closes;
+// keeping it separate from uploadTarget preserves the administrator upload workflow.
+const previewTarget = ref<InvoiceRecord | null>(null)
 const uploadTarget = ref<InvoiceRecord | null>(null)
 const file = ref<File | null>(null)
 const confirmed = ref(false)
 const payment = ref<PaymentOrder | null>(null)
 let generation = 0
 
-// columns keeps administrator requests in a full-page table with stable identities,
-// separate delivery state and direct actions; locale changes refresh each heading.
-const columns = computed<Column[]>(() => [
-  { key: 'id', label: t('invoicing.requestNumber') },
-  { key: 'applicant', label: t('invoicing.buyerInformation') },
-  { key: 'total', label: t('invoicing.total') },
-  { key: 'status', label: t('common.status') },
-  { key: 'email_status', label: t('invoicing.emailDelivery') },
-  { key: 'actions', label: t('common.actions') },
-])
+// columns keeps buyer history to five summary fields while administrator rows
+// retain processing identities and delivery information. Locale changes refresh
+// headings without changing each audience's fields or their available actions.
+const columns = computed<Column[]>(() =>
+  props.admin
+    ? [
+        { key: 'id', label: t('invoicing.requestNumber') },
+        { key: 'applicant', label: t('invoicing.buyerInformation') },
+        { key: 'total', label: t('invoicing.total') },
+        { key: 'status', label: t('common.status') },
+        { key: 'email_status', label: t('invoicing.emailDelivery') },
+        { key: 'actions', label: t('common.actions') },
+      ]
+    : [
+        { key: 'created_at', label: t('invoicing.requestedAt') },
+        { key: 'title', label: t('invoicing.title') },
+        { key: 'total', label: t('invoicing.invoiceAmount') },
+        { key: 'status', label: t('common.status') },
+        { key: 'actions', label: t('common.actions') },
+      ],
+)
 
 // money formats every invoice value in its fixed CNY currency.
 function money(value: number) {

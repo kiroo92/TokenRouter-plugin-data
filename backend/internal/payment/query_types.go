@@ -11,6 +11,9 @@ package payment
 // OrderListParams supplies paging and optional persisted-order filters for
 // query adapters.
 type OrderListParams struct {
+	// InvoiceEligible restricts buyer lists to presently invoiceable CNY purchases.
+	// The administrator list ignores it; invoice checkout rechecks eligibility under locks.
+	InvoiceEligible bool
 	// Page and PageSize are normalized by QueryPagination in the
 	// PostgreSQL list adapter. Nonpositive page selects one; nonpositive
 	// size selects twenty, and sizes above one hundred are capped.

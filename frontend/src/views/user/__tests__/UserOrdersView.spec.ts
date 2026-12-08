@@ -78,6 +78,7 @@ function mountView() {
             '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
         },
         OrderTable: {
+          name: 'OrderTable',
           props: ['orders', 'selectedOrderIds', 'invoiceSelection'],
           template:
             '<div><div v-for="row in orders" :key="row.id"><button v-if="invoiceSelection" :data-testid="`invoice-${row.id}`" @click="$emit(\'toggleInvoice\', row)">select</button><slot name="actions" :row="row" /></div></div>',
@@ -90,6 +91,16 @@ function mountView() {
           props: ['page'],
           template:
             '<button data-testid="next-page" @click="$emit(\'update:page\', page + 1)">next</button>',
+        },
+        InvoiceApplication: {
+          name: 'InvoiceApplication',
+          props: ['orders'],
+          template:
+            '<div data-testid="invoice-application-page"><button @click="$emit(\'close\')">back</button></div>',
+        },
+        InvoiceRecordsPanel: {
+          name: 'InvoiceRecordsPanel',
+          template: '<div data-testid="invoice-history-page" />',
         },
         Select: true,
         Icon: true,
@@ -121,6 +132,53 @@ describe('UserOrdersView refund actions', () => {
     expect(wrapper.find('[data-testid="invoice-42"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('invoicing.records')
     expect(quoteInvoices).not.toHaveBeenCalled()
+  })
+
+  // One-click application must collect more than the ordinary visible page before opening its form.
+  // The invoice page receives eligible source rows from both server pages, and returning shows the filtered selection mode.
+  it.each([101, 201])(
+    'collects eligible sources with total %s for one-click invoicing',
+    async (total) => {
+      const wrapper = mountView()
+      await flushPromises()
+      const firstPage = Array.from({ length: 100 }, (_, index) => orderFixture({ id: index + 1 }))
+      const secondPage = Array.from({ length: Math.min(total - 100, 100) }, (_, index) =>
+        orderFixture({ id: index + 101 }),
+      )
+      getMyOrders
+        .mockResolvedValueOnce({ data: { items: firstPage, total } })
+        .mockResolvedValueOnce({ data: { items: secondPage, total } })
+        .mockResolvedValueOnce({ data: { items: firstPage.slice(0, 20), total } })
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'invoicing.oneClick')!
+        .trigger('click')
+      await flushPromises()
+      expect(getMyOrders).toHaveBeenCalledWith({ page: 2, page_size: 100, invoice_eligible: true })
+      const application = wrapper.findComponent({ name: 'InvoiceApplication' })
+      expect(application.props('orders')).toHaveLength(Math.min(total, 200))
+      expect(application.props('orders')[100].id).toBe(101)
+      await application.get('button').trigger('click')
+      expect(wrapper.findComponent({ name: 'OrderTable' }).props('invoiceSelection')).toBe(true)
+    },
+  )
+
+  // Invoice records belong to the same route as order history instead of a modal overlay.
+  // Switching between records and orders must preserve access when new applications are disabled.
+  it('switches order and invoice records without opening a record dialog', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'invoicing.records')!
+      .trigger('click')
+    expect(wrapper.find('[data-testid="invoice-history-page"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dialog"]').exists()).toBe(false)
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'invoicing.orderRecords')!
+      .trigger('click')
+    expect(wrapper.find('[data-testid="invoice-history-page"]').exists()).toBe(false)
   })
 
   // Completed subscriptions share refundable providers with balance orders but cannot use
@@ -191,14 +249,23 @@ describe('UserOrdersView refund actions', () => {
   it('retains invoice selections when paging to another order page', async () => {
     getMyOrders
       .mockResolvedValueOnce({ data: { items: [orderFixture()], total: 40 } })
+      .mockResolvedValueOnce({ data: { items: [orderFixture()], total: 40 } })
       .mockResolvedValueOnce({ data: { items: [orderFixture({ id: 43 })], total: 40 } })
     const wrapper = mountView()
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'invoicing.chooseOrders')!
+      .trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="invoice-42"]').trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="next-page"]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-testid="invoice-43"]').trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'invoicing.selectPage')!
+      .trigger('click')
     await flushPromises()
     expect(quoteInvoices).toHaveBeenLastCalledWith([42, 43])
   })
@@ -211,6 +278,11 @@ describe('UserOrdersView refund actions', () => {
     })
     const wrapper = mountView()
     await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'invoicing.chooseOrders')!
+      .trigger('click')
+    await flushPromises()
     await wrapper.get('[data-testid="invoice-42"]').trigger('click')
     await flushPromises()
     expect(quoteInvoices).not.toHaveBeenCalled()
@@ -221,11 +293,17 @@ describe('UserOrdersView refund actions', () => {
   it('removes a newly claimed source while preserving selections on other pages', async () => {
     getMyOrders
       .mockResolvedValueOnce({ data: { items: [orderFixture()], total: 40 } })
+      .mockResolvedValueOnce({ data: { items: [orderFixture()], total: 40 } })
       .mockResolvedValueOnce({ data: { items: [orderFixture({ id: 43 })], total: 40 } })
       .mockResolvedValueOnce({
         data: { items: [orderFixture({ invoice_claimed: true })], total: 40 },
       })
     const wrapper = mountView()
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'invoicing.chooseOrders')!
+      .trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="invoice-42"]').trigger('click')
     await flushPromises()
@@ -258,6 +336,11 @@ describe('UserOrdersView refund actions', () => {
         }),
       )
     const wrapper = mountView()
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'invoicing.chooseOrders')!
+      .trigger('click')
     await flushPromises()
     await wrapper.get('[data-testid="invoice-42"]').trigger('click')
     await wrapper.get('[data-testid="invoice-43"]').trigger('click')

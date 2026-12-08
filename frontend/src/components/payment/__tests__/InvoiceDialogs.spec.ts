@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import InvoiceRequestDialog from '../InvoiceRequestDialog.vue'
+import InvoiceApplication from '../InvoiceApplication.vue'
 import InvoiceRecordsPanel from '../InvoiceRecordsPanel.vue'
+import { Z_INDEX } from '@/constants/overlay'
+import type { PaymentOrder } from '@/api/payment.types'
 
 // InvoiceDialogs.spec.ts exercises buyer service-charge submission and administrator
 // document publication through the actual invoice form and record panel. API fixtures provide
@@ -32,6 +34,7 @@ vi.mock('vue-i18n', async () => ({
 // Dialog stubs retain form and footer behavior while excluding teleport and payment polling.
 const stubs = {
   BaseDialog: {
+    name: 'BaseDialog',
     props: ['show'],
     template: '<div v-if="show"><slot /><slot name="footer" /></div>',
   },
@@ -44,16 +47,22 @@ const stubs = {
     template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
   },
   DataTable: {
-    props: ['data'],
+    name: 'DataTable',
+    props: ['data', 'columns', 'loading'],
     template:
-      '<div><div v-for="row in data" :key="row.id"><slot name="cell-applicant" :row="row" /><slot name="cell-actions" :row="row" /></div></div>',
+      '<div data-testid="record-table"><slot v-if="!data.length" name="empty" /><div v-for="row in data" :key="row.id" :data-testid="`invoice-row-${row.id}`"><template v-for="column in columns" :key="column.key"><slot :name="`cell-${column.key}`" :row="row" :value="row[column.key]">{{ row[column.key] }}</slot></template></div></div>',
   },
   PaymentStatusPanel: {
     name: 'PaymentStatusPanel',
     props: ['orderId', 'amount', 'payAmount', 'orderType'],
     template: '<div data-testid="pay-panel" />',
   },
-  Pagination: true,
+  Pagination: {
+    name: 'Pagination',
+    props: ['page', 'total', 'pageSize'],
+    template:
+      '<button data-testid="next-invoice-page" @click="$emit(\'update:page\', page + 1)">next</button>',
+  },
 }
 
 // pendingInvoice represents four paid source purchases awaiting a manual document
@@ -74,6 +83,30 @@ const pendingInvoice = {
   payment_status: 'COMPLETED',
   filename: '',
   email_status: 'pending',
+  created_at: '2026-12-08T07:44:03Z',
+}
+
+// selectedOrder builds the source-row observation supplied by the order page.
+// Its paid amount is displayed separately from the server's final invoice quote.
+function selectedOrder(id: number): PaymentOrder {
+  return {
+    id,
+    user_id: 7,
+    amount: 152,
+    pay_amount: 152,
+    currency: 'CNY',
+    fee_rate: 0,
+    fee_fixed: 0,
+    fee_rate_amount: 0,
+    fee_amount: 0,
+    payment_type: 'alipay',
+    out_trade_no: `trade-${id}`,
+    status: 'COMPLETED',
+    order_type: 'balance',
+    created_at: '2026-12-08T00:00:00Z',
+    expires_at: '2026-12-08T00:30:00Z',
+    refund_amount: 0,
+  }
 }
 
 describe('manual invoice dialogs', () => {
@@ -106,8 +139,8 @@ describe('manual invoice dialogs', () => {
   // Four selected orders total 608, but only their 55 service charge is paid.
   // Submission sends source identities and billing details without trusting or forwarding a client amount.
   it('pays the service charge while displaying the inclusive invoice total', async () => {
-    const wrapper = mount(InvoiceRequestDialog, {
-      props: { show: true, orderIds: [1, 2, 3, 4] },
+    const wrapper = mount(InvoiceApplication, {
+      props: { orders: [1, 2, 3, 4].map(selectedOrder) },
       global: { stubs },
     })
     await flushPromises()
@@ -134,10 +167,10 @@ describe('manual invoice dialogs', () => {
     expect(wrapper.emitted('created')).toHaveLength(1)
   })
 
-  // Saved buyer requests share the same identity, service line and tax split as previews.
-  // Issued, pending and unpaid records preserve their actions without displaying internal request or payment IDs.
+  // Buyer requests initially render compact rows without fees, tax or private billing details.
+  // Their state-specific actions remain available, and selecting details opens only that request's shared invoice preview.
   it.each(['pending', 'issued', 'awaiting_payment'])(
-    'shows %s buyer history as an invoice preview without internal IDs',
+    'shows a compact %s buyer row with invoice details available on demand',
     async (status) => {
       list.mockResolvedValue({
         data: {
@@ -158,15 +191,14 @@ describe('manual invoice dialogs', () => {
       })
       const wrapper = mount(InvoiceRecordsPanel, { global: { stubs } })
       await flushPromises()
-      const record = wrapper.get('article')
-      const preview = record.get('[data-testid="invoice-preview"]')
-      expect(preview.text()).toContain('Fixture company')
-      expect(preview.text()).toContain('91310000123456789A')
-      expect(preview.text()).toContain('invoicing.serviceFee')
-      expect(preview.text()).toContain('184.47')
-      expect(preview.text()).toContain('5.53')
-      expect(preview.text()).toContain('190.00')
-      expect(record.text()).toContain('buyer@example.com')
+      const record = wrapper.get('[data-testid="invoice-row-1"]')
+      expect(record.text()).toContain('Fixture company')
+      expect(record.text()).toContain('190.00')
+      expect(record.text()).not.toContain('152.00')
+      expect(record.text()).not.toContain('38.00')
+      expect(record.text()).not.toContain('buyer@example.com')
+      expect(record.text()).not.toContain('91310000123456789A')
+      expect(wrapper.find('[data-testid="invoice-preview"]').exists()).toBe(false)
       expect(record.text()).not.toContain('#1')
       expect(record.text()).not.toContain('1024')
       expect(record.text()).not.toContain('invoicing.orderIds')
@@ -175,8 +207,109 @@ describe('manual invoice dialogs', () => {
       expect(record.text().includes('invoicing.continuePayment')).toBe(
         status === 'awaiting_payment',
       )
+      const columns = wrapper.findComponent({ name: 'DataTable' }).props('columns')
+      expect(columns.map((column: { key: string }) => column.key)).toEqual([
+        'created_at',
+        'title',
+        'total',
+        'status',
+        'actions',
+      ])
+      await record
+        .findAll('button')
+        .find((button) => button.text() === 'invoicing.viewDetails')!
+        .trigger('click')
+      const preview = wrapper.get('[data-testid="invoice-preview"]')
+      expect(preview.text()).toContain('Fixture company')
+      expect(preview.text()).toContain('91310000123456789A')
+      expect(preview.text()).toContain('184.47')
+      expect(preview.text()).toContain('5.53')
+      expect(wrapper.text()).toContain('buyer@example.com')
+      expect(wrapper.findComponent({ name: 'BaseDialog' }).attributes('z-index')).toBe(
+        String(Z_INDEX.MODAL_NESTED),
+      )
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'common.close')!
+        .trigger('click')
+      expect(wrapper.find('[data-testid="invoice-preview"]').exists()).toBe(false)
+      expect(record.text()).toContain('Fixture company')
     },
   )
+
+  // Multiple requests must remain a short summary list instead of mounting one preview each.
+  // Opening one request keeps the others closed, and dismissing it preserves the current pagination before loading the next page.
+  it('keeps multiple requests compact and preserves paging around a selected detail', async () => {
+    list.mockResolvedValueOnce({
+      data: {
+        items: [pendingInvoice, { ...pendingInvoice, id: 13, title: 'Second company', total: 190 }],
+        total: 21,
+      },
+    })
+    const wrapper = mount(InvoiceRecordsPanel, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid^="invoice-row-"]')).toHaveLength(2)
+    expect(wrapper.find('[data-testid="invoice-preview"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="invoice-row-13"] button').trigger('click')
+    expect(wrapper.findAll('[data-testid="invoice-preview"]')).toHaveLength(1)
+    const preview = wrapper.get('[data-testid="invoice-preview"]')
+    expect(preview.text()).toContain('Second company')
+    expect(preview.text()).not.toContain('Fixture company')
+    expect(wrapper.findComponent({ name: 'Pagination' }).props('page')).toBe(1)
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'common.close')!
+      .trigger('click')
+    list.mockResolvedValueOnce({
+      data: { items: [{ ...pendingInvoice, id: 14, title: 'Next page company' }], total: 21 },
+    })
+    await wrapper.get('[data-testid="next-invoice-page"]').trigger('click')
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(false, 2)
+    expect(wrapper.findComponent({ name: 'Pagination' }).props('page')).toBe(2)
+    expect(wrapper.text()).toContain('Next page company')
+    expect(wrapper.find('[data-testid="invoice-preview"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Second company')
+  })
+
+  // Removing a source changes the authoritative quote without discarding the applicant's draft.
+  // The form cannot submit the old total while the new source set is being priced.
+  it('requotes removed orders and keeps billing details in the application page', async () => {
+    const wrapper = mount(InvoiceApplication, {
+      props: { orders: [selectedOrder(1), selectedOrder(2)] },
+      global: { stubs },
+    })
+    await flushPromises()
+    await wrapper.get('#invoice-title').setValue('Retained company')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'invoicing.removeOrder')!
+      .trigger('click')
+    expect(wrapper.emitted('remove')).toEqual([[1]])
+    let finishQuote!: (value: unknown) => void
+    quote.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishQuote = resolve
+      }),
+    )
+    await wrapper.setProps({ orders: [selectedOrder(2)] })
+    expect(wrapper.get('button[form="invoice-application"]').attributes('disabled')).toBeDefined()
+    expect(quote).toHaveBeenLastCalledWith([2])
+    finishQuote({ data: { count: 1, amount: 152, service_fee: 38, total: 190 } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('190.00')
+    expect((wrapper.get('#invoice-title').element as HTMLInputElement).value).toBe(
+      'Retained company',
+    )
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.text()).toContain('trade-2')
+    expect(wrapper.text()).not.toContain('trade-1')
+    await wrapper.setProps({ orders: [] })
+    expect(wrapper.text()).toContain('invoicing.noSelectedOrders')
+    expect(wrapper.get('button[form="invoice-application"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('form').trigger('submit')
+    expect(create).not.toHaveBeenCalled()
+  })
 
   // Publication succeeds before a failed email, and the administrator receives that distinction.
   // The reviewed file is submitted once, while the issued record remains present for download and retry.
@@ -224,8 +357,8 @@ describe('manual invoice dialogs', () => {
         },
       },
     })
-    const wrapper = mount(InvoiceRequestDialog, {
-      props: { show: true, orderIds: [1] },
+    const wrapper = mount(InvoiceApplication, {
+      props: { orders: [selectedOrder(1)] },
       global: { stubs },
     })
     await flushPromises()
@@ -249,8 +382,8 @@ describe('manual invoice dialogs', () => {
     getLimits.mockResolvedValue({
       data: { methods: { alipay: { currency: 'CNY', single_min: minimum, single_max: 100 } } },
     })
-    const wrapper = mount(InvoiceRequestDialog, {
-      props: { show: true, orderIds: [1] },
+    const wrapper = mount(InvoiceApplication, {
+      props: { orders: [selectedOrder(1)] },
       global: { stubs },
     })
     await flushPromises()
@@ -267,8 +400,8 @@ describe('manual invoice dialogs', () => {
   // Preview opens separately, preserves billing fields, and never creates or increases the service payment.
   it('previews buyer identity and the tax-inclusive service line in its own dialog', async () => {
     quote.mockResolvedValue({ data: { count: 1, amount: 152, service_fee: 38, total: 190 } })
-    const wrapper = mount(InvoiceRequestDialog, {
-      props: { show: true, orderIds: [1] },
+    const wrapper = mount(InvoiceApplication, {
+      props: { orders: [selectedOrder(1)] },
       global: { stubs },
     })
     await flushPromises()

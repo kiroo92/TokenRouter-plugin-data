@@ -1,26 +1,65 @@
 <template>
   <AppLayout>
-    <TablePageLayout>
+    <div
+      v-if="currentView !== 'apply'"
+      v-segmented
+      class="segmented mb-4 self-start"
+      role="group"
+      :aria-label="t('invoicing.recordsNavigation')"
+    >
+      <button
+        class="segmented-item px-3 py-1.5 text-sm"
+        :class="{ 'segmented-item-active': currentView === 'orders' }"
+        :aria-pressed="currentView === 'orders'"
+        :disabled="oneClickLoading"
+        @click="currentView = 'orders'"
+        >{{ t('invoicing.orderRecords') }}</button
+      >
+      <button
+        class="segmented-item px-3 py-1.5 text-sm"
+        :class="{ 'segmented-item-active': currentView === 'invoices' }"
+        :aria-pressed="currentView === 'invoices'"
+        :disabled="oneClickLoading"
+        @click="currentView = 'invoices'"
+        >{{ t('invoicing.records') }}</button
+      >
+    </div>
+    <TablePageLayout v-show="currentView === 'orders'">
       <!-- Place filters directly in the shared list toolbar so its spacing matches neighboring list pages. -->
       <template #filters>
         <div class="flex flex-wrap items-center gap-2">
           <Select
+            v-if="!invoiceSelectionMode"
             v-model="currentFilter"
             :options="statusFilters"
             class="w-36"
             @change="fetchOrders"
           />
           <div class="flex flex-1 items-center justify-end gap-2">
-            <button class="btn btn-secondary" @click="showInvoiceRecords = true">{{
-              t('invoicing.records')
-            }}</button>
-            <button
-              v-if="invoiceEnabled"
-              class="btn btn-primary"
-              :disabled="!invoiceQuote || quoteLoading"
-              @click="showInvoiceDialog = true"
-              >{{ t('invoicing.apply') }}</button
-            >
+            <template v-if="invoiceEnabled">
+              <template v-if="!invoiceSelectionMode">
+                <button
+                  class="btn btn-primary"
+                  :disabled="loading || oneClickLoading"
+                  @click="oneClickInvoice"
+                  >{{ t('invoicing.oneClick') }}</button
+                >
+                <button
+                  class="btn btn-secondary"
+                  :disabled="loading || oneClickLoading"
+                  @click="enterInvoiceSelection"
+                  >{{ t('invoicing.chooseOrders') }}</button
+                >
+              </template>
+              <template v-else>
+                <button class="btn btn-secondary" :disabled="loading" @click="selectInvoicePage">{{
+                  t('invoicing.selectPage')
+                }}</button>
+                <button class="btn btn-secondary" @click="exitInvoiceSelection">{{
+                  t('invoicing.exitSelection')
+                }}</button>
+              </template>
+            </template>
             <button
               @click="fetchOrders"
               :disabled="loading"
@@ -37,35 +76,10 @@
       </template>
 
       <template #table>
-        <div
-          v-if="selectedInvoices.size"
-          class="mb-4 rounded-surface border border-gray-200 p-4 dark:border-dark-700"
-          aria-live="polite"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2"
-            ><p class="text-sm font-medium">{{
-              t('invoicing.selected', { count: selectedInvoices.size })
-            }}</p
-            ><button class="text-link text-sm" @click="selectedInvoices = new Map()">{{
-              t('invoicing.clear')
-            }}</button></div
-          >
-          <p v-if="invoiceQuote" class="mt-2 text-sm tabular-nums"
-            >{{ t('invoicing.amount') }} {{ formatGatewayAmount(invoiceQuote.amount, 'CNY') }} ·
-            {{ t('invoicing.fee') }} {{ formatGatewayAmount(invoiceQuote.service_fee, 'CNY') }} ·
-            {{ t('invoicing.total') }} {{ formatGatewayAmount(invoiceQuote.total, 'CNY') }}</p
-          >
-          <p v-else-if="quoteLoading" class="mt-2 text-sm text-gray-500">{{
-            t('common.loading')
-          }}</p>
-          <p class="mt-2 text-xs text-gray-500 dark:text-dark-400">{{
-            t('invoicing.selectionHint')
-          }}</p>
-        </div>
         <OrderTable
           :orders="orders"
           :loading="loading"
-          :invoice-selection="invoiceEnabled"
+          :invoice-selection="invoiceEnabled && invoiceSelectionMode"
           :selected-order-ids="invoiceOrderIds"
           @toggle-invoice="toggleInvoice"
         >
@@ -112,19 +126,51 @@
       </template>
     </TablePageLayout>
 
-    <InvoiceRequestDialog
-      v-if="showInvoiceDialog && invoiceEnabled"
-      :show="showInvoiceDialog"
-      :order-ids="invoiceOrderIds"
-      @close="showInvoiceDialog = false"
+    <div v-show="currentView === 'orders'">
+      <div
+        v-if="invoiceSelectionMode"
+        class="mt-4 rounded-surface border border-gray-200 p-4 dark:border-dark-700"
+        aria-live="polite"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2"
+          ><p class="text-sm font-medium">{{
+            t('invoicing.selected', { count: selectedInvoices.size })
+          }}</p
+          ><button class="text-link text-sm" @click="selectedInvoices = new Map()">{{
+            t('invoicing.clear')
+          }}</button></div
+        >
+        <p v-if="invoiceQuote" class="mt-2 text-sm tabular-nums"
+          >{{ t('invoicing.amount') }} {{ formatGatewayAmount(invoiceQuote.amount, 'CNY') }} ·
+          {{ t('invoicing.fee') }} {{ formatGatewayAmount(invoiceQuote.service_fee, 'CNY') }} ·
+          {{ t('invoicing.total') }} {{ formatGatewayAmount(invoiceQuote.total, 'CNY') }}</p
+        >
+        <p v-else-if="quoteLoading" class="mt-2 text-sm text-gray-500">{{ t('common.loading') }}</p>
+        <div class="mt-4 flex justify-end gap-2">
+          <button class="btn btn-secondary" @click="exitInvoiceSelection">{{
+            t('invoicing.exitSelection')
+          }}</button>
+          <button
+            class="btn btn-primary"
+            :disabled="!invoiceQuote || quoteLoading"
+            @click="currentView = 'apply'"
+            >{{ t('invoicing.apply') }} ({{ selectedInvoices.size }})</button
+          >
+        </div>
+        <p class="mt-2 text-xs text-gray-500 dark:text-dark-400">{{
+          t('invoicing.selectionHint')
+        }}</p>
+      </div>
+    </div>
+    <InvoiceApplication
+      v-if="currentView === 'apply' && invoiceEnabled"
+      :orders="selectedInvoiceOrders"
+      @remove="removeInvoiceOrder"
+      @close="currentView = 'orders'"
       @created="invoiceCreated"
       @paid="fetchOrders"
     />
-    <InvoiceRecordsDialog
-      v-if="showInvoiceRecords"
-      :show="showInvoiceRecords"
-      @close="showInvoiceRecords = false"
-    />
+    <InvoiceRecordsPanel v-if="currentView === 'invoices'" />
 
     <!-- Keep the selected cancellation target until confirmation succeeds or the user closes this dialog. -->
     <BaseDialog
@@ -197,6 +243,7 @@
 import { ref, reactive, computed, onMounted, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import { vSegmented } from '@/directives/segmented'
 import { useAppStore } from '@/stores'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { paymentAPI } from '@/api/payment'
@@ -211,9 +258,9 @@ import Icon from '@/components/icons/Icon.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
 import { formatPaymentAmount } from '@/utils/payment/currency'
 import { invoicesAPI, type InvoiceQuote } from '@/api/invoices'
-import { isInvoiceEligible } from '@/utils/payment/invoices'
-import InvoiceRequestDialog from '@/components/payment/InvoiceRequestDialog.vue'
-import InvoiceRecordsDialog from '@/components/payment/InvoiceRecordsDialog.vue'
+import { isInvoiceEligible, MAX_INVOICE_ORDERS } from '@/utils/payment/invoices'
+import InvoiceApplication from '@/components/payment/InvoiceApplication.vue'
+import InvoiceRecordsPanel from '@/components/payment/InvoiceRecordsPanel.vue'
 
 // UserOrdersView.vue coordinates the current user's order list and its available
 // cancellation, refund, and invoice actions. Invoice source selections retain
@@ -226,9 +273,10 @@ import InvoiceRecordsDialog from '@/components/payment/InvoiceRecordsDialog.vue'
 // List loading and mutation loading use separate flags. Successful mutations
 // close their dialog and await a list refresh, whose errors are reported through
 // the normal list path. Stripe document requests select the first available document URL
-// and open it in a separate browsing context. Requests retain their existing
-// independent completion behavior; the page does not cancel in-flight list or
-// eligibility reads when filters change or the page unmounts.
+// and open it in a separate browsing context. List generations reject results
+// from older filters or selection modes. Bulk selection reads eligible pages
+// before opening the application; order history and invoice history share this
+// route, while application state remains local until checkout creates its payment.
 
 // Page services provide translated labels, navigation, feedback, and the account's
 // selected balance display unit for balance-type order amounts.
@@ -261,20 +309,134 @@ const selectedInvoices = ref(new Map<number, PaymentOrder>())
 const invoiceOrderIds = computed(() => Array.from(selectedInvoices.value.keys()))
 const invoiceQuote = ref<InvoiceQuote | null>(null)
 const quoteLoading = ref(false)
-const showInvoiceDialog = ref(false)
+// View selection keeps orders and history on the same route; application return
+// preserves the selected purchases and current order page until submission succeeds.
+const currentView = ref<'orders' | 'invoices' | 'apply'>(
+  router.currentRoute?.value.query.invoice ? 'invoices' : 'orders',
+)
+const invoiceSelectionMode = ref(false)
+const oneClickLoading = ref(false)
+// Each request family owns a generation; stale ordinary-page reads cannot replace
+// eligible pages, and stale bulk reads cannot reopen an application after unmount.
+let orderListGeneration = 0
+let oneClickGeneration = 0
+const selectedInvoiceOrders = computed(() => Array.from(selectedInvoices.value.values()))
 // invoiceEnabled starts closed until payment settings confirm admission; existing
 // records remain accessible so disabling applications never hides issued documents.
 const invoiceEnabled = ref(false)
-const showInvoiceRecords = ref(Boolean(router.currentRoute?.value.query.invoice))
 let invoiceQuoteGeneration = 0
 
-// toggleInvoice preserves all other selected pages when one eligible row changes.
+// toggleInvoice changes one eligible source while preserving selections from other
+// pages. Only explicit invoice selection mode accepts toggles, and rows already
+// claimed or refunded are rejected even if a child emits an old observation.
+// Each replacement publishes a new map so the quote watcher discards the previous
+// selection's price. The server's two-hundred-source limit applies across every
+// selected page; reaching it leaves the previous selection intact and reports the
+// limit rather than silently dropping an earlier purchase.
 function toggleInvoice(order: PaymentOrder) {
-  if (!invoiceEnabled.value || !isInvoiceEligible(order)) return
+  if (!invoiceEnabled.value || !invoiceSelectionMode.value || !isInvoiceEligible(order)) return
   const next = new Map(selectedInvoices.value)
   if (next.has(order.id)) next.delete(order.id)
-  else next.set(order.id, { ...order })
+  else if (next.size < MAX_INVOICE_ORDERS) next.set(order.id, { ...order })
+  else {
+    appStore.showError(t('invoicing.selectionLimit'))
+    return
+  }
   selectedInvoices.value = next
+}
+
+// enterInvoiceSelection resets the page before asking for eligible purchases only.
+// Status filters remain saved for ordinary browsing but cannot hide available invoice sources.
+function enterInvoiceSelection() {
+  invoiceSelectionMode.value = true
+  pagination.page = 1
+  void fetchOrders()
+}
+
+// exitInvoiceSelection returns to the ordinary order list and clears its selection.
+// Incrementing the bulk generation prevents an unfinished one-click request from reopening the application afterwards.
+function exitInvoiceSelection() {
+  oneClickGeneration++
+  oneClickLoading.value = false
+  invoiceSelectionMode.value = false
+  selectedInvoices.value = new Map()
+  pagination.page = 1
+  void fetchOrders()
+}
+
+// selectInvoicePage adds eligible visible rows without losing selections from other
+// pages. Existing identities remain unique because the selection is keyed by order
+// ID, and the complete map is replaced once so the quote watcher observes one
+// updated source set. The server limit applies to the combined selection rather
+// than each page; when it is reached, remaining purchases stay available for a
+// later application instead of displacing sources selected on another page.
+function selectInvoicePage() {
+  const next = new Map(selectedInvoices.value)
+  for (const order of orders.value) {
+    if (isInvoiceEligible(order) && next.size < MAX_INVOICE_ORDERS) next.set(order.id, { ...order })
+  }
+  selectedInvoices.value = next
+  if (orders.value.some((order) => isInvoiceEligible(order) && !next.has(order.id))) {
+    appStore.showError(t('invoicing.selectionLimit'))
+  }
+}
+
+// removeInvoiceOrder removes one source from the application and triggers a new server quote.
+function removeInvoiceOrder(id: number) {
+  const next = new Map(selectedInvoices.value)
+  next.delete(id)
+  selectedInvoices.value = next
+}
+
+// oneClickInvoice loads eligible purchases across pages before opening the application.
+// It uses the server's filtered count instead of the currently visible order page,
+// and caps one request at the existing two-hundred-source checkout limit. Bulk reads
+// publish their selection only after every requested page succeeds, preserving an
+// existing selection on failure. Exiting selection or leaving this page invalidates
+// the generation so late results cannot reopen the form or replace another selection.
+async function oneClickInvoice() {
+  if (oneClickLoading.value || !invoiceEnabled.value) return
+  const generation = ++oneClickGeneration
+  oneClickLoading.value = true
+  try {
+    const selected = new Map<number, PaymentOrder>()
+    // The order endpoint caps each response at one hundred rows.
+    const pageSize = 100
+    let page = 1
+    let total = 0
+    do {
+      const result = await paymentAPI.getMyOrders({
+        page,
+        page_size: pageSize,
+        invoice_eligible: true,
+      })
+      if (generation !== oneClickGeneration) return
+      total = result.data.total
+      for (const order of result.data.items || []) {
+        if (isInvoiceEligible(order) && selected.size < MAX_INVOICE_ORDERS)
+          selected.set(order.id, { ...order })
+      }
+      if (!result.data.items?.length) break
+      page++
+    } while ((page - 1) * pageSize < total && selected.size < MAX_INVOICE_ORDERS)
+    if (!selected.size) {
+      appStore.showError(t('invoicing.noEligibleOrders'))
+      return
+    }
+    selectedInvoices.value = selected
+    invoiceSelectionMode.value = true
+    pagination.page = 1
+    void fetchOrders()
+    currentView.value = 'apply'
+    if (total > MAX_INVOICE_ORDERS) appStore.showError(t('invoicing.selectionLimit'))
+  } catch (error) {
+    if (generation === oneClickGeneration)
+      appStore.showError(
+        extractI18nErrorMessage(error, t, 'payment.errors', t('invoicing.requestFailed')),
+      )
+  } finally {
+    if (generation === oneClickGeneration) oneClickLoading.value = false
+  }
 }
 
 // loadInvoiceQuote publishes totals only for the latest source selection.
@@ -305,6 +467,7 @@ async function loadInvoiceQuote() {
 
 // invoiceCreated clears submitted source selections and refreshes the order list.
 function invoiceCreated() {
+  invoiceSelectionMode.value = false
   selectedInvoices.value = new Map()
   void fetchOrders()
 }
@@ -328,6 +491,8 @@ watch(invoiceOrderIds, loadInvoiceQuote)
 // its selection and cannot inherit an obsolete response from this invoice list.
 onBeforeUnmount(() => {
   invoiceQuoteGeneration++
+  orderListGeneration++
+  oneClickGeneration++
 })
 
 // statusFilters rebuilds translated status choices without changing their API
@@ -342,21 +507,25 @@ const statusFilters = computed(() => [
 ])
 
 // fetchOrders loads the selected page and status into the visible table.
-// Failures keep existing rows and report an error. Concurrent requests can each
-// publish their result and clear loading when they finish.
+// Failures keep existing rows and report an error. Each generation owns its
+// loading result, so late reads from ordinary browsing cannot replace a filtered
+// selection page after the buyer enters or exits invoice selection mode.
 // Refreshed ineligible purchases leave the selection, while purchases on other
 // pages remain selected until a later observation or server quote rejects them.
 // Replacing the selection triggers its quote watcher, which discards the previous
 // price before requesting fresh totals, so a claimed purchase cannot keep its
 // earlier quote available for opening an invoice application.
 async function fetchOrders() {
+  const generation = ++orderListGeneration
   loading.value = true
   try {
     const res = await paymentAPI.getMyOrders({
       page: pagination.page,
       page_size: pagination.page_size,
-      status: currentFilter.value || undefined,
+      status: invoiceSelectionMode.value ? undefined : currentFilter.value || undefined,
+      invoice_eligible: invoiceSelectionMode.value || undefined,
     })
+    if (generation !== orderListGeneration) return
     orders.value = res.data.items || []
     pagination.total = res.data.total || 0
     // Reconcile only rows observed on this page; clearing unseen IDs would lose
@@ -370,9 +539,10 @@ async function fetchOrders() {
       selectedInvoices.value = next
     }
   } catch (err: unknown) {
-    appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
+    if (generation === orderListGeneration)
+      appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
   } finally {
-    loading.value = false
+    if (generation === orderListGeneration) loading.value = false
   }
 }
 

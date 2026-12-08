@@ -1,10 +1,11 @@
 <template>
-  <BaseDialog
-    :show="show"
-    :title="t('invoicing.apply')"
-    :close-on-click-outside="!submitting"
-    @close="close"
-  >
+  <section class="mx-auto w-full max-w-3xl space-y-6">
+    <header class="flex flex-wrap items-center gap-4">
+      <button class="btn btn-secondary" :disabled="submitting" @click="close">{{
+        t('invoicing.backToOrders')
+      }}</button>
+      <h2 class="text-lg font-semibold">{{ t('invoicing.apply') }}</h2>
+    </header>
     <PaymentStatusPanel
       v-if="payment"
       :order-id="payment.order_id"
@@ -42,6 +43,38 @@
         }}</p>
         <p class="mt-2 text-xs text-gray-500 dark:text-dark-400">{{ t('invoicing.rules') }}</p>
       </div>
+      <section class="rounded-surface border border-gray-200 p-4 dark:border-dark-700">
+        <h3 class="mb-4 text-sm font-medium">{{
+          t('invoicing.selected', { count: orders.length })
+        }}</h3>
+        <ul class="max-h-64 space-y-2 overflow-y-auto">
+          <li
+            v-for="order in orders"
+            :key="order.id"
+            class="flex items-center justify-between gap-4 rounded-control bg-gray-50 p-3 dark:bg-dark-800"
+          >
+            <div class="min-w-0">
+              <p class="text-sm font-medium">{{ t('invoicing.serviceFee') }}</p>
+              <p class="truncate text-xs text-gray-500 dark:text-dark-400">{{
+                order.out_trade_no
+              }}</p>
+            </div>
+            <div class="flex shrink-0 items-center gap-3">
+              <span class="text-sm tabular-nums">{{ money(order.pay_amount) }}</span>
+              <button
+                class="text-link text-sm"
+                type="button"
+                :disabled="submitting"
+                @click="emit('remove', order.id)"
+                >{{ t('invoicing.removeOrder') }}</button
+              >
+            </div>
+          </li>
+        </ul>
+        <p v-if="!orders.length" class="text-sm text-gray-500 dark:text-dark-400">{{
+          t('invoicing.noSelectedOrders')
+        }}</p>
+      </section>
       <div class="rounded-surface border border-gray-200 p-4 dark:border-dark-700">
         <h3 class="mb-4 font-medium">{{ t('invoicing.information') }}</h3>
         <div class="space-y-4">
@@ -107,7 +140,7 @@
         >
       </div>
     </form>
-    <template v-if="!payment" #footer>
+    <div v-if="!payment">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <button
           class="btn btn-secondary"
@@ -133,10 +166,10 @@
           >
         </div>
       </div>
-    </template>
-  </BaseDialog>
+    </div>
+  </section>
   <BaseDialog
-    :show="preview && show && !!quote"
+    :show="preview && !!quote"
     :title="t('invoicing.previewTitle')"
     :z-index="Z_INDEX.MODAL_NESTED"
     trap-focus
@@ -159,11 +192,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, watch, onBeforeUnmount, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { invoicesAPI, type InvoiceQuote } from '@/api/invoices'
 import { paymentAPI } from '@/api/payment'
-import type { CreateOrderResult } from '@/api/payment.types'
+import type { CreateOrderResult, PaymentOrder } from '@/api/payment.types'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { formatPaymentAmount } from '@/utils/payment/currency'
@@ -176,29 +209,30 @@ import PaymentMethodSelector, { type PaymentMethodOption } from './PaymentMethod
 import PaymentStatusPanel from './PaymentStatusPanel.vue'
 import InvoicePreview from './InvoicePreview.vue'
 
-// InvoiceRequestDialog.vue collects invoice identity and initiates its dedicated
+// InvoiceApplication.vue collects invoice identity and initiates its dedicated
 // service payment. A server quote supplies every displayed monetary value, while
 // available CNY wallet methods reuse the ordinary payment selector and waiting
-// panel. The parent mounts one dialog for one immutable selection of order IDs.
+// panel. The parent supplies its selected source orders and handles removal events.
 //
-// Closing or unmounting invalidates asynchronous setup before it can publish a
-// late quote. Submission retains a committed payment on success and switches to
-// its status panel without issuing another request. The dialog prevents closure
-// during submission so a buyer can observe the resulting service order, and the
-// application remains visible in invoice records after the dialog is dismissed.
+// Removing an order invalidates the displayed quote before loading a replacement.
+// Closing or unmounting prevents stale responses from publishing into another
+// form. Submission retains a committed payment on success and switches to its
+// status panel without issuing another request. The page disables its return
+// action during submission so the buyer can observe the resulting service order;
+// the application remains available in invoice records after leaving this page.
 // The nested preview retains the application draft and splits its inclusive face
 // amount at three percent for display without changing the server service charge.
 
-// props identifies the fixed source selection owned by this dialog instance;
-// the parent retains pagination selections until the service checkout is created.
+// props supplies parent-owned purchases; removing one changes the next quote while
+// leaving entered billing details intact. A created checkout owns its saved sources.
 const props = defineProps<{
-  show: boolean // Parent-owned dialog visibility flag.
-  orderIds: number[] // Selection fixed for this dialog lifetime.
+  orders: PaymentOrder[] // Parent-owned selected invoice sources.
 }>()
 // emit separates application creation, payment completion and dismissal so the
 // parent can clear selected purchases without implying that their fee is paid.
 const emit = defineEmits<{
-  close: [] // Applicant dismissed the current dialog.
+  close: [] // Applicant returns to the order list.
+  remove: [id: number] // Remove this selected source before checkout.
   created: [] // Durable application and payment were created.
   paid: [] // Service payment completed its invoice admission.
 }>()
@@ -222,6 +256,8 @@ const submitting = ref(false)
 const preview = ref(false)
 const payment = ref<CreateOrderResult | null>(null)
 let active = true
+let quoteGeneration = 0
+const orderIds = computed(() => props.orders.map((order) => order.id))
 
 // selectedMethodAvailable prevents submission when the service charge falls outside
 // the configured channel bounds, independently of the original orders' invoice principal.
@@ -240,8 +276,10 @@ function close() {
 }
 
 // load retrieves an authoritative quote and currently available CNY wallet methods.
-// Results are published only while this dialog instance remains mounted. A failed
-// setup leaves payment disabled and displays the original API error for correction.
+// Results publish only for the latest source selection while this page remains
+// mounted. Removing a source clears the previous quote before another request
+// starts, so its price cannot authorize payment for the changed selection.
+// A failed setup disables payment and retains the entered billing details.
 //
 // Limits responses advertise availability through method presence and may omit
 // the optional boolean. Normalize aliases before filtering, then compare channel
@@ -249,12 +287,21 @@ function close() {
 // Provider fees remain zero here because the server quote already includes the
 // entire service payment; copying ordinary recharge fees would show a different charge.
 async function load() {
+  if (payment.value) return
+  const generation = ++quoteGeneration
+  quote.value = null
+  loading.value = true
+  if (!orderIds.value.length) {
+    methods.value = []
+    loading.value = false
+    return
+  }
   try {
     const [priced, limits] = await Promise.all([
-      invoicesAPI.quote(props.orderIds),
+      invoicesAPI.quote(orderIds.value),
       paymentAPI.getLimits(),
     ])
-    if (!active) return
+    if (!active || generation !== quoteGeneration) return
     quote.value = priced.data
     methods.value = Object.entries(getVisibleMethods(limits.data.methods))
       .filter(
@@ -273,14 +320,15 @@ async function load() {
         fee_fixed: 0,
         fee_rate: 0,
       }))
-    form.payment_type = methods.value.find((method) => method.available)?.type || ''
+    if (!selectedMethodAvailable.value)
+      form.payment_type = methods.value.find((method) => method.available)?.type || ''
   } catch (error) {
-    if (active)
+    if (active && generation === quoteGeneration)
       app.showError(
         extractI18nErrorMessage(error, t, 'payment.errors', t('invoicing.requestFailed')),
       )
   } finally {
-    if (active) loading.value = false
+    if (active && generation === quoteGeneration) loading.value = false
   }
 }
 
@@ -294,7 +342,7 @@ async function submit() {
   try {
     const result = await invoicesAPI.create({
       ...form,
-      order_ids: props.orderIds,
+      order_ids: orderIds.value,
       return_url: `${window.location.origin}/payment/result`,
     })
     payment.value = result.data
@@ -306,10 +354,11 @@ async function submit() {
   }
 }
 
-onMounted(load)
+watch(orderIds, load, { immediate: true })
 // Discard late setup responses after closing; requests do not own state in the
-// next dialog instance, even when they complete after that instance has mounted.
+// next page instance, even when they complete after that instance has mounted.
 onBeforeUnmount(() => {
   active = false
+  quoteGeneration++
 })
 </script>

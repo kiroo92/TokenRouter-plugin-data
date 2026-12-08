@@ -626,7 +626,8 @@ func UserApplyWeChatPaymentResumeClaims(req *CreateOrderRequest, claims *payment
 // GetMyOrders lists selected order filters for the authenticated buyer and
 // writes sanitized paginated values. Missing authentication returns
 // immediately; repository errors use the shared HTTP response before
-// count/page data is emitted.
+// count/page data is emitted. The invoice_eligible=true query selects only
+// available invoice sources before the store computes its count and page.
 func (h *PaymentHandler) GetMyOrders(c *gin.Context) {
 	subject, ok := UserRequireAuth(c)
 	if !ok {
@@ -635,11 +636,12 @@ func (h *PaymentHandler) GetMyOrders(c *gin.Context) {
 
 	page, pageSize := response.ParsePagination(c)
 	orders, total, err := h.paymentService.GetUserOrders(c.Request.Context(), subject.UserID, payment.OrderListParams{
-		Page:        page,
-		PageSize:    pageSize,
-		Status:      c.Query("status"),
-		OrderType:   c.Query("order_type"),
-		PaymentType: c.Query("payment_type"),
+		InvoiceEligible: c.Query("invoice_eligible") == "true",
+		Page:            page,
+		PageSize:        pageSize,
+		Status:          c.Query("status"),
+		OrderType:       c.Query("order_type"),
+		PaymentType:     c.Query("payment_type"),
 	})
 	if err != nil {
 		response.ErrorFrom(c, err)
