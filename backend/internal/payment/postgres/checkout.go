@@ -141,6 +141,11 @@ func (s *OrderStore) CreateCheckout(ctx context.Context, draft payment.CheckoutD
 	if err != nil {
 		return nil, fmt.Errorf("set recharge code: %w", err)
 	}
+	// Commit source claims and the invoice application with the service order,
+	// ensuring authenticated callbacks can never observe a charged but unowned application.
+	if err := saveInvoiceRequest(ctx, tx, order, draft.Invoice); err != nil {
+		return nil, err
+	}
 	// Commit after both order and recharge-code persistence have succeeded.
 	// Return the stored observation only after this commit reports success to the
 	// caller.

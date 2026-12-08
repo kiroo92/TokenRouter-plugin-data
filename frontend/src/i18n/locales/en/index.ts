@@ -8,6 +8,7 @@ import misc from './misc'
 import team from './team'
 import requests from './requests'
 import plugins from './plugins'
+import invoicing from './invoicing'
 
 // index.ts assembles the English interface catalog from domain dictionaries and
 // shared legal and localization messages. Named request and administrator
@@ -15,6 +16,7 @@ import plugins from './plugins'
 // retained if domain modules define the same key.
 
 export default {
+  invoicing,
   plugins,
   ...channelMonitor,
   requests,

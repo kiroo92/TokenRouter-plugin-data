@@ -63,6 +63,9 @@ func BuildCheckoutDraft(req CreateOrderRequest, user *Buyer, plan *SubscriptionP
 	}
 	order.ProviderSnapshot["display_locale"] = locale.Negotiate(req.Locale, locale.Default())
 	order.ProviderSnapshot["display_subject"] = PaymentSubject(plan, limitAmount, cfg, sel, req.Locale)
+	if req.OrderType == OrderTypeServiceFee {
+		order.ProviderSnapshot["display_subject"] = "服务费"
+	}
 	if sel != nil {
 		order.ProviderInstanceID = NilIfEmpty(strings.TrimSpace(sel.InstanceID))
 		order.ProviderKey = NilIfEmpty(strings.TrimSpace(sel.ProviderKey))
@@ -103,6 +106,7 @@ func BuildCheckoutDraft(req CreateOrderRequest, user *Buyer, plan *SubscriptionP
 	// quota pointers and assembled snapshot maps are detached from their input
 	// objects.
 	return CheckoutDraft{
+		Invoice:        req.Invoice,
 		Order:          *order.Clone(),
 		MaxPending:     cfg.MaxPendingOrders,
 		DailyLimit:     cfg.DailyLimit,

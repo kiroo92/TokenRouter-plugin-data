@@ -49,6 +49,8 @@ import (
 // Subscription currency conversion precedes fees, and a selected currency
 // difference recalculates gateway charge after instance selection. Stripe
 // retains validated billing information; other providers discard it.
+// Internal invoice service orders use their server-quoted CNY charge without
+// recharge benefits or extra channel fees and persist the application with the draft.
 // OAuth-required output returns before local creation. Otherwise the store
 // commits the draft before InvokeProvider initiates payment and persists its
 // response. Unconfirmed EPUSDT EPay initiation retains its pending order and returns
@@ -121,6 +123,11 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 		}
 	}
 	methodFee := cfg.EffectiveMethodFee(req.PaymentType)
+	if req.OrderType == OrderTypeServiceFee {
+		// Invoice pricing already defines the full service charge included in its
+		// face amount; adding channel fees would invalidate that accepted invoice quote.
+		methodFee = FeeConfig{}
+	}
 	methodCurrency := DefaultPaymentCurrency
 	if s.configService != nil {
 		methodCurrency, err = s.configService.ValidateMethodCurrencyConsistency(ctx, req.PaymentType)
@@ -129,6 +136,9 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 		}
 	}
 	quote := RechargeBonusQuote{PayBase: limitAmount, Credited: orderAmount}
+	if req.OrderType == OrderTypeServiceFee && methodCurrency != "CNY" {
+		return nil, infraerrors.BadRequest("INVOICE_CURRENCY", "invoice service payments require CNY")
+	}
 	if req.OrderType == OrderTypeBalance {
 		if err := ValidateCreateOrderAmountCurrency(limitAmount, methodCurrency); err != nil {
 			return nil, err
@@ -164,6 +174,9 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	selectedCurrency := DefaultPaymentCurrency
 	if sel != nil {
 		selectedCurrency = ProviderConfigCurrency(sel.ProviderKey, sel.Config)
+	}
+	if req.OrderType == OrderTypeServiceFee && selectedCurrency != "CNY" {
+		return nil, infraerrors.BadRequest("INVOICE_CURRENCY", "invoice service payments require a CNY provider")
 	}
 	// Selection can supply a currency differing from the earlier method
 	// observation. Recalculate converted base and fees for that winner before
@@ -259,11 +272,18 @@ func (s *Checkout) GetBalanceRechargeRates(ctx context.Context, userID int64, gl
 	return ResolveBalanceRechargeRates(global, user.BalanceRechargeMultiplier)
 }
 
-// ValidateOrderInput rejects unsupported order types before selecting balance
-// or subscription rules. CreateOrder normalizes omitted types to balance;
+// ValidateOrderInput admits internal invoice service drafts and otherwise selects
+// balance or subscription rules. Public input cannot supply the internal invoice
+// payload. CreateOrder normalizes omitted types to balance;
 // balance purchases require finite positive principal within configured limits,
 // while subscriptions delegate sale-plan lookup using nonnil configuration.
 func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig) (*SubscriptionPlan, error) {
+	if req.OrderType == OrderTypeServiceFee && req.Invoice != nil {
+		if !IsValidProviderAmount(req.Amount) {
+			return nil, infraerrors.BadRequest("INVOICE_AMOUNT", "invoice service fee must be positive")
+		}
+		return nil, nil
+	}
 	if req.OrderType != OrderTypeBalance && req.OrderType != OrderTypeSubscription {
 		return nil, infraerrors.BadRequest("INVALID_CHECKOUT_ORDER_TYPE", "order_type must be balance or subscription")
 	}

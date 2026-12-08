@@ -1,0 +1,61 @@
+// invoicing.ts supplies English labels for manual invoice applications and delivery.
+// Shared buyer and administrator terminology distinguishes original payments,
+// the extra invoicing charge and the final document amount. Status labels expose
+// payment, issuance and email progress independently throughout the invoice workflow.
+
+export default {
+  apply: 'Request invoice',
+  records: 'Invoice requests',
+  select: 'Select orders',
+  selected: '{count} orders selected',
+  selectionHint:
+    'Selections remain while paging. Only completed CNY orders without refunds are eligible.',
+  clear: 'Clear selection',
+  amount: 'Invoice principal',
+  fee: 'Invoicing service charge',
+  total: 'Final invoice amount',
+  totalHint: 'The service charge is included in the invoice. The final invoice amount is {amount}.',
+  rules:
+    'Below CNY 500: 38; 500 to below 1,000: 55; 1,000 to below 5,000: 10%; 5,000 and above: 6%.',
+  information: 'Invoice information',
+  taxNumber: 'Tax number',
+  taxPlaceholder: 'Enter taxpayer identification number',
+  title: 'Invoice title',
+  titlePlaceholder: 'Enter company name',
+  email: 'Email',
+  remark: 'Notes (optional)',
+  remarkPlaceholder: 'Describe any special requirements',
+  paymentMethod: 'Payment method',
+  pay: 'Pay service charge {amount}',
+  item: 'Invoice item: service fee',
+  preview: 'Preview invoice',
+  previewHint: 'This is an information preview. Staff will issue and upload the official invoice.',
+  empty: 'No invoice requests',
+  status: {
+    awaiting_payment: 'Awaiting service payment',
+    pending: 'Awaiting invoice',
+    issued: 'Issued',
+    cancelled: 'Payment closed; a new request is allowed',
+    needs_review: 'Manual review required',
+  },
+  delivery: {
+    pending: 'Email pending',
+    sending: 'Email sending',
+    sent: 'Email sent',
+    failed: 'Email failed',
+  },
+  upload: 'Upload and issue invoice',
+  uploadHint: 'PDF, PNG or JPEG, up to 10 MB. Issuance notifies the applicant by email.',
+  confirmIssue:
+    'Confirm the document title, tax number and amount match this request and the item is service fee.',
+  download: 'Download invoice',
+  retryEmail: 'Retry email',
+  issued: 'Invoice issued',
+  emailFailed: 'Invoice issued, but email delivery failed. Retry from the invoice record.',
+  orderIds: 'Selected orders',
+  feeOrder: 'Service payment order',
+  continuePayment: 'Continue payment',
+  serviceFee: 'Service fee',
+  unavailable: 'No CNY payment method is available',
+  requestFailed: 'Invoice operation failed. Refresh the records and try again.',
+}

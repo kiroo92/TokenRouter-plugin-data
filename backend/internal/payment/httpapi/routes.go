@@ -81,6 +81,10 @@ func RegisterRoutes(
 		authenticated.GET("/config", paymentHandler.GetPaymentConfig)
 		authenticated.GET("/checkout-info", paymentHandler.GetCheckoutInfo)
 		authenticated.POST("/discount-codes/quote", paymentHandler.QuoteSubscriptionDiscount)
+		authenticated.POST("/invoices/quote", paymentHandler.QuoteInvoice)
+		authenticated.POST("/invoices", paymentHandler.CreateInvoiceRequest)
+		authenticated.GET("/invoices", paymentHandler.ListMyInvoices)
+		authenticated.GET("/invoices/:id/file", paymentHandler.DownloadMyInvoice)
 		authenticated.GET("/plans", planHandler.GetPlans)
 		authenticated.GET("/limits", paymentHandler.GetLimits)
 
@@ -134,6 +138,10 @@ func RegisterRoutes(
 		adminapi.Register(adminGroup, ManagementOperations["payment.discount_codes.list"], adminPaymentHandler.ListSubscriptionDiscounts)
 		adminapi.Register(adminGroup, ManagementOperations["payment.discount_codes.create"], adminPaymentHandler.SaveSubscriptionDiscount)
 		adminapi.Register(adminGroup, ManagementOperations["payment.discount_codes.update"], adminPaymentHandler.SaveSubscriptionDiscount)
+		adminapi.Register(adminGroup, ManagementOperations["payment.invoices.list"], adminPaymentHandler.ListInvoices)
+		adminapi.Register(adminGroup, ManagementOperations["payment.invoices.file"], adminPaymentHandler.DownloadInvoice)
+		adminapi.Register(adminGroup, ManagementOperations["payment.invoices.issue"], adminPaymentHandler.IssueInvoice)
+		adminapi.Register(adminGroup, ManagementOperations["payment.invoices.email"], adminPaymentHandler.SendInvoiceEmail)
 
 		adminOrders := adminGroup.Group("/orders")
 		{

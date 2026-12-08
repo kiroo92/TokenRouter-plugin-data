@@ -13,6 +13,30 @@ import (
 // ManagementOperations supplies stable permission identities and parameter descriptions
 // for this module. Registrars mount these descriptions together with existing HTTP handlers.
 var ManagementOperations = map[string]*adminapi.Operation{
+	"payment.invoices.list": adminapi.Define(adminapi.Operation{
+		ID: "payment.invoices.list", Module: "payment", Title: "List invoice applications",
+		Description: "List invoice applications, service payments, uploaded documents and email delivery states.",
+		Method:      "GET", Path: "/api/v1/admin/payment/invoices", ReadOnly: true,
+		BrowserPath: "/admin/orders", Input: adminapi.Arguments("/api/v1/admin/payment/invoices", []string{"page", "page_size"}, nil),
+	}),
+	"payment.invoices.file": adminapi.Define(adminapi.Operation{
+		ID: "payment.invoices.file", Module: "payment", Title: "Download issued invoice",
+		Description: "Download an issued invoice through the authenticated administrator endpoint.",
+		Method:      "GET", Path: "/api/v1/admin/payment/invoices/:id/file", ReadOnly: true, Response: "file",
+		BrowserPath: "/admin/orders", Input: adminapi.Arguments("/api/v1/admin/payment/invoices/:id/file", []string{}, nil),
+	}),
+	"payment.invoices.issue": adminapi.Define(adminapi.Operation{
+		ID: "payment.invoices.issue", Module: "payment", Title: "Upload and issue invoice",
+		Description: "Upload a PDF or image, publish the invoice, and notify its applicant by email. Use the browser form for multipart upload.",
+		Method:      "POST", Path: "/api/v1/admin/payment/invoices/:id/issue", Sensitive: true, Response: "browser",
+		BrowserPath: "/admin/orders", Input: adminapi.Arguments("/api/v1/admin/payment/invoices/:id/issue", []string{}, nil),
+	}),
+	"payment.invoices.email": adminapi.Define(adminapi.Operation{
+		ID: "payment.invoices.email", Module: "payment", Title: "Retry invoice email",
+		Description: "Explicitly retry failed invoice email delivery after reviewing the previous attempt. Already sent or in-flight deliveries are rejected.",
+		Method:      "POST", Path: "/api/v1/admin/payment/invoices/:id/email", Sensitive: true,
+		BrowserPath: "/admin/orders", Input: adminapi.Arguments("/api/v1/admin/payment/invoices/:id/email", []string{}, nil),
+	}),
 	"payment.discount_codes.list": adminapi.Define(adminapi.Operation{
 		ID:          "payment.discount_codes.list",
 		Module:      "payment",

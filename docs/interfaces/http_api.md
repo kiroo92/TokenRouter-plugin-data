@@ -8,6 +8,7 @@
 - [路由族](#路由族)：URL 前缀、认证方式和负责的模块。
 - [支付管理恢复](#payment_admin_recovery)：订单强制过期和退款查单。
 - [用户专属充值倍率](#personal_recharge_multiplier_api)：管理员覆盖值、排序和用户充值预览。
+- [人工开票接口](#manual_invoice_api)：订单开票报价、服务费支付、后台发出和发票下载。
 - [身份登录接口](#身份登录接口)：修改 OAuth start、人机验证和 One Tap 时读取。
 - [创作台接口](#创作台接口)：修改工作区、任务和输出交付时读取。
 - [提供商管理接口](#提供商管理接口)：修改批量管理、测试、诊断和导入时读取。
@@ -150,6 +151,24 @@ Markdown 正文需要 JWT，并且菜单可见；管理员页面只对管理员�
 已登录用户调用 `POST /api/v1/payment/discount-codes/quote`，提交 `plan_id`、`payment_type` 和 `code`。报价返回原本金、优惠额、手续费、实付及币种，不预占次数。创建订阅订单时提交 `discount_code`，服务端重新定价和检查次数。无效、过期或停用返回 `SUBSCRIPTION_DISCOUNT_INVALID`；套餐不符返回 `SUBSCRIPTION_DISCOUNT_PLAN`；总次数、每人次数和报价期间比例变化分别返回 `SUBSCRIPTION_DISCOUNT_EXHAUSTED`、`SUBSCRIPTION_DISCOUNT_USER_LIMIT`、`SUBSCRIPTION_DISCOUNT_CHANGED`。
 
 订单响应增加 `subscription_discount_code`、`subscription_discount_percent` 和支付币种下的 `subscription_discount_amount`；无优惠订单省略这些字段。并发和退款规则见[订阅折扣码](../domains/payments_and_entitlements.md#subscription_discount_codes)。
+
+<a id="manual_invoice_api"></a>
+### 人工开票接口
+
+用户接口沿用支付模块的 JWT、后端模式和面板限流中间件，不接受客户端指定用户身份或金额：
+
+| 接口 | 用途 |
+| --- | --- |
+| `POST /api/v1/payment/invoices/quote` | 提交 `order_ids`，返回 `count`、`amount`、`service_fee`、`total`，金额均为人民币 |
+| `POST /api/v1/payment/invoices` | 提交 `order_ids`、`tax_number`、`title`、`email`、可选 `remark`、`payment_type` 和同站 `return_url`，返回普通支付创建结果 |
+| `GET /api/v1/payment/invoices` | 按 `page`、`page_size` 查询本人的开票记录 |
+| `GET /api/v1/payment/invoices/:id/file` | 下载本人已发出的发票，未授权和未发出均不可读取 |
+
+税号规范化为大写的 15 至 20 位字母数字，公司抬头不超过 200 个字符，备注不超过 1000 个字符，邮箱必须为单独的有效地址。所选订单必须属于当前用户、已付款并完成，币种为人民币且没有退款；已被有效开票申请占用时返回 `INVOICE_DUPLICATE`。普通 `/payment/orders` 不允许客户端直接创建 `service_fee` 订单。鉴权订单查询响应可包含 `pay_url` 和 `qr_code`，用于恢复本人的服务费支付。
+
+后台的 `GET /api/v1/admin/payment/invoices` 列出所有申请；`POST /api/v1/admin/payment/invoices/:id/issue` 使用 multipart 字段 `file` 上传 PDF、PNG 或 JPEG，最大 10 MiB，成功后发出并尝试邮件通知。`GET /api/v1/admin/payment/invoices/:id/file` 提供鉴权下载；`POST /api/v1/admin/payment/invoices/:id/email` 主动重试失败的邮件。上述接口均使用管理员认证、限流和审计，并登记 `payment.invoices.*` 管理权限；上传使用 MCP 浏览器接续。
+
+申请处理状态为 `awaiting_payment`、`cancelled`、`pending`、`issued` 或 `needs_review`，投递状态单独使用 `pending`、`sending`、`sent` 或 `failed`。响应中的 `payment_status` 来自对应服务费订单。文件下载返回附件和 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`，不返回公开文件地址。金额和迟到付款规则见[订单人工开票](../domains/payments_and_entitlements.md#manual_invoices)。
 
 <a id="payment_admin_recovery"></a>
 ## 支付管理恢复

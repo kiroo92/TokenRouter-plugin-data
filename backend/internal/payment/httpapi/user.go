@@ -288,6 +288,8 @@ type PublicOrderVerifyResult struct {
 // PaymentOrderResult exposes selected persisted order fields to an
 // authenticated buyer.
 type PaymentOrderResult struct {
+	PayURL *string `json:"pay_url,omitempty"` // Owned checkout continuation URL.
+	QRCode *string `json:"qr_code,omitempty"` // Owned checkout scannable payment payload.
 	// AmountCurrency labels subscription Amount; balance quantities use the
 	// site's configurable unit and therefore omit this monetary currency field.
 	AmountCurrency string  `json:"amount_currency,omitempty"`
@@ -934,6 +936,8 @@ func UserSanitizePaymentOrderForResponse(order *payment.Order) *PaymentOrderResu
 		return nil
 	}
 	return &PaymentOrderResult{
+		PayURL:                      order.PayURL,
+		QRCode:                      order.QrCode,
 		AmountCurrency:              payment.PaymentOrderAmountCurrency(order),
 		ID:                          order.ID,
 		UserID:                      order.UserID,

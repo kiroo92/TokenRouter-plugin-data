@@ -175,7 +175,10 @@ type PaymentNotice struct {
 // FulfillmentRuntime supplies audit, logging, notification dispatch, user
 // reads, and the clock.
 type FulfillmentRuntime struct {
-	Now func() time.Time // payment state observation clock
+	// InvoicePaid moves a confirmed service payment into manual invoice handling.
+	// It must persist idempotently before service-order completion is published.
+	InvoicePaid func(context.Context, int64) error
+	Now         func() time.Time // payment state observation clock
 	// Audit records ordinary payment events through an errorless callback.
 	// Mandatory rebate and refund records use their stores separately; this
 	// callback's persistence failures cannot be returned by fulfillment.

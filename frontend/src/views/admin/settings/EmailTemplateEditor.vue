@@ -356,6 +356,11 @@ function localText(zh: string, en: string): string {
 // while keeping account, billing, operations, and plugin notification meanings
 // distinct.
 const eventDisplayMeta: Record<string, EventDisplayMeta> = {
+  'invoice.issued': {
+    label: '发票已开具',
+    timing: '管理员上传并发出发票后发送，包含登录后下载发票的入口。',
+    categoryLabel: '计费',
+  },
   plugin_message: {
     label: '插件消息',
     timing: '管理员安装的插件向用户发送消息时投递，用户可退订此类邮件。',
@@ -444,6 +449,11 @@ const eventDisplayMeta: Record<string, EventDisplayMeta> = {
 // English event metadata supplies the same known event descriptions whenever
 // the interface locale does not begin with zh.
 const eventDisplayMetaEn: Record<string, EventDisplayMeta> = {
+  'invoice.issued': {
+    label: 'Invoice issued',
+    timing: 'Sent after staff upload and issue an invoice, with an authenticated download entry.',
+    categoryLabel: 'Billing',
+  },
   plugin_message: {
     label: 'Plugin Message',
     timing:

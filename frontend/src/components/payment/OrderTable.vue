@@ -5,8 +5,21 @@
     :data="orders"
     :loading="loading"
   >
-    <template #cell-id="{ value }">
+    <template #cell-invoice_selection="{ row }">
+      <input
+        type="checkbox"
+        class="checkbox"
+        :aria-label="`${t('invoicing.select')} #${row.id}`"
+        :checked="selectedOrderIds?.includes(row.id)"
+        :disabled="!isInvoiceEligible(row)"
+        @change="emit('toggleInvoice', row)"
+      />
+    </template>
+    <template #cell-id="{ value, row }">
       <span class="font-mono text-sm">#{{ value }}</span>
+      <span v-if="row.order_type === 'service_fee'" class="mt-1 block text-xs text-gray-500">{{
+        t('invoicing.serviceFee')
+      }}</span>
     </template>
     <template #cell-out_trade_no="{ value }">
       <span class="text-sm text-gray-900 dark:text-white">{{ value }}</span>
@@ -86,6 +99,7 @@ import DataTable from '@/components/common/table/DataTable.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { formatPaymentAmount } from '@/utils/payment/currency'
+import { isInvoiceEligible } from '@/utils/payment/invoices'
 
 /**
  * OrderTable.vue presents payment orders with currency-aware amounts, status badges, and
@@ -100,7 +114,13 @@ const props = defineProps<{
   orders: PaymentOrder[] // current page order records
   loading: boolean // order retrieval loading state
   showUser?: boolean // optional purchaser email column
+  invoiceSelection?: boolean // Enables eligible invoice source checkboxes.
+  selectedOrderIds?: number[] // Parent selection including other pages.
 }>()
+
+// emit delegates invoice selection changes to the parent so selected purchase
+// observations remain available when this table displays a different order page.
+const emit = defineEmits<{ toggleInvoice: [order: PaymentOrder] }>()
 
 /**
  * formatDate renders the order creation timestamp in the active locale.
@@ -134,6 +154,8 @@ const columns = computed((): Column[] => {
     { key: 'id', label: t('payment.orders.orderId') },
     { key: 'out_trade_no', label: t('payment.orders.orderNo') },
   ]
+  if (props.invoiceSelection)
+    cols.unshift({ key: 'invoice_selection', label: t('invoicing.select') })
   if (props.showUser) {
     cols.push({ key: 'user_email', label: t('payment.admin.colUser') })
   }

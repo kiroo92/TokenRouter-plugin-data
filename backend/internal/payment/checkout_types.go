@@ -12,7 +12,10 @@ import "time"
 
 // CreateOrderRequest supplies buyer, product, channel, and client context for checkout.
 type CreateOrderRequest struct {
-	UserID int64 // checkout buyer identity
+	// Invoice is supplied only by the authenticated invoice application use case.
+	// Public checkout input cannot set it or create an arbitrary service payment.
+	Invoice *InvoiceInput
+	UserID  int64 // checkout buyer identity
 	// Amount supplies the original balance principal before campaign benefits,
 	// fees and the recharge multiplier. Subscription checkout takes the selected plan
 	// price instead, so this request field is not its authoritative price.

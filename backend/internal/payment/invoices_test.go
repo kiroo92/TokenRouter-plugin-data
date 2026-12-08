@@ -1,0 +1,147 @@
+package payment
+
+import (
+	"context"
+	"errors"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+)
+
+// invoices_test.go protects invoice pricing thresholds and the separation between
+// service payments and credited purchases. In-memory storage fixtures record the
+// actual fulfillment and email sequence, exercising replay and failure behavior
+// without a payment provider, database server, or real SMTP connection.
+
+// invoiceFulfillmentStore exposes only the persistence required for service fulfillment.
+type invoiceFulfillmentStore struct {
+	FulfillmentStore        // Unsupported entitlement operations intentionally panic.
+	order            *Order // Mutable fixture payment lifecycle observation.
+}
+
+// invoiceMailStore records issued-document publication and email delivery outcomes.
+type invoiceMailStore struct {
+	InvoiceStore          // Unsupported invoice operations intentionally panic.
+	value        Invoice  // Persisted fixture invoice application metadata.
+	trace        []string // Observed publication and notification operation sequence.
+}
+
+// TestInvoiceServiceFeeThresholds covers every tier boundary and fractional charge.
+// Pricing uses the whole principal and the latest user-specified rates, replacing
+// the inconsistent earlier sample amounts without compounding the service fee.
+func TestInvoiceServiceFeeThresholds(t *testing.T) {
+	for _, tc := range []struct {
+		amount float64 // Selected source payments in CNY.
+		fee    float64 // Expected invoice service charge.
+	}{
+		{152, 38},
+		{499.99, 38},
+		{500, 55},
+		{608, 55},
+		{999.99, 55},
+		{1000, 100},
+		{1092.5, 109.25},
+		{4999.99, 500},
+		{5000, 300},
+		{5000.25, 300.02},
+	} {
+		fee, err := InvoiceServiceFee(tc.amount)
+		require.NoError(t, err)
+		require.Equal(t, tc.fee, fee)
+	}
+	for _, invalid := range []float64{0, -1, math.NaN(), math.Inf(1), math.Inf(-1), 1e12} {
+		_, err := InvoiceServiceFee(invalid)
+		require.Error(t, err)
+	}
+}
+
+// TestInvoiceServiceOrderRequiresInternalApplication prevents ordinary public checkout
+// input from selecting the uncredited service category. Only the invoice use case's
+// internal application payload can admit that category before transaction validation.
+func TestInvoiceServiceOrderRequiresInternalApplication(t *testing.T) {
+	checkout := &Checkout{}
+	_, err := checkout.ValidateOrderInput(t.Context(), CreateOrderRequest{OrderType: OrderTypeServiceFee, Amount: 38}, &PaymentConfig{})
+	require.Equal(t, "INVALID_CHECKOUT_ORDER_TYPE", apperror.Reason(err))
+	_, err = checkout.ValidateOrderInput(t.Context(), CreateOrderRequest{OrderType: OrderTypeServiceFee, Amount: 38, Invoice: &InvoiceInput{}}, &PaymentConfig{})
+	require.NoError(t, err)
+}
+
+// TestInvoiceServiceFulfillmentGrantsNoWalletCredit runs actual service-order dispatch.
+// Embedded unsupported entitlement methods panic if balance redemption or rebate
+// work runs; repeated fulfillment must preserve one invoice admission and completion.
+func TestInvoiceServiceFulfillmentGrantsNoWalletCredit(t *testing.T) {
+	now := time.Now()
+	store := &invoiceFulfillmentStore{order: &Order{ID: 9, OrderType: OrderTypeServiceFee, Status: OrderStatusPaid, PaidAt: &now, PayAmount: 38}}
+	admissions := 0
+	fulfillment := NewFulfillment(store, nil, nil, nil, nil, FulfillmentRuntime{
+		InvoicePaid: func(context.Context, int64) error {
+			admissions++
+			return nil
+		},
+	})
+	require.NoError(t, fulfillment.ExecuteFulfillment(t.Context(), 9))
+	require.Equal(t, OrderStatusCompleted, store.order.Status)
+	require.NoError(t, fulfillment.ExecuteFulfillment(t.Context(), 9))
+	require.Equal(t, 1, admissions)
+}
+
+// TestInvoicePublicationSurvivesEmailFailure reproduces a failed SMTP attempt after upload.
+// The document remains issued and the persistent delivery outcome records failure,
+// allowing a deliberate administrator retry without publishing another invoice.
+func TestInvoicePublicationSurvivesEmailFailure(t *testing.T) {
+	store := &invoiceMailStore{value: Invoice{ID: 3, Status: "pending"}}
+	service := NewInvoices(store, func(context.Context, Invoice) error {
+		store.trace = append(store.trace, "smtp")
+		return errors.New("smtp unavailable")
+	})
+	value, err := service.IssueInvoice(t.Context(), 3, InvoiceFile{Name: "invoice.pdf", Data: []byte("%PDF-1.7")})
+	require.NoError(t, err)
+	require.Equal(t, "issued", value.Status)
+	require.Equal(t, "failed", value.EmailStatus)
+	require.Equal(t, []string{"publish", "claim", "smtp", "failed"}, store.trace)
+}
+
+// Order returns a copied payment observation for each fulfillment read.
+func (s *invoiceFulfillmentStore) Order(context.Context, int64) (*Order, error) {
+	return s.order.Clone(), nil
+}
+
+// ClaimFulfillment records the version returned by the subsequent lease read.
+func (s *invoiceFulfillmentStore) ClaimFulfillment(_ context.Context, _ int64, now, _ time.Time) (int, error) {
+	s.order.Status = OrderStatusRecharging
+	s.order.UpdatedAt = now
+	return 1, nil
+}
+
+// TransitionOrder applies the fixture's observed completion or failure lifecycle state.
+func (s *invoiceFulfillmentStore) TransitionOrder(_ context.Context, change OrderTransition) (int, error) {
+	s.order.Status = change.Status
+	return 1, nil
+}
+
+// HasAudit suppresses notification dispatch after the fixture's completed service payment.
+func (s *invoiceFulfillmentStore) HasAudit(context.Context, int64, string) bool { return true }
+
+// IssueInvoice publishes the fixture document before exposing any notification claim.
+func (s *invoiceMailStore) IssueInvoice(context.Context, int64, InvoiceFile) (*Invoice, error) {
+	s.value.Status = "issued"
+	s.trace = append(s.trace, "publish")
+	return &s.value, nil
+}
+
+// ClaimInvoiceEmail records the admitted delivery attempt for the published fixture.
+func (s *invoiceMailStore) ClaimInvoiceEmail(context.Context, int64) (*Invoice, error) {
+	s.trace = append(s.trace, "claim")
+	return &s.value, nil
+}
+
+// FinishInvoiceEmail stores the final outcome after the simulated SMTP call.
+func (s *invoiceMailStore) FinishInvoiceEmail(_ context.Context, _ int64, state string) error {
+	s.trace = append(s.trace, state)
+	s.value.EmailStatus = state
+	return nil
+}

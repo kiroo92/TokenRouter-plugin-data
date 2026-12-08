@@ -452,6 +452,7 @@ func TestNotificationEmailAuthTemplatesAreListedAndPreviewable(t *testing.T) {
 func TestNotificationEmailEventOrderAndCopies(t *testing.T) {
 	svc := NewNotificationEmailService(mailtest.NewMemorySettings(), nil)
 	want := []string{
+		NotificationEmailEventInvoiceIssued,
 		NotificationEmailEventAuthVerifyCode,
 		NotificationEmailEventAuthPasswordReset,
 		NotificationEmailEventNotificationEmailVerifyCode,

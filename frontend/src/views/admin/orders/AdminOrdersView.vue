@@ -45,6 +45,9 @@
               </FilterField>
             </FilterDropdown>
           </div>
+          <button class="btn btn-secondary" @click="showInvoiceRecords = true">{{
+            t('invoicing.records')
+          }}</button>
           <button
             @click="loadOrders"
             :disabled="ordersLoading"
@@ -453,6 +456,12 @@
       </template>
     </BaseDialog>
 
+    <InvoiceRecordsDialog
+      v-if="showInvoiceRecords"
+      :show="showInvoiceRecords"
+      admin
+      @close="showInvoiceRecords = false"
+    />
     <AdminRefundDialog
       :show="showRefundDialog"
       :order="selectedOrder"
@@ -488,12 +497,15 @@ import AdminRefundDialog from '@/components/admin/payment/AdminRefundDialog.vue'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
 import { formatPaymentAmount } from '@/utils/payment/currency'
+import InvoiceRecordsDialog from '@/components/payment/InvoiceRecordsDialog.vue'
 
 // AdminOrdersView.vue lists payment orders and coordinates detail, cancellation, recovery,
 // invoice, force-expiration, and refund actions. List filters and pagination feed the
 // order query, while detail dialogs initially display the selected row before requesting
 // richer data. Balance amounts use configured balance units and gateway amounts use the
 // order currency.
+// Manual invoice records open separately for document upload and issuance, with
+// email delivery progress retained independently from the published invoice.
 //
 // Refund responses determine whether the dialog closes or remains open for force consent.
 // A successful, pending, or unconfirmed refund refreshes the list; require_force retains the draft
@@ -523,6 +535,8 @@ const { formatBalanceAmount } = useBalanceDisplay()
 // ordersLoading reflects list request progress and is cleared when the active invocation
 // finishes its success or error handling.
 const ordersLoading = ref(false)
+// showInvoiceRecords mounts administrator invoice processing only when explicitly opened.
+const showInvoiceRecords = ref(false)
 // orders holds the latest successful list response; request failures retain these rows
 // while displaying an error message.
 const orders = ref<PaymentOrder[]>([])
@@ -713,12 +727,12 @@ const paymentTypeFilterOptions = computed(() => [
   { value: 'airwallex', label: t('payment.methods.airwallex') },
 ])
 
-// orderTypeFilterOptions offers balance and subscription purchase filters with an empty
-// value that keeps both purchase kinds visible.
+// orderTypeFilterOptions separates credited purchases from invoice service payments.
 const orderTypeFilterOptions = computed<FilterOption[]>(() => [
   { value: '', label: t('payment.admin.allOrderTypes') },
   { value: 'balance', label: t('payment.admin.balanceOrder'), icon: 'recharge' },
   { value: 'subscription', label: t('payment.admin.subscriptionOrder'), icon: 'calendar' },
+  { value: 'service_fee', label: t('invoicing.serviceFee'), icon: 'document' },
 ])
 
 // showOrderDetail opens with the selected list row and requests current order details and

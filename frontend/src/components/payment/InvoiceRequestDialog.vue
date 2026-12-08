@@ -1,0 +1,269 @@
+<template>
+  <BaseDialog
+    :show="show"
+    :title="t('invoicing.apply')"
+    :close-on-click-outside="!submitting"
+    @close="close"
+  >
+    <PaymentStatusPanel
+      v-if="payment"
+      :order-id="payment.order_id"
+      :amount="payment.amount"
+      :pay-amount="payment.pay_amount"
+      :qr-code="payment.qr_code || ''"
+      :expires-at="payment.expires_at"
+      :payment-type="payment.payment_type || form.payment_type"
+      :out-trade-no="payment.out_trade_no"
+      :pay-url="payment.pay_url"
+      order-type="service_fee"
+      currency="CNY"
+      @success="emit('paid')"
+      @done="close"
+    />
+    <form v-else id="invoice-application" class="space-y-4" @submit.prevent="submit">
+      <div v-if="quote" class="rounded-surface border border-gray-200 p-4 dark:border-dark-700">
+        <dl class="space-y-2 text-sm">
+          <div class="flex justify-between gap-4"
+            ><dt>{{ t('invoicing.amount') }}</dt
+            ><dd>{{ money(quote.amount) }}</dd></div
+          >
+          <div class="flex justify-between gap-4"
+            ><dt>{{ t('invoicing.fee') }}</dt
+            ><dd>{{ money(quote.service_fee) }}</dd></div
+          >
+          <div
+            class="flex justify-between gap-4 border-t border-gray-200 pt-2 font-semibold dark:border-dark-700"
+            ><dt>{{ t('invoicing.total') }}</dt
+            ><dd class="text-primary-600 dark:text-primary-500">{{ money(quote.total) }}</dd></div
+          >
+        </dl>
+        <p class="mt-4 text-xs text-gray-500 dark:text-dark-400">{{
+          t('invoicing.totalHint', { amount: money(quote.total) })
+        }}</p>
+        <p class="mt-2 text-xs text-gray-500 dark:text-dark-400">{{ t('invoicing.rules') }}</p>
+      </div>
+      <div class="rounded-surface border border-gray-200 p-4 dark:border-dark-700">
+        <h3 class="mb-4 font-medium">{{ t('invoicing.information') }}</h3>
+        <div class="space-y-4">
+          <div
+            ><label for="invoice-tax" class="input-label">{{ t('invoicing.taxNumber') }}</label
+            ><input
+              id="invoice-tax"
+              v-model="form.tax_number"
+              class="input"
+              required
+              pattern="[A-Za-z0-9]{15,20}"
+              maxlength="20"
+              :placeholder="t('invoicing.taxPlaceholder')"
+          /></div>
+          <div
+            ><label for="invoice-title" class="input-label">{{ t('invoicing.title') }}</label
+            ><input
+              id="invoice-title"
+              v-model="form.title"
+              class="input"
+              required
+              maxlength="200"
+              :placeholder="t('invoicing.titlePlaceholder')"
+          /></div>
+          <div
+            ><label for="invoice-email" class="input-label">{{ t('invoicing.email') }}</label
+            ><input
+              id="invoice-email"
+              v-model="form.email"
+              class="input"
+              type="email"
+              required
+              maxlength="254"
+              autocomplete="email"
+          /></div>
+          <div
+            ><label for="invoice-remark" class="input-label">{{ t('invoicing.remark') }}</label
+            ><textarea
+              id="invoice-remark"
+              v-model="form.remark"
+              class="input"
+              rows="3"
+              maxlength="1000"
+              :placeholder="t('invoicing.remarkPlaceholder')"
+            />
+          </div>
+        </div>
+      </div>
+      <div class="rounded-surface border border-gray-200 p-4 dark:border-dark-700">
+        <h3 class="mb-4 font-medium">{{ t('invoicing.paymentMethod') }}</h3>
+        <PaymentMethodSelector
+          :methods="methods"
+          :selected="form.payment_type"
+          @select="form.payment_type = $event"
+        />
+        <p v-if="!loading && !methods.length" class="text-sm text-gray-500">{{
+          t('invoicing.unavailable')
+        }}</p>
+      </div>
+      <div
+        v-if="preview && quote"
+        class="rounded-surface border border-gray-200 p-4 text-sm dark:border-dark-700"
+      >
+        <p class="font-medium">{{ form.title || t('invoicing.titlePlaceholder') }}</p>
+        <p class="mt-2">{{ t('invoicing.taxNumber') }}：{{ form.tax_number }}</p>
+        <p class="mt-2">{{ t('invoicing.item') }}</p>
+        <p class="mt-2">{{ t('invoicing.total') }}：{{ money(quote.total) }}</p>
+        <p class="mt-4 text-xs text-gray-500">{{ t('invoicing.previewHint') }}</p>
+      </div>
+    </form>
+    <template v-if="!payment" #footer>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <button class="btn btn-secondary" type="button" @click="preview = !preview">{{
+          t('invoicing.preview')
+        }}</button>
+        <div class="flex gap-2">
+          <button class="btn btn-secondary" type="button" :disabled="submitting" @click="close">{{
+            t('common.cancel')
+          }}</button>
+          <button
+            class="btn btn-primary"
+            type="submit"
+            form="invoice-application"
+            :disabled="loading || submitting || !quote || !form.payment_type"
+            >{{
+              submitting
+                ? t('common.processing')
+                : t('invoicing.pay', { amount: money(quote?.service_fee || 0) })
+            }}</button
+          >
+        </div>
+      </div>
+    </template>
+  </BaseDialog>
+</template>
+
+<script setup lang="ts">
+import { onMounted, onBeforeUnmount, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { invoicesAPI, type InvoiceQuote } from '@/api/invoices'
+import { paymentAPI } from '@/api/payment'
+import type { CreateOrderResult } from '@/api/payment.types'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
+import { formatPaymentAmount } from '@/utils/payment/currency'
+import { isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/utils/payment/paymentMethods'
+import { extractI18nErrorMessage } from '@/utils/apiError'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import PaymentMethodSelector, { type PaymentMethodOption } from './PaymentMethodSelector.vue'
+import PaymentStatusPanel from './PaymentStatusPanel.vue'
+
+// InvoiceRequestDialog.vue collects invoice identity and initiates its dedicated
+// service payment. A server quote supplies every displayed monetary value, while
+// available CNY wallet methods reuse the ordinary payment selector and waiting
+// panel. The parent mounts one dialog for one immutable selection of order IDs.
+//
+// Closing or unmounting invalidates asynchronous setup before it can publish a
+// late quote. Submission retains a committed payment on success and switches to
+// its status panel without issuing another request. The dialog prevents closure
+// during submission so a buyer can observe the resulting service order, and the
+// application remains visible in invoice records after the dialog is dismissed.
+
+// props identifies the fixed source selection owned by this dialog instance;
+// the parent retains pagination selections until the service checkout is created.
+const props = defineProps<{
+  show: boolean // Parent-owned dialog visibility flag.
+  orderIds: number[] // Selection fixed for this dialog lifetime.
+}>()
+// emit separates application creation, payment completion and dismissal so the
+// parent can clear selected purchases without implying that their fee is paid.
+const emit = defineEmits<{
+  close: [] // Applicant dismissed the current dialog.
+  created: [] // Durable application and payment were created.
+  paid: [] // Service payment completed its invoice admission.
+}>()
+
+// Form services provide feedback, translated copy and the applicant's default
+// email; the entered billing information remains local until an explicit submission.
+const { t } = useI18n()
+const app = useAppStore()
+const auth = useAuthStore()
+const form = reactive({
+  tax_number: '',
+  title: '',
+  email: auth.user?.email || '',
+  remark: '',
+  payment_type: '',
+})
+const quote = ref<InvoiceQuote | null>(null)
+const methods = ref<PaymentMethodOption[]>([])
+const loading = ref(true)
+const submitting = ref(false)
+const preview = ref(false)
+const payment = ref<CreateOrderResult | null>(null)
+let active = true
+
+// money formats invoice currency consistently across principal, fees and totals.
+function money(value: number) {
+  return formatPaymentAmount(value, 'CNY')
+}
+
+// close requests dismissal only after the current submission has finished.
+function close() {
+  if (!submitting.value) emit('close')
+}
+
+// load retrieves an authoritative quote and currently available CNY wallet methods.
+// Results are published only while this dialog instance remains mounted. A failed
+// setup leaves payment disabled and displays the original API error for correction.
+async function load() {
+  try {
+    const [priced, limits] = await Promise.all([
+      invoicesAPI.quote(props.orderIds),
+      paymentAPI.getLimits(),
+    ])
+    if (!active) return
+    quote.value = priced.data
+    methods.value = Object.entries(limits.data.methods)
+      .filter(
+        ([type, method]) =>
+          (isBuiltInAlipayMethod(type) || isBuiltInWxpayMethod(type)) &&
+          method.available &&
+          (method.currency || 'CNY') === 'CNY',
+      )
+      .map(([type]) => ({ type, available: true, fee_fixed: 0, fee_rate: 0 }))
+    form.payment_type = methods.value[0]?.type || ''
+  } catch (error) {
+    if (active)
+      app.showError(
+        extractI18nErrorMessage(error, t, 'payment.errors', t('invoicing.requestFailed')),
+      )
+  } finally {
+    if (active) loading.value = false
+  }
+}
+
+// submit creates one invoice service checkout after native form validation succeeds.
+// The backend recomputes selection totals and atomically claims its source orders.
+// A successful response switches to the existing waiting panel; failed requests
+// keep applicant details so the buyer can review records before another attempt.
+async function submit() {
+  if (submitting.value || !quote.value || !form.payment_type) return
+  submitting.value = true
+  try {
+    const result = await invoicesAPI.create({
+      ...form,
+      order_ids: props.orderIds,
+      return_url: `${window.location.origin}/payment/result`,
+    })
+    payment.value = result.data
+    emit('created')
+  } catch (error) {
+    app.showError(extractI18nErrorMessage(error, t, 'payment.errors', t('invoicing.requestFailed')))
+  } finally {
+    submitting.value = false
+  }
+}
+
+onMounted(load)
+// Discard late setup responses after closing; requests do not own state in the
+// next dialog instance, even when they complete after that instance has mounted.
+onBeforeUnmount(() => {
+  active = false
+})
+</script>

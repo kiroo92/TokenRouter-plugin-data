@@ -27,6 +27,9 @@ type Buyer struct {
 // CheckoutDraft contains checkout snapshots and inputs for local order
 // persistence.
 type CheckoutDraft struct {
+	// Invoice joins application admission to this draft's fee-order transaction.
+	// A nil value keeps ordinary balance and subscription persistence unchanged.
+	Invoice *InvoiceInput
 	// Order holds the snapshot returned by BuildCheckoutDraft after cloning its
 	// supported mutable values. CreateCheckout stores these values and allocates
 	// the order-owned merchant and recharge identifiers.

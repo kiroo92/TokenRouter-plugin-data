@@ -77,6 +77,12 @@ func providePaymentRuntime(client *dbent.Client, registry *payment.Registry, bal
 	signing, fallbacks := payment.ResolvePaymentResumeSigningKeys(cfg.Payment.ResumeSigningKey, []byte(key))
 	resume := payment.NewPaymentResumeService(signing, fallbacks...)
 	discounts := payment.NewSubscriptionDiscounts(orders)
+	invoices := payment.NewInvoices(orders, func(ctx context.Context, value payment.Invoice) error {
+		return notification.SendInvoiceIssued(ctx, notificationcore.InvoiceIssuedNotice{
+			ID: value.ID, UserID: value.UserID, Email: value.Email,
+			Title: value.Title, Total: value.Total, Locale: value.Locale,
+		})
+	})
 	checkout := payment.NewCheckout(orders, coreConfig, payment.NewVisibleMethodLoadBalancer(balancer, coreConfig), resume, payment.CheckoutRuntime{
 		Discounts: discounts,
 		User: func(ctx context.Context, id int64) (*payment.Buyer, error) {
@@ -115,7 +121,8 @@ func providePaymentRuntime(client *dbent.Client, registry *payment.Registry, bal
 	})
 
 	fulfillment := payment.NewFulfillment(orders, bindings, registry, redeem, subscriptions, payment.FulfillmentRuntime{
-		Audit: audit, Now: time.Now, RebateEnabled: affiliate.IsEnabled,
+		InvoicePaid: orders.ConfirmInvoicePayment,
+		Audit:       audit, Now: time.Now, RebateEnabled: affiliate.IsEnabled,
 		Log: func(level, message string, args ...any) {
 			switch level {
 			case "warn":
@@ -139,7 +146,7 @@ func providePaymentRuntime(client *dbent.Client, registry *payment.Registry, bal
 		},
 	})
 	orderLifecycle := payment.NewOrderLifecycle(fulfillment, resume, func(ctx context.Context) func() { return timing.ObserveDependency(ctx, "payment") })
-	return &payment.Runtime{SubscriptionDiscounts: discounts, Checkout: checkout, OrderQueries: queries, RefundWorkflow: workflow, OrderLifecycle: orderLifecycle, ProviderBindings: bindings}
+	return &payment.Runtime{Invoices: invoices, SubscriptionDiscounts: discounts, Checkout: checkout, OrderQueries: queries, RefundWorkflow: workflow, OrderLifecycle: orderLifecycle, ProviderBindings: bindings}
 }
 
 // newPaymentRefundRights binds the refund's wallet and subscription operations

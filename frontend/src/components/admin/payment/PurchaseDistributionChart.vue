@@ -225,6 +225,7 @@ function displayLabel(item: PurchaseDistributionItem): string {
   // The API uses a technical balance category label; translate that category here so
   // detail rows and chart labels share user-readable text.
   if (item.type === 'balance') return t('payment.admin.payAsYouGo')
+  if (item.type === 'service_fee') return t('invoicing.serviceFee')
   return item.label || t('payment.admin.subscriptionOrder')
 }
 

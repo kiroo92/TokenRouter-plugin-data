@@ -200,8 +200,21 @@
           <button class="btn btn-secondary flex-1" @click="router.push('/purchase')">
             {{ t('payment.result.backToRecharge') }}
           </button>
-          <button class="btn btn-primary flex-1" @click="router.push('/orders')">
-            {{ t('payment.result.viewOrders') }}
+          <button
+            class="btn btn-primary flex-1"
+            @click="
+              router.push(
+                order && 'order_type' in order && order.order_type === 'service_fee'
+                  ? '/orders?invoice=1'
+                  : '/orders',
+              )
+            "
+          >
+            {{
+              order && 'order_type' in order && order.order_type === 'service_fee'
+                ? t('invoicing.records')
+                : t('payment.result.viewOrders')
+            }}
           </button>
         </div>
       </template>
@@ -338,6 +351,8 @@ const isPending = computed(() => {
 
 const statusTitle = computed(() => {
   if (isSuccess.value) {
+    if (order.value && 'order_type' in order.value && order.value.order_type === 'service_fee')
+      return t('invoicing.status.pending')
     return t('payment.result.success')
   }
   if (isPending.value) {

@@ -55,6 +55,7 @@ const (
 	NotificationEmailEventSubscriptionExpiryReminder  = "subscription.expiry_reminder"        // optional subscription reminder
 	NotificationEmailEventBalanceLow                  = "balance.low"                         // optional low-balance notice
 	NotificationEmailEventBalanceRechargeSuccess      = "balance.recharge_success"            // fulfilled balance recharge
+	NotificationEmailEventInvoiceIssued               = "invoice.issued"                      // manually issued payment invoice
 	NotificationEmailEventProviderUpstreamBalanceLow  = "provider.upstream_balance_low"       // upstream wallet balance reminder
 	NotificationEmailEventProviderQuotaAlert          = "provider.quota_alert"                // administrator provider-quota notice
 	NotificationEmailEventContentModerationViolation  = "content_moderation.violation_notice" // content violation notice
@@ -111,6 +112,11 @@ var (
 	// notificationEmailEvents defines listing order, optional-event eligibility,
 	// and placeholder names; public metadata readers copy its slices before returning them.
 	notificationEmailEvents = []NotificationEmailEventInfo{
+		{
+			Event: NotificationEmailEventInvoiceIssued, Label: "Invoice issued",
+			Description: "Sent after an administrator uploads and issues an invoice.", Category: "billing",
+			Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...), "invoice_title", "invoice_amount", "invoice_url", "invoice_id"),
+		},
 		{
 			Event:        NotificationEmailEventAuthVerifyCode,
 			Label:        "Email verification code",
@@ -268,6 +274,7 @@ var (
 			},
 		},
 
+		NotificationEmailEventInvoiceIssued: invoiceIssuedTemplates,
 		NotificationEmailEventAuthVerifyCode: {
 			notificationEmailDefaultLocale: {
 				Subject: "[{{site_name}}] Email verification code",

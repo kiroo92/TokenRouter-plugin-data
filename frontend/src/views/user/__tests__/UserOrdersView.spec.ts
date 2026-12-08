@@ -12,11 +12,16 @@ enableAutoUnmount(afterEach)
 
 // API replacements keep order loading and refund submission observable without
 // contacting a payment provider or changing an account's stored balance.
-const { getMyOrders, getRefundEligibleProviders, requestRefund } = vi.hoisted(() => ({
-  getMyOrders: vi.fn(),
-  getRefundEligibleProviders: vi.fn(),
-  requestRefund: vi.fn(),
-}))
+const { getMyOrders, getRefundEligibleProviders, requestRefund, quoteInvoices } = vi.hoisted(
+  () => ({
+    getMyOrders: vi.fn(),
+    getRefundEligibleProviders: vi.fn(),
+    requestRefund: vi.fn(),
+    quoteInvoices: vi.fn(),
+  }),
+)
+
+vi.mock('@/api/invoices', () => ({ invoicesAPI: { quote: quoteInvoices } }))
 
 vi.mock('@/api/payment', () => ({
   paymentAPI: { getMyOrders, getRefundEligibleProviders, requestRefund },
@@ -73,15 +78,19 @@ function mountView() {
             '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
         },
         OrderTable: {
-          props: ['orders'],
+          props: ['orders', 'selectedOrderIds'],
           template:
-            '<div><div v-for="row in orders" :key="row.id"><slot name="actions" :row="row" /></div></div>',
+            '<div><div v-for="row in orders" :key="row.id"><button :data-testid="`invoice-${row.id}`" @click="$emit(\'toggleInvoice\', row)">select</button><slot name="actions" :row="row" /></div></div>',
         },
         BaseDialog: {
           props: ['show'],
           template: '<div v-if="show" data-testid="dialog"><slot /><slot name="footer" /></div>',
         },
-        Pagination: true,
+        Pagination: {
+          props: ['page'],
+          template:
+            '<button data-testid="next-page" @click="$emit(\'update:page\', page + 1)">next</button>',
+        },
         Select: true,
         Icon: true,
       },
@@ -96,6 +105,9 @@ describe('UserOrdersView refund actions', () => {
       .mockReset()
       .mockResolvedValue({ data: { provider_instance_ids: ['eligible'] } })
     requestRefund.mockReset().mockResolvedValue({ data: {} })
+    quoteInvoices
+      .mockReset()
+      .mockResolvedValue({ data: { count: 1, amount: 152, service_fee: 38, total: 190 } })
   })
 
   // Completed subscriptions share refundable providers with balance orders but cannot use
@@ -159,5 +171,53 @@ describe('UserOrdersView refund actions', () => {
     const order = orderFixture({ order_type: 'subscription', amount: 10, amount_currency: 'USD' })
     expect(page.formatOrderAmount(10, order)).toBe('$10.00')
     expect(page.formatOrderAmount(10, { ...order, amount_currency: undefined })).toBe('¥10.00')
+  })
+
+  // Selecting a purchase on each page must retain both identities for the server quote.
+  // The original page disappearing from visible rows cannot silently remove its invoice selection.
+  it('retains invoice selections when paging to another order page', async () => {
+    getMyOrders
+      .mockResolvedValueOnce({ data: { items: [orderFixture()], total: 40 } })
+      .mockResolvedValueOnce({ data: { items: [orderFixture({ id: 43 })], total: 40 } })
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-testid="invoice-42"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="next-page"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="invoice-43"]').trigger('click')
+    await flushPromises()
+    expect(quoteInvoices).toHaveBeenLastCalledWith([42, 43])
+  })
+
+  // A slow first quote can complete after the applicant adds another purchase.
+  // Only the latest selection may publish its total or enable invoice payment controls.
+  it('ignores a quote that finishes after a newer invoice selection', async () => {
+    getMyOrders.mockResolvedValue({
+      data: { items: [orderFixture(), orderFixture({ id: 43 })], total: 2 },
+    })
+    let first!: (value: unknown) => void
+    let second!: (value: unknown) => void
+    quoteInvoices
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          first = resolve
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          second = resolve
+        }),
+      )
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-testid="invoice-42"]').trigger('click')
+    await wrapper.get('[data-testid="invoice-43"]').trigger('click')
+    second({ data: { count: 2, amount: 608, service_fee: 55, total: 663 } })
+    await flushPromises()
+    first({ data: { count: 1, amount: 152, service_fee: 38, total: 190 } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('663.00')
+    expect(wrapper.text()).not.toContain('190.00')
   })
 })

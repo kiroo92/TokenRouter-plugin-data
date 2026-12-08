@@ -43,8 +43,8 @@ export type PaymentType =
   | 'airwallex'
   | 'epusdt'
 
-// OrderType distinguishes a wallet recharge from a subscription plan purchase.
-export type OrderType = 'balance' | 'subscription'
+// OrderType distinguishes credited purchases from dedicated invoice service payments.
+export type OrderType = 'balance' | 'subscription' | 'service_fee'
 
 /** RechargeBonusTier describes a threshold in payment currency and its benefit percentage. */
 export interface RechargeBonusTier {
@@ -145,6 +145,8 @@ export interface CheckoutInfoResponse {
 
 // PaymentOrder records a purchase, its provider payment identifiers, and refund state.
 export interface PaymentOrder {
+  pay_url?: string // Owned hosted payment continuation URL.
+  qr_code?: string // Owned scannable checkout payment payload.
   id: number // Record numeric identifier.
   user_id: number // Owning account identifier.
   amount: number // Purchased resource face amount.

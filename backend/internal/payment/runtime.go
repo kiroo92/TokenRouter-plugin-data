@@ -6,10 +6,12 @@ package payment
 // through one runtime value. Embedded service pointers expose checkout, order
 // reads, refunds, recovery, and provider resolution, while resume lookup
 // returns the lifecycle's shared signer. Subscription code administration
-// shares the order store used to reserve discounted purchases.
+// shares the order store used to reserve discounted purchases. Manual invoice
+// applications share checkout storage and expose authenticated document delivery.
 
 // Runtime holds the payment use cases assembled by the application.
 type Runtime struct {
+	*Invoices // manual invoice applications and protected document delivery
 	// Checkout, OrderQueries, RefundWorkflow, OrderLifecycle, and
 	// ProviderBindings refer to application-assembled instances. Their embedded
 	// methods share the order stores and provider bindings selected by that

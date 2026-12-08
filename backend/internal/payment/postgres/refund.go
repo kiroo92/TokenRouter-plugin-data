@@ -190,6 +190,8 @@ func lockedRefundOrder(ctx context.Context, client *dbent.Client, id int64) (*db
 // status or timestamp returns conflict before the update. The lock remains
 // with the caller's transaction while entitlement changes and mandatory
 // recovery records are written.
+// Source purchases claimed by an active invoice application reject refund
+// admission under the same lock, requiring invoice review before any gateway call.
 func claimRefund(ctx context.Context, client *dbent.Client, o *payment.Order, status string) error {
 	current, err := lockedRefundOrder(ctx, client, o.ID)
 	if err != nil {
@@ -197,6 +199,11 @@ func claimRefund(ctx context.Context, client *dbent.Client, o *payment.Order, st
 	}
 	if current.Status != o.Status || !current.UpdatedAt.Equal(o.UpdatedAt) {
 		return refundConflict()
+	}
+	// A completed purchase claimed for invoicing cannot enter a refund concurrently;
+	// retain this row lock while checking its invoice claim before changing state.
+	if err := guardInvoiceRefund(ctx, client, o.ID); err != nil {
+		return err
 	}
 	_, err = client.PaymentOrder.UpdateOneID(o.ID).SetStatus(status).Save(ctx)
 	return err
@@ -736,9 +743,32 @@ func (s *RefundStore) AppendObservation(ctx context.Context, id int64, action, o
 // RequestRefund conditionally marks the addressed user's completed balance
 // order refund-requested and stores its request metadata. It returns the
 // affected count for caller race handling; eligibility and amount validation
-// occur before this write.
+// occur before this write. Its transaction locks the source order while checking
+// active invoice applications, so concurrent invoice admission cannot be bypassed
+// by the buyer's earlier eligibility read. Commit publishes only the guarded
+// refund request; rejected invoice claims leave the completed purchase unchanged.
 func (s *RefundStore) RequestRefund(ctx context.Context, id, userID int64, amount float64, reason string, now time.Time, by string) (int, error) {
-	return s.client.PaymentOrder.Update().Where(paymentorder.IDEQ(id), paymentorder.UserIDEQ(userID), paymentorder.StatusEQ(payment.OrderStatusCompleted), paymentorder.OrderTypeEQ(payment.OrderTypeBalance)).SetStatus(payment.OrderStatusRefundRequested).SetRefundRequestedAt(now).SetRefundRequestReason(reason).SetRefundRequestedBy(by).SetRefundAmount(amount).Save(ctx)
+	tx, err := s.client.Tx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	// Serialize buyer refund requests with invoice admission using the source order
+	// lock; rollback preserves the completed purchase when invoice protection rejects it.
+	defer func() { _ = tx.Rollback() }()
+	if _, err := lockedRefundOrder(ctx, tx.Client(), id); err != nil {
+		return 0, err
+	}
+	if err := guardInvoiceRefund(ctx, tx.Client(), id); err != nil {
+		return 0, err
+	}
+	n, err := tx.PaymentOrder.Update().Where(paymentorder.IDEQ(id), paymentorder.UserIDEQ(userID), paymentorder.StatusEQ(payment.OrderStatusCompleted), paymentorder.OrderTypeEQ(payment.OrderTypeBalance)).SetStatus(payment.OrderStatusRefundRequested).SetRefundRequestedAt(now).SetRefundRequestReason(reason).SetRefundRequestedBy(by).SetRefundAmount(amount).Save(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // matchPendingRefundIdentity compares the latest pending action's local

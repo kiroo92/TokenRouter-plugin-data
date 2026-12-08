@@ -493,14 +493,17 @@ func (s *Fulfillment) ToPaid(ctx context.Context, o *Order, tradeNo string, paid
 	return fmt.Errorf("payment order %d status kept changing while recording success", o.ID)
 }
 
-// ExecuteFulfillment reads the numeric order and delegates subscription
-// fulfillment only for subscription order type. Other types use balance
-// fulfillment; initial read errors retain context, and the selected executor
+// ExecuteFulfillment reads the numeric order and selects service, subscription,
+// or balance fulfillment. Service payments enter manual invoice handling without
+// wallet grants. Initial read errors retain context, and the selected executor
 // rereads current state before claiming.
 func (s *Fulfillment) ExecuteFulfillment(ctx context.Context, oid int64) error {
 	o, err := s.store.Order(ctx, oid)
 	if err != nil {
 		return fmt.Errorf("get order: %w", err)
+	}
+	if o.OrderType == OrderTypeServiceFee {
+		return s.ExecuteInvoiceServiceFulfillment(ctx, oid)
 	}
 	if o.OrderType == OrderTypeSubscription {
 		return s.ExecuteSubscriptionFulfillment(ctx, oid)

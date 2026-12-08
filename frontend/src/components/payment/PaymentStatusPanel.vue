@@ -15,9 +15,11 @@
       </div>
       <p class="mt-4 text-lg font-semibold text-gray-900 dark:text-white">
         {{
-          props.orderType === 'subscription'
-            ? t('payment.result.subscriptionSuccess')
-            : t('payment.result.success')
+          props.orderType === 'service_fee'
+            ? t('invoicing.status.pending')
+            : props.orderType === 'subscription'
+              ? t('payment.result.subscriptionSuccess')
+              : t('payment.result.success')
         }}
       </p>
       <dl

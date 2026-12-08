@@ -802,6 +802,24 @@ export default {
       INVALID_AMOUNT: 'Invalid amount.',
       INVALID_CHECKOUT_ORDER_TYPE: 'Invalid checkout order type.',
       INVALID_SUBSCRIPTION_DISCOUNT: 'Enter a valid code, payable percentage and usage limits.',
+      INVOICE_AMOUNT: 'Invalid invoice amount. Select the orders again.',
+      INVOICE_ORDERS: 'Select between 1 and 200 unique eligible orders belonging to your account.',
+      INVOICE_INELIGIBLE:
+        'Invoices require completed CNY orders without refunds or refund requests.',
+      INVOICE_DUPLICATE:
+        'An order already belongs to an invoice application. Check invoice requests.',
+      INVOICE_DETAILS: 'Enter a valid tax number, company title and invoice email.',
+      INVOICE_CURRENCY: 'Invoicing service charges require a CNY payment method.',
+      INVOICE_CHANGED: 'Invoice totals changed. Refresh and request a new quote.',
+      INVOICE_FILE: 'Upload a valid invoice document no larger than 10 MB.',
+      INVOICE_NOT_FOUND: 'The invoice is not issued or you cannot access it.',
+      INVOICE_STATUS:
+        'The current invoice or payment state does not allow this action. Refresh the records.',
+      INVOICE_EMAIL_STATUS: 'The email is already sent or being delivered.',
+      INVOICE_REFUND_LOCKED:
+        'This order has an invoice application. Contact an administrator before refunding.',
+      INVOICE_SERVICE_REFUND:
+        'An administrator must review the invoice before refunding its service charge.',
       SUBSCRIPTION_DISCOUNT_INVALID: 'This code does not exist, is disabled or has expired.',
       SUBSCRIPTION_DISCOUNT_PLAN: 'This code does not apply to the selected subscription.',
       SUBSCRIPTION_DISCOUNT_EXHAUSTED: 'All uses are consumed or reserved by pending orders.',

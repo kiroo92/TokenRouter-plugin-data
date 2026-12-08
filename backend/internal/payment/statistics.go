@@ -173,6 +173,7 @@ func StatsComputeReasoningPointPurchaseUnitPrice(st *DashboardStats, orders []*O
 // StatsPaymentDashboardReasoningPointPurchase returns paid principal, purchased
 // balance units, and eligibility for a nonnil order. Nonpositive principal or
 // units exclude the observation; subscriptions require positive monthly quota.
+// Invoice service payments do not purchase units and are excluded entirely.
 //
 // Principal uses PayAmount minus FeeAmount in the channel currency for every
 // order type. A subscription's Amount can be its unconverted plan price, so
@@ -180,6 +181,9 @@ func StatsComputeReasoningPointPurchaseUnitPrice(st *DashboardStats, orders []*O
 // Balance purchases use credited Amount as their unit quantity, including any
 // configured recharge multiplier.
 func StatsPaymentDashboardReasoningPointPurchase(o *Order) (principal float64, points float64, ok bool) {
+	if o.OrderType == OrderTypeServiceFee {
+		return 0, 0, false
+	}
 	principal = o.PayAmount - o.FeeAmount
 	if principal <= 0 {
 		return 0, 0, false
@@ -338,7 +342,8 @@ func StatsBuildPurchaseDistribution(orders []*Order, planNames map[int64]string)
 }
 
 // StatsPurchaseDistributionKey returns a grouping key and label record for a
-// nonnil order. Balance-like types share the balance key, while subscriptions
+// nonnil order. Invoice services retain their separate category. Other
+// balance-like types share the balance key, while subscriptions
 // prefer a nonempty current plan name, then snapshot name, decimal plan label
 // and generic subscription label.
 //
@@ -347,6 +352,9 @@ func StatsBuildPurchaseDistribution(orders []*Order, planNames map[int64]string)
 // an ID, the chosen label determines grouping. The display fallback therefore
 // remains distinct from identity for plan-bound purchases.
 func StatsPurchaseDistributionKey(o *Order, planNames map[int64]string) (string, *PurchaseDistributionStat) {
+	if o.OrderType == OrderTypeServiceFee {
+		return OrderTypeServiceFee, &PurchaseDistributionStat{Type: OrderTypeServiceFee, Label: "服务费"}
+	}
 	if o.OrderType != OrderTypeSubscription {
 		return OrderTypeBalance, &PurchaseDistributionStat{Type: OrderTypeBalance, Label: OrderTypeBalance}
 	}

@@ -105,6 +105,9 @@ func (s *RefundWorkflow) PrepareRefund(ctx context.Context, oid int64, amt float
 	if err != nil {
 		return nil, nil, infraerrors.NotFound("NOT_FOUND", "order not found")
 	}
+	if o.OrderType == OrderTypeServiceFee {
+		return nil, nil, infraerrors.BadRequest("INVOICE_SERVICE_REFUND", "invoice service fees require manual invoice review before refund")
+	}
 	if o.Status == OrderStatusRefundPending || o.Status == OrderStatusRefunding {
 		return nil, nil, RefundRecoveryRequired("a refund already awaits confirmation")
 	}
