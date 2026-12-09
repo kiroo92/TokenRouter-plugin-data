@@ -6,7 +6,7 @@ MIT license independently of the gateway.
 
 ## Persistent data in this distribution
 
-The `kiroo92/TokenRouter-plugin-data` distribution publishes Go SDK v0.4.0 with
+The `kiroo92/TokenRouter-plugin-data` distribution publishes Go SDK v0.4.1 with
 `sdk.Env.DataDir`. Its host v0.7.3 creates a persistent directory for each plugin
 ID. Ordinary uninstall retains that directory; explicit data purge removes it.
 `Env.StateDir` remains disposable cache storage.
@@ -33,7 +33,7 @@ project, select this distribution with a versioned replacement:
 
 ```sh
 go mod edit -require=github.com/TokenFlux/TokenRouter/plugin-sdk/go@v0.2.1
-go mod edit -replace=github.com/TokenFlux/TokenRouter/plugin-sdk/go=github.com/kiroo92/TokenRouter-plugin-data/plugin-sdk/go@v0.4.0
+go mod edit -replace=github.com/TokenFlux/TokenRouter/plugin-sdk/go=github.com/kiroo92/TokenRouter-plugin-data/plugin-sdk/go@v0.4.1
 go mod edit -tool=github.com/TokenFlux/TokenRouter/plugin-sdk/go/cmd/trplugin
 go mod tidy
 go test ./...
@@ -41,7 +41,7 @@ go build ./cmd/plugin
 ```
 
 Keep imports under `github.com/TokenFlux/TokenRouter/plugin-sdk/go`. Commit both
-`go.mod` and `go.sum`. This replacement selects SDK v0.4.0 from the personal
+`go.mod` and `go.sum`. This replacement selects SDK v0.4.1 from the personal
 repository; it does not publish a version in the TokenFlux module namespace.
 
 The official template's Makefile runs `trplugin` with an explicit older version.

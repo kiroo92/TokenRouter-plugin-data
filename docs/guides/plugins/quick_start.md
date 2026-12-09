@@ -6,7 +6,7 @@
 
 工具链以模板仓库的版本文件为准，模板仓库的依赖版本独立维护。官方 Go SDK 当前为 v0.2.1，Web SDK 为 `@tokenflux/tokenrouter-plugin-sdk@0.3.0`。源码联调可以在临时副本中使用本地 Go replace 与 Web SDK 链接，发布前恢复已发布依赖并生成锁文件。
 
-使用本分发的持久目录时，按 [Go SDK 接入说明](../../../plugin-sdk/go/README.md#use-the-published-module)将模块替换为 `kiroo92/TokenRouter-plugin-data` 发布的 v0.3.0，并修改模板的 `TRPLUGIN` 命令，使打包工具也使用同一依赖。将 manifest 的 `minHostVersion` 设为 `0.7.3`，在 Init 中检查 `env.DataDir` 非空；官方模板原有的 SDK 依赖不含此字段。Web SDK 无需随之换包。
+使用本分发的持久目录时，按 [Go SDK 接入说明](../../../plugin-sdk/go/README.md#use-the-published-module)将模块替换为 `kiroo92/TokenRouter-plugin-data` 发布的 v0.4.1，并修改模板的 `TRPLUGIN` 命令，使打包工具也使用同一依赖。将 manifest 的 `minHostVersion` 设为 `0.7.3`，在 Init 中检查 `env.DataDir` 非空；官方模板原有的 SDK 依赖不含此字段。Web SDK 无需随之换包。
 
 从 Web SDK 0.1.0 升级时，检查定义了本地 keyframes 的样式：动画名称必须是可静态确定的字面量。使用 `animation-name: fade; animation-duration: var(--duration)` 可以保留动态时长；由变量决定名称的写法会使构建失败。
 
