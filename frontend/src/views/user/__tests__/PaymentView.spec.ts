@@ -1553,21 +1553,172 @@ describe('PaymentView credit amount validation', () => {
   })
 })
 
+describe('PaymentView multi-currency base pricing and Infini USD settlement', () => {
+  // When a CNY-base site enables Infini USD without configuring a USD exchange rate, Infini
+  // appears disabled with a missing-rate hint. CNY methods remain selectable so domestic
+  // payments continue operating normally.
+  it('disables foreign-currency methods when exchange rates are missing', async () => {
+    routeState.path = '/purchase'
+    routeState.query = {}
+    getCheckoutInfo.mockReset().mockResolvedValue(
+      checkoutInfoFixture({
+        base_currency: 'CNY',
+        exchange_rates: {},
+        methods: {
+          alipay: {
+            daily_limit: 0,
+            daily_used: 0,
+            daily_remaining: 0,
+            single_min: 0,
+            single_max: 0,
+            fee_fixed: 0,
+            fee_rate: 0,
+            currency: 'CNY',
+            available: true,
+          },
+          infini: {
+            daily_limit: 0,
+            daily_used: 0,
+            daily_remaining: 0,
+            single_min: 0,
+            single_max: 0,
+            fee_fixed: 0,
+            fee_rate: 0,
+            currency: 'USD',
+            available: true,
+          },
+        },
+      }),
+    )
+
+    const wrapper = shallowMount(PaymentView, {
+      global: {
+        stubs: {
+          MotionTransition: motionTransitionStub,
+          AppLayout: { template: '<div><slot /></div>' },
+          PaymentMethodSelector: false,
+          Teleport: true,
+          Transition: false,
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(translate).toHaveBeenCalledWith('payment.exchangeRateMissing', { currency: 'USD' })
+    const buttons = wrapper.findAll('[data-testid="payment-method-grid"] button')
+    expect(buttons).toHaveLength(2)
+    const infiniBtn = buttons.find((btn) => btn.text().includes('payment.methods.infini'))!
+    expect(infiniBtn.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  // With 1 USD = 7.25 CNY configured, a 99 CNY subscription paid via Infini USD displays both
+  // the CNY plan principal and the converted $13.66 USD settlement base. Channel limits are
+  // checked against the converted USD gateway charge rather than the 99 CNY plan figure.
+  it('converts CNY subscription and balance amounts into Infini USD settlement charges', async () => {
+    const subWrapper = await mountSubscriptionConfirm({
+      checkout: {
+        base_currency: 'CNY',
+        exchange_rates: { USD: 7.25 },
+        methods: {
+          infini: {
+            daily_limit: 0,
+            daily_used: 0,
+            daily_remaining: 0,
+            single_min: 10,
+            single_max: 50,
+            fee_fixed: 0.3,
+            fee_rate: 2.9,
+            currency: 'USD',
+            available: true,
+          },
+        },
+      },
+      plan: {
+        price: 99,
+        currency: 'CNY',
+      },
+    })
+
+    // Note mountSubscriptionConfirm merges wxpay by default; switch to infini explicitly.
+    ;(subWrapper.vm as unknown as { selectedMethod: string }).selectedMethod = 'infini'
+    await flushPromises()
+
+    const summaryText = subWrapper.get('[data-testid="checkout-summary"]').text()
+    expect(summaryText).toContain(formatPaymentAmount(99, 'CNY'))
+    expect(summaryText).toContain(formatPaymentAmount(13.66, 'USD'))
+    expect(summaryText).toContain(formatPaymentAmount(14.36, 'USD'))
+    const submitBtn = subWrapper.get('[data-testid="checkout-summary"] button')
+    expect(submitBtn.attributes('disabled')).toBeUndefined()
+    subWrapper.unmount()
+  })
+
+  // When a zero-decimal JPY site converts a $1.00 USD single_min at 1 USD = 75.4 JPY,
+  // midpoint rounding to 75 JPY would convert back to $0.99 USD. Stepping upward to 76 JPY
+  // guarantees the advertised minimum recharge amount satisfies the USD gateway floor.
+  it('rounds converted foreign single_min upward so advertised minimums stay payable', async () => {
+    routeState.path = '/purchase'
+    routeState.query = {}
+    getCheckoutInfo.mockReset().mockResolvedValue(
+      checkoutInfoFixture({
+        base_currency: 'JPY',
+        exchange_rates: { USD: 75.4 },
+        min_amount: 0,
+        methods: {
+          infini: {
+            daily_limit: 0,
+            daily_used: 0,
+            daily_remaining: 0,
+            single_min: 1,
+            single_max: 0,
+            fee_fixed: 0,
+            fee_rate: 0,
+            currency: 'USD',
+            available: true,
+          },
+        },
+      }),
+    )
+
+    const wrapper = shallowMount(PaymentView, {
+      global: {
+        stubs: {
+          MotionTransition: motionTransitionStub,
+          AppLayout: { template: '<div><slot /></div>' },
+          AmountInput: false,
+          Teleport: true,
+          Transition: false,
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.get('#payment-custom-amount').attributes('placeholder')).toBe('≥ 76')
+    wrapper.unmount()
+  })
+})
+
 describe('PaymentView recharge campaign', () => {
   // The mounted page combines a custom tier, account multiplier and channel fee.
-  // Submission must retain original principal while previewing the discounted charge and free credit.
-  it('previews a discount before fees and submits original principal', async () => {
+  // CNY and USD pricing keep the original principal while previewing a discounted
+  // CNY settlement charge and free credit, so conversion cannot erase the campaign.
+  it.each([
+    { base: 'CNY', payable: 36.7 },
+    { base: 'USD', payable: 259.83 },
+  ])('previews a discount before FX and fees for $base principal', async ({ base, payable }) => {
     routeState.path = '/purchase'
     routeState.query = {}
     createOrder.mockReset().mockRejectedValue(new Error('fixture stops before payment'))
     const method = checkoutInfoFixture().data.methods.wxpay
     getCheckoutInfo.mockResolvedValue(
       checkoutInfoFixture({
+        base_currency: base,
+        exchange_rates: base === 'USD' ? { CNY: 1 / 7.25 } : {},
         balance_recharge_multiplier: 2,
         recharge_bonus_mode: 'discount',
         recharge_bonus_tiers: [{ min_amount: 37, bonus_percent: 12.5 }],
         recharge_bonus_notice: '**Offer**<script>alert(1)</script>',
-        methods: { wxpay: { ...method, fee_fixed: 1, fee_rate: 2 } },
+        methods: { wxpay: { ...method, currency: 'CNY', fee_fixed: 1, fee_rate: 2 } },
       }),
     )
     const wrapper = shallowMount(PaymentView, {
@@ -1590,7 +1741,7 @@ describe('PaymentView recharge campaign', () => {
     const pay = wrapper
       .findAll('button')
       .find((button) => button.text().includes('payment.createOrder'))!
-    expect(wrapper.text()).toContain(formatPaymentAmount(36.7, 'CNY'))
+    expect(wrapper.text()).toContain(formatPaymentAmount(payable, 'CNY'))
     await pay.trigger('click')
     await flushPromises()
     expect(createOrder).toHaveBeenCalledWith(

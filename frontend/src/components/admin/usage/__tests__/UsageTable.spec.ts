@@ -24,6 +24,7 @@ vi.mock('@/composables/useBalanceDisplay', () => ({
     usdUnitSymbol: '$',
     formatBalanceAmount: (value: number | null | undefined) => `$${(value ?? 0).toFixed(6)}`,
     formatUsdAmount: (value: number | null | undefined) => `$${(value ?? 0).toFixed(6)}`,
+    prefixBalanceSymbol: (amountText: string) => `$${amountText}`,
   }),
 }))
 
@@ -53,7 +54,6 @@ const messages: Record<string, string> = {
   'usage.serviceTier': 'Service tier',
   'usage.serviceTierPriority': 'Fast',
   'usage.serviceTierUltrafast': 'Ultrafast',
-  'usage.serviceTierFlex': 'Flex',
   'usage.serviceTierStandard': 'Standard',
   'usage.rate': 'Rate',
   'usage.providerMultiplier': 'Provider rate',
@@ -92,6 +92,31 @@ const messages: Record<string, string> = {
   'common.copied': 'Copied',
   'requests.copy': 'Copy request ID',
   'requests.copied': 'Request ID copied',
+  'admin.usage.cacheWriteAnomalyBadge': 'Anomaly',
+  'admin.usage.cacheWriteAnomalyLabel': 'Cache Write Anomaly',
+  'admin.usage.cacheWriteAnomalyKindPartial': 'Partial split',
+  'admin.usage.cacheWriteAnomalyKindExceeds': 'Exceeds total',
+  'admin.usage.cacheWriteAnomalyKindMissingTotal': 'Missing total',
+  'admin.usage.cacheWriteAnomalyRawTotal': 'Reported total',
+  'admin.usage.cacheWriteAnomalyRawSplit': 'Reported {short} / {long}',
+  'admin.usage.cacheWriteAnomalyPartial': 'Partial breakdown (raw {raw})',
+  'admin.usage.cacheWriteAnomalyMissingTotal': 'Missing total (raw {raw})',
+  'admin.usage.cacheWriteAnomalyExceeds': 'Exceeds total (raw {raw})',
+  'requests.protocolConversion.title': 'Protocol conversion',
+  'requests.protocolConversion.mode': 'Mode',
+  'requests.protocolConversion.clientProtocol': 'Client protocol',
+  'requests.protocolConversion.upstreamProtocol': 'Upstream protocol',
+  'requests.protocolConversion.dialect': 'Dialect',
+  'requests.protocolConversion.replayScheme': 'Replay scheme',
+  'requests.protocolConversion.losses': 'Information losses',
+  'requests.protocolConversion.lossless': 'No information loss',
+  'requests.protocolConversion.modes.ir_converted': 'IR converted',
+  'requests.protocolConversion.modes.tool_adapted': 'Tool adapted',
+  'requests.protocolConversion.modes.native_replay': 'Envelope replay',
+  'requests.protocolConversion.protocols.anthropic_messages': 'Anthropic Messages',
+  'requests.protocolConversion.protocols.gemini_generate_content': 'Gemini GenerateContent',
+  'requests.protocolConversion.lossKinds.cache_mark_dropped': 'Cache breakpoint dropped',
+  'requests.protocolConversion.lossKinds.replay_token_dropped': 'Replay token dropped',
 }
 
 vi.mock('vue-i18n', async () => {
@@ -99,7 +124,15 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => messages[key] ?? key,
+      t: (key: string, params?: Record<string, string>) => {
+        let rendered = messages[key] ?? key
+        if (params) {
+          for (const [k, v] of Object.entries(params)) {
+            rendered = rendered.replace(`{${k}}`, v)
+          }
+        }
+        return rendered
+      },
     }),
   }
 })
@@ -114,6 +147,7 @@ const DataTableStub = {
     <div>
       <div v-for="row in data" :key="row.request_id">
         <slot name="cell-model" :row="row" :value="row.model" />
+        <slot name="cell-endpoint" :row="row" />
         <slot name="cell-billing_mode" :row="row" />
         <slot name="cell-tokens" :row="row" />
         <slot name="cell-cost" :row="row" />
@@ -343,6 +377,13 @@ describe('admin UsageTable detailed timing tooltip', () => {
             ...baseImageRow,
             detailed_timing: {
               request_content_length: 8360000,
+              request_raw_bytes: 2097152,
+              request_decoded_bytes: 8360000,
+              request_compressed: 1,
+              upstream_request_bytes: 8388608,
+              request_body_decode_ms: 5,
+              bootstrap_ms: 14,
+              provider_prepare_ms: 21,
               provider_slot_acquired_ms: 120,
               upstream_got_conn_ms: 200,
               upstream_get_conn_ms: 180,
@@ -368,7 +409,14 @@ describe('admin UsageTable detailed timing tooltip', () => {
     await nextTick()
 
     expect(wrapper.text()).toContain('requests.timingNames.provider_slot_acquired_ms')
+    expect(wrapper.text()).toContain('2.00MB')
     expect(wrapper.text()).toContain('7.97MB')
+    expect(wrapper.text()).toContain('8.00MB')
+    expect(wrapper.text()).toContain('requests.timing.compressedYes')
+    expect(wrapper.text()).toContain('requests.timing.preprocessSteps')
+    expect(wrapper.text()).toContain('requests.timing.afterSlot')
+    expect(wrapper.text()).toContain('requests.timingNames.bootstrap_ms')
+    expect(wrapper.text()).toContain('requests.timingNames.provider_prepare_ms')
     expect(wrapper.text()).toContain('120ms')
     expect(wrapper.text()).toContain('requests.timingNames.upstream_first_event_ms')
     expect(wrapper.text()).toContain('1.02s')
@@ -1022,6 +1070,7 @@ const DataTableStubWithUser = {
       <div v-for="row in data" :key="row.request_id">
         <slot name="cell-user" :row="row" />
         <slot name="cell-model" :row="row" :value="row.model" />
+        <slot name="cell-endpoint" :row="row" />
         <slot name="cell-billing_mode" :row="row" />
         <slot name="cell-tokens" :row="row" />
         <slot name="cell-cost" :row="row" />
@@ -1188,4 +1237,278 @@ describe('admin UsageTable deleted-user badge', () => {
     expect(wrapper.text()).not.toContain('Deleted')
     expect(wrapper.text()).toContain('a***e')
   })
+})
+
+// Reported cache-write counts cover untagged models, partial splits, and overreported buckets
+// across Claude and OpenAI families. Every positive cache-write bucket renders a concrete TTL
+// tag without exposing untagged token counts.
+it.each([
+  { ttl: [['5m', '687']], counts: { cache_creation_5m_tokens: 687 }, total: 687 },
+  { ttl: [['1h', '687']], counts: { cache_creation_1h_tokens: 687 }, total: 687 },
+  {
+    ttl: [
+      ['5m', '80'],
+      ['1h', '20'],
+    ],
+    counts: { cache_creation_5m_tokens: 80, cache_creation_1h_tokens: 20 },
+    total: 100,
+  },
+  {
+    ttl: [
+      ['30m', '100'],
+      ['12h', '200'],
+    ],
+    counts: { cache_creation_30m_tokens: 100, cache_creation_12h_tokens: 200 },
+    total: 300,
+  },
+  {
+    ttl: [['12h', '200']],
+    counts: { cache_creation_30m_tokens: 0, cache_creation_12h_tokens: 200 },
+    total: 200,
+  },
+  {
+    ttl: [
+      ['5m', '80'],
+      ['1h', '20'],
+    ],
+    counts: { cache_creation_1h_tokens: 20 },
+    total: 100,
+  },
+  { ttl: [['30m', '100']], counts: {}, total: 100 },
+  {
+    ttl: [['5m', '100']],
+    counts: { model: 'claude-sonnet-4-6' },
+    total: 100,
+  },
+  {
+    ttl: [['5m', '100']],
+    counts: { cache_creation_5m_tokens: 120 },
+    total: 100,
+  },
+  { ttl: [], counts: {}, total: 0 },
+])(
+  'shows a concrete billed write lifetime for each positive bucket %#',
+  ({ total, counts, ttl }) => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          {
+            ...baseImageRow,
+            billing_mode: 'token',
+            image_count: 0,
+            cache_creation_tokens: total,
+            ...counts,
+          },
+        ],
+        columns: [{ key: 'tokens', label: 'Tokens' }],
+        loading: false,
+      },
+      global: {
+        stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true },
+      },
+    })
+
+    const written = wrapper.findAll('[data-testid="cache-write-bucket"]')
+    expect(
+      written.map((bucket) => {
+        const tag = bucket.find('[data-cache-write-ttl]')
+        return [tag.exists() ? tag.text() : 'unknown', bucket.get('span').text()]
+      }),
+    ).toEqual(ttl)
+    wrapper.unmount()
+  },
+)
+
+// An administrator usage row carries cache_write_anomaly metadata while an ordinary row omits
+// that field. Rendering exposes the anomaly badge and raw upstream detail tooltip only when
+// cache_write_anomaly is present.
+it('renders administrator cache-write anomaly badges and raw upstream tooltip details', async () => {
+  const wrapper = mount(UsageTable, {
+    props: {
+      data: [
+        {
+          ...baseImageRow,
+          request_id: 'req-anomaly',
+          model: 'claude-sonnet-4-6',
+          billing_mode: 'token',
+          image_count: 0,
+          cache_creation_tokens: 311,
+          cache_creation_5m_tokens: 311,
+          cache_creation_1h_tokens: 0,
+          cache_write_anomaly: {
+            kind: 'partial_breakdown' as const,
+            reported_total: 311,
+            reported_5m: 211,
+            reported_1h: 0,
+          },
+        },
+      ],
+      columns: [{ key: 'tokens', label: 'Tokens' }],
+      loading: false,
+    },
+    global: {
+      stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true },
+    },
+  })
+
+  const badge = wrapper.get('[data-testid="cache-write-anomaly-badge"]')
+  expect(badge.text()).toBe('Anomaly')
+  expect(badge.attributes('title')).toBe('Partial breakdown (raw total:311, 5m:211, 1h:0)')
+
+  await wrapper.find('.group.relative').trigger('mouseenter')
+  await nextTick()
+
+  const detail = wrapper.get('[data-testid="cache-write-anomaly-detail"]')
+  expect(detail.text()).toContain('Cache Write Anomaly')
+  expect(detail.text()).toContain('Partial split')
+  expect(detail.text()).toContain('Reported total')
+  expect(detail.text()).toContain('311')
+  expect(detail.text()).toContain('Reported 5m / 1h')
+  expect(detail.text()).toContain('211 / 0')
+
+  await wrapper.setProps({
+    data: [
+      {
+        ...baseImageRow,
+        request_id: 'req-openai-anomaly',
+        model: 'gpt-6.2-sol',
+        billing_mode: 'token',
+        image_count: 0,
+        cache_creation_tokens: 12000,
+        cache_creation_30m_tokens: 9000,
+        cache_creation_12h_tokens: 3000,
+        cache_write_anomaly: {
+          kind: 'partial_breakdown' as const,
+          reported_total: 12000,
+          reported_30m: 6000,
+          reported_12h: 3000,
+        },
+      },
+    ],
+  })
+  await wrapper.find('.group.relative').trigger('mouseenter')
+  await nextTick()
+  const openaiDetail = wrapper.get('[data-testid="cache-write-anomaly-detail"]')
+  expect(openaiDetail.text()).toContain('Reported 30m / 12h')
+  expect(openaiDetail.text()).toContain('6,000 / 3,000')
+
+  await wrapper.setProps({
+    data: [
+      {
+        ...baseImageRow,
+        request_id: 'req-normal',
+        model: 'claude-sonnet-4-6',
+        billing_mode: 'token',
+        image_count: 0,
+        cache_creation_tokens: 311,
+        cache_creation_5m_tokens: 311,
+        cache_creation_1h_tokens: 0,
+      },
+    ],
+  })
+  expect(wrapper.find('[data-testid="cache-write-anomaly-badge"]').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+// UsageTable is shared by user and administrator pages. Protocol conversion
+// info buttons and floating details must remain hidden by default and render
+// only when showProtocolConversion is enabled on rows with conversion metadata,
+// while endpoint containers override td nowrap so long upstream paths wrap.
+it('renders protocol conversion info button, wrapping endpoint cell, and floating details only when enabled', async () => {
+  const convertedRow = {
+    ...baseImageRow,
+    request_id: 'req-conv-admin',
+    model: 'claude-sonnet-4-6',
+    billing_mode: 'token',
+    image_count: 0,
+    inbound_endpoint: '/v1/messages',
+    upstream_endpoint: '/v1beta/models/gemini-2.5-pro:streamGenerateContent',
+    protocol_conversion: {
+      mode: 'ir_converted' as const,
+      client_protocol: 'anthropic_messages',
+      upstream_protocol: 'gemini_generate_content',
+      dialect: 'gemini',
+      replay_scheme: 'gemini',
+      loss_counts: {
+        replay_token_dropped: 1,
+        cache_mark_dropped: 2,
+      },
+    },
+  }
+
+  const userWrapper = mount(UsageTable, {
+    props: {
+      data: [convertedRow],
+      columns: [{ key: 'endpoint', label: 'Endpoint' }],
+      loading: false,
+      showUpstreamEndpoint: false,
+    },
+    global: {
+      stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true },
+    },
+  })
+  expect(userWrapper.find('[data-testid="protocol-conversion-info-button"]').exists()).toBe(false)
+  expect(userWrapper.find('[data-testid="protocol-conversion-tooltip"]').exists()).toBe(false)
+  userWrapper.unmount()
+
+  const adminWrapper = mount(UsageTable, {
+    props: {
+      data: [
+        convertedRow,
+        {
+          ...convertedRow,
+          id: 991,
+          request_id: 'req-other',
+          protocol_conversion: { ...convertedRow.protocol_conversion, dialect: 'other-dialect' },
+        },
+      ],
+      columns: [{ key: 'endpoint', label: 'Endpoint' }],
+      loading: false,
+      showUpstreamEndpoint: true,
+      showProtocolConversion: true,
+    },
+    global: {
+      stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true },
+    },
+  })
+
+  const [infoButton, otherButton] = adminWrapper.findAll(
+    '[data-testid="protocol-conversion-info-button"]',
+  )
+  expect(infoButton.attributes('title')).toBe('Protocol conversion')
+  expect(infoButton.attributes('aria-label')).toBe('Protocol conversion')
+  expect(infoButton.element.parentElement?.classList.contains('whitespace-normal')).toBe(true)
+
+  await infoButton.trigger('click')
+  await nextTick()
+  await nextMotionFrame()
+
+  const tooltip = adminWrapper.get('[data-testid="protocol-conversion-tooltip"]')
+  expect(tooltip.text()).toContain('Protocol conversion')
+  expect(tooltip.text()).toContain('IR converted')
+  expect(tooltip.text()).toContain('Anthropic Messages')
+  expect(tooltip.text()).toContain('Gemini GenerateContent')
+  expect(tooltip.text()).toContain('gemini')
+  expect(tooltip.text()).toContain('Cache breakpoint dropped')
+  expect(tooltip.text()).toContain('×2')
+  expect(tooltip.text()).toContain('Replay token dropped')
+  expect(tooltip.text()).toContain('×1')
+
+  // Pointer exit leaves a click-pinned tooltip open until the info button is clicked again.
+  await infoButton.trigger('mouseleave')
+  expect(adminWrapper.find('[data-testid="protocol-conversion-tooltip"]').exists()).toBe(true)
+
+  await otherButton.trigger('mouseenter')
+  await nextTick()
+  expect(tooltip.text()).not.toContain('other-dialect')
+  await otherButton.trigger('click')
+  await nextTick()
+  expect(tooltip.text()).toContain('other-dialect')
+
+  // A second click on the newly pinned row closes its panel.
+  await otherButton.trigger('click')
+  await nextTick()
+  await nextMotionFrame()
+  expect(adminWrapper.find('[data-testid="protocol-conversion-tooltip"]').exists()).toBe(false)
+  adminWrapper.unmount()
 })

@@ -33,6 +33,7 @@ type wsStreamAdapter struct {
 	observer    *forwardcore.ResponseObserver
 	state       *gatewayws.IngressState // current session continuation state
 	groupID     int64                   // authenticated request routing group
+	turnEffort  string                  // normalized reasoning effort for the active turn
 	writeClient func([]byte) error      // synchronous client event writer
 }
 
@@ -109,10 +110,17 @@ func (p *wsStreamAdapter) HasToolOutput(body []byte) bool {
 	return openai.OpenAIWSRawPayloadHasToolCallOutput(body)
 }
 
-// MappedModel returns the provider-mapped and normalized OpenAI model for
-// pooled execution.
+// MappedModel returns the effort-aware provider-mapped and normalized OpenAI
+// model for pooled execution, preferring the active turn's effort over the
+// connection's initial request context.
 func (p *wsStreamAdapter) MappedModel(model string) string {
-	return gatewayprovider.ExecutionModelPolicy(p.provider).NormalizeOpenAI(providercore.ResolveForwardMappedModel(gatewayprovider.ExecutionRecord(p.provider), model, provideradapter.ModelDefaults()))
+	effort := p.turnEffort
+	if effort == "" && p.request != nil && p.request.Request != nil {
+		effort = requeststate.RoutingReasoningEffortFromContext(p.request.Request.Context())
+	}
+	return gatewayprovider.ExecutionModelPolicy(p.provider).WithEffort(effort).NormalizeOpenAI(
+		providercore.ResolveForwardMappedModelForEffort(gatewayprovider.ExecutionRecord(p.provider), model, effort, provideradapter.ModelDefaults()),
+	)
 }
 
 // Envelope returns event type and response ID parsed from the upstream
@@ -134,16 +142,22 @@ func (p *wsStreamAdapter) ParseUsage(body []byte, usage *wire.ForwardUsage) {
 	wire.ParseWSResponseUsageFromCompletedEvent(body, usage)
 }
 
-// MarkCyber records Cyber evidence with already parsed usage under the
-// accepted stream's HTTP status.
+// MarkCyber records policy evidence and parsed usage for a pooled upstream
+// WebSocket turn. Each frame arrives after upgrade and has no HTTP status.
 func (p *wsStreamAdapter) MarkCyber(body []byte, usage *wire.ForwardUsage) {
-	gatewayhttp.MarkOpenAICyberPolicyEvent(p.request, body, http.StatusOK, usage)
+	gatewayhttp.MarkOpenAICyberPolicyEvent(p.request, body, 0, usage)
 }
 
-// SchedulingModel returns the provider's canonical model key used by scheduler
-// health feedback.
+// SchedulingModel returns the provider's effort-aware canonical model key used
+// by scheduler health feedback.
 func (p *wsStreamAdapter) SchedulingModel(model string) string {
-	return gatewayprovider.ExecutionModelPolicy(p.provider).CanonicalSchedulingModel(model)
+	policy := gatewayprovider.ExecutionModelPolicy(p.provider)
+	if p.turnEffort != "" {
+		policy = policy.WithEffort(p.turnEffort)
+	} else if p.request != nil && p.request.Request != nil {
+		policy = policy.WithContext(p.request.Request.Context())
+	}
+	return policy.CanonicalSchedulingModel(model)
 }
 
 // ErrorDecision applies standalone-event provider policy and exposes generic,
@@ -284,6 +298,12 @@ func (p *wsStreamAdapter) IsDisconnect(err error) bool {
 // diagnostics.
 func (p *wsStreamAdapter) SummarizeClose(err error) (string, string) {
 	return gatewayprovider.SummarizeOpenAIWSReadCloseError(err)
+}
+
+// IsPreExecutionReadClose delegates initial upstream read-failure retryability
+// classification to the shared OpenAI WebSocket close diagnostic helper.
+func (p *wsStreamAdapter) IsPreExecutionReadClose(err error, hadIdleGap bool) bool {
+	return gatewayprovider.IsOpenAIWSPreExecutionReadError(err, hadIdleGap)
 }
 
 // NormalizeLog trims diagnostic text and applies the provider helper's fixed

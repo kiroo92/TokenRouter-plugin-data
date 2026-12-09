@@ -26,6 +26,7 @@ var platformRuleRegistry = map[string]platformRules{
 	PlatformKimi:     kimiRules(),
 	PlatformZhipu:    zhipuRules(),
 	PlatformDeepseek: deepseekRules(),
+	PlatformMinimax:  minimaxRules(),
 	PlatformOpenAI: {
 		countForbidden:        true,
 		repairToolSchema:      true,
@@ -36,13 +37,16 @@ var platformRuleRegistry = map[string]platformRules{
 		repairToolSchema:      true,
 		apiKeyHeaderOverrides: true,
 	},
+	PlatformGemini: {
+		apiKeyHeaderOverrides: true,
+	},
 	PlatformGrok: {
 		repairToolSchema:      true,
 		apiKeyHeaderOverrides: true,
 		oauthHeaderOverrides:  true,
 	},
-	PlatformJev:      {apiKeyHeaderOverrides: true},
-	PlatformOpenCode: {apiKeyHeaderOverrides: true},
+	PlatformJev:      {apiKeyHeaderOverrides: true, explicitTestProtocol: true},
+	PlatformOpenCode: openCodeRules(),
 }
 
 // platformRules holds independent choices consumed by provider workflow owners.
@@ -58,6 +62,7 @@ type platformRules struct {
 	repairToolSchema         bool                 // repair compatible tool schemas
 	apiKeyHeaderOverrides    bool                 // allow API-key Header overrides
 	oauthHeaderOverrides     bool                 // allow OAuth Header overrides
+	explicitTestProtocol     bool                 // honor enabled native test protocol selection
 
 	// prepareChatBody adapts the outbound Chat payload for this platform. A nil
 	// function leaves the supplied body available to the sender as-is.
@@ -96,6 +101,9 @@ type usageMonitoringRules struct {
 	enabled       bool     // permits periodic usage monitoring
 	fixedAdapter  bool     // platform selects usage format
 	officialHosts []string // trusted automatic query hosts
+	// modeAdapter resolves a fixed adapter for platforms that do not declare
+	// textEndpointRules. Nil falls back to textMode().usageAdapter.
+	modeAdapter func(*Record) string
 }
 
 // rules returns the immutable rules for this record's exact platform spelling.
@@ -195,10 +203,10 @@ func SupportsToolSchemaRepair(platform string) bool {
 	return platformRuleRegistry[platform].repairToolSchema
 }
 
-// usageMonitorPlatforms returns monitored platforms in the supported catalogue order.
+// UsageMonitorPlatforms returns monitored platforms in the supported catalogue order.
 // A fresh slice is returned on every call. Query mode and record-level
 // eligibility are evaluated separately after providers are loaded.
-func usageMonitorPlatforms() []string {
+func UsageMonitorPlatforms() []string {
 	var result []string
 	for _, platform := range capability.ProviderPlatforms() {
 		if platformRuleRegistry[platform].usage.enabled {

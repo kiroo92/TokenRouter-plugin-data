@@ -1,14 +1,17 @@
 package messageforward
 
 import (
+	"bytes"
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -39,6 +42,10 @@ func (r *Runtime) exchangeOptions(output HTTPBoundary, state *AttemptState, targ
 		return r.buildRequest(ctx, output, state, target, body, token, tokenType, model, stream, mimic)
 	}
 	options.Do = func(request *http.Request) (*http.Response, error) {
+		if state != nil && !state.PrepareRecorded && !state.PrepareStartedAt.IsZero() && request != nil {
+			state.PrepareRecorded = true
+			timing.ObserveProviderPrepare(request.Context(), time.Since(state.PrepareStartedAt))
+		}
 		return r.dependencies.Transport.DoWithTLS(request, proxy, target.Record.ID, target.Record.Concurrency, profile)
 	}
 	options.ShouldRectify = func(ctx context.Context, body []byte) bool {
@@ -50,6 +57,23 @@ func (r *Runtime) exchangeOptions(output HTTPBoundary, state *AttemptState, targ
 	options.BudgetEnabled = func(ctx context.Context) bool { return r.dependencies.Settings.IsBudgetRectifierEnabled(ctx) }
 	options.ShouldRetry = func(status int) bool { return forward.ShouldRetry(target.View().IsOAuth(), status) }
 	options.FilterThinking = func(body []byte) []byte { return gatewayadapter.FilterThinkingBlocksForRetry(body, model) }
+	options.RectifyThinking = func(body, errBody []byte) ([]byte, bool, func()) {
+		repaired, removed := gatewayadapter.FilterThinkingBlocksForRetryFromError(body, errBody, model)
+		if bytes.Equal(repaired, body) {
+			return body, false, nil
+		}
+		var apiKeyID int64
+		if state != nil {
+			apiKeyID = state.APIKeyID
+		}
+		var commit func()
+		if r.rejectedSignatures != nil && len(removed) > 0 {
+			commit = func() {
+				r.rejectedSignatures.Record(target.Record.ID, apiKeyID, model, removed...)
+			}
+		}
+		return repaired, true, commit
+	}
 	options.FilterTools = func(body []byte) []byte { return gatewayadapter.FilterSignatureSensitiveBlocksForRetry(body, model) }
 	options.Observe = func(notice anthropic.ExchangeNotice) {
 		output.Observe(forward.Notice{
@@ -90,6 +114,10 @@ func (r *Runtime) passthroughExchange(output HTTPBoundary, state *AttemptState, 
 		return r.buildPassthroughRequest(ctx, output, state, target, body, token)
 	}
 	options.Do = func(request *http.Request) (*http.Response, error) {
+		if state != nil && !state.PrepareRecorded && !state.PrepareStartedAt.IsZero() && request != nil {
+			state.PrepareRecorded = true
+			timing.ObserveProviderPrepare(request.Context(), time.Since(state.PrepareStartedAt))
+		}
 		return r.dependencies.Transport.DoWithTLS(request, proxy, target.Record.ID, target.Record.Concurrency, r.requestTLS(target))
 	}
 	options.TransportError = func(ctx context.Context, err error, address string) error {

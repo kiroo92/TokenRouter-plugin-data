@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -56,14 +57,14 @@ type attributeGroupResult struct {
 	config *ModelAttributeConfig // retained copied group profile
 	err    error                 // retained profile loading failure
 	// detached resolutions by route value
-	resolutions map[modelcatalog.TargetKey]modelcatalog.Resolution
+	resolutions map[modelrules.TargetKey]modelrules.Resolution
 }
 
 // ModelAttributeSession pins a catalogue view and serializes group profile
 // loading across request attempts.
 type ModelAttributeSession struct {
 	service *ModelAttributeService // service creating this session
-	view    modelcatalog.View      // pinned catalogue publication view
+	view    modelrules.View        // pinned catalogue publication view
 	// mu protects groups, including repository reads and profile copying on the
 	// first access. Resolve serializes route computation under this same lock
 	// before publishing cache entries.
@@ -74,7 +75,7 @@ type ModelAttributeSession struct {
 // Matches reports whether every populated selector equals its target field
 // exactly. A nil receiver or empty selector matches all routes; callers supply
 // selector spellings consistent with the resolved target values.
-func (m *ModelAttributeMatch) Matches(target modelcatalog.Target) bool {
+func (m *ModelAttributeMatch) Matches(target modelrules.Target) bool {
 	if m == nil {
 		return true
 	}
@@ -94,7 +95,7 @@ func (m *ModelAttributeMatch) Validate() error {
 	if m == nil {
 		return nil
 	}
-	if m.Platform != "" && !slices.Contains([]string{"openai", "anthropic", "gemini", "antigravity", "grok", "qoder", "kimi", "zhipu", "deepseek", "jev"}, m.Platform) {
+	if m.Platform != "" && !slices.Contains([]string{"openai", "anthropic", "gemini", "antigravity", "grok", "qoder", "kimi", "zhipu", "deepseek", "minimax", "jev"}, m.Platform) {
 		return fmt.Errorf("unknown platform %q", m.Platform)
 	}
 	if m.ProviderType != "" && !slices.Contains([]string{"apikey", "oauth", "setup-token", "bedrock", "service_account", "cosy", "upstream"}, m.ProviderType) {
@@ -125,19 +126,22 @@ func (m *ModelAttributeMatch) Validate() error {
 }
 
 // view returns the service's current catalogue View when its provider is
-// configured. A nil service or absent View callback produces a zero view for
-// local platform resolution.
-func (s *ModelAttributeService) view() modelcatalog.View {
+// configured. A single-model reader can supply the base layer instead. Nil
+// services retain a zero view for local platform resolution.
+func (s *ModelAttributeService) view() modelrules.View {
 	if s != nil && s.Catalog.View != nil {
 		return s.Catalog.View()
 	}
-	return modelcatalog.View{}
+	if s != nil {
+		return modelrules.ViewFromLookup(s.Catalog.Lookup)
+	}
+	return modelrules.View{}
 }
 
 // viewForContext reuses a context session's pinned View when that session
 // belongs to this service. Sessions from another service are ignored, and the
 // current View callback supplies a fresh view.
-func (s *ModelAttributeService) viewForContext(ctx context.Context) modelcatalog.View {
+func (s *ModelAttributeService) viewForContext(ctx context.Context) modelrules.View {
 	if session := ModelAttributesFromContext(ctx); session != nil && session.service == s {
 		return session.view
 	}
@@ -194,6 +198,61 @@ func CopyModelAttributes(target, source context.Context) context.Context {
 	return target
 }
 
+// PrimeGroups batch-loads unprimed positive group profiles into the session so
+// multi-group catalogue queries avoid one repository round-trip per group.
+// Batch-read failures leave unprimed entries absent so subsequent Resolve calls
+// fall back to per-group loading and isolate a single corrupt profile.
+func (s *ModelAttributeSession) PrimeGroups(ctx context.Context, groupIDs []int64) {
+	if s == nil || s.service == nil || s.service.Repo == nil || len(groupIDs) == 0 {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	missing := make([]int64, 0, len(groupIDs))
+	seen := make(map[int64]struct{}, len(groupIDs))
+	for _, id := range groupIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		if _, found := s.groups[id]; !found {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+
+	configs, err := s.service.Repo.ForGroups(ctx, missing)
+	if err != nil {
+		// Leave missing groups unpopulated when the batch query fails so Resolve
+		// retries each group individually and preserves per-group error isolation.
+		return
+	}
+
+	for _, id := range missing {
+		group := attributeGroupResult{
+			resolutions: make(map[modelrules.TargetKey]modelrules.Resolution),
+		}
+		if raw := configs[id]; raw != nil {
+			// Detach each batch-loaded profile via JSON encoding so shared repository
+			// pointers cannot mutate cached rules or localization mid-request.
+			var body []byte
+			body, group.err = json.Marshal(raw)
+			if group.err == nil {
+				group.config = &ModelAttributeConfig{}
+				group.err = json.Unmarshal(body, group.config)
+			}
+		}
+		s.groups[id] = group
+	}
+}
+
 // Resolve returns attributes for a group and complete route using this
 // session's pinned catalogue. A missing session or service resolves through a
 // zero view, while a positive group ID can load its profile from the
@@ -205,9 +264,9 @@ func CopyModelAttributes(target, source context.Context) context.Context {
 // cached as detached clones, and cache hits return another clone. The first
 // computed result can retain target's output-cap pointer, so its caller
 // controls that input's mutation.
-func (s *ModelAttributeSession) Resolve(ctx context.Context, groupID int64, target modelcatalog.Target) (modelcatalog.Resolution, error) {
+func (s *ModelAttributeSession) Resolve(ctx context.Context, groupID int64, target modelrules.Target) (modelrules.Resolution, error) {
 	if s == nil || s.service == nil {
-		return (modelcatalog.View{}).Resolve(target, modelcatalog.Attributes{}), nil
+		return (modelrules.View{}).Resolve(target, modelcatalog.Attributes{}), nil
 	}
 	// Serialize the first repository read with profile copying and route cache
 	// publication so simultaneous attempts cannot retain different inputs for one
@@ -216,7 +275,7 @@ func (s *ModelAttributeSession) Resolve(ctx context.Context, groupID int64, targ
 	defer s.mu.Unlock()
 	group, found := s.groups[groupID]
 	if !found {
-		group.resolutions = make(map[modelcatalog.TargetKey]modelcatalog.Resolution)
+		group.resolutions = make(map[modelrules.TargetKey]modelrules.Resolution)
 		if groupID > 0 && s.service.Repo != nil {
 			group.config, group.err = s.service.Repo.ForGroup(ctx, groupID)
 			if group.err == nil && group.config != nil {
@@ -235,7 +294,7 @@ func (s *ModelAttributeSession) Resolve(ctx context.Context, groupID int64, targ
 	if group.err != nil {
 		// The retained load or copy failed, so report configuration unavailability on
 		// every attempt instead of silently resolving against a different profile.
-		return modelcatalog.Resolution{}, apperror.ServiceUnavailable("MODEL_ATTRIBUTES_UNAVAILABLE", "model attribute configuration is unavailable")
+		return modelrules.Resolution{}, apperror.ServiceUnavailable("MODEL_ATTRIBUTES_UNAVAILABLE", "model attribute configuration is unavailable")
 	}
 	key := target.Key()
 	if result, ok := group.resolutions[key]; ok {
@@ -253,13 +312,12 @@ func (s *ModelAttributeSession) Resolve(ctx context.Context, groupID int64, targ
 // against the same route and restores the actual outbound identity afterward.
 // Inactive or absent profiles supply no override.
 //
-// Production resolves platform and adapter rules through the pinned View. A
-// service configured with Lookup and no View replaces the resulting attributes
-// with that callback's merged values, supporting injected single-model lookups.
+// Full publications and single-model readers supply the same base layer.
+// Provider observations and group rules are applied by the retained View.
 // The resolution retains the outbound route identity while rule matching can
 // expand equivalent resource spellings; callers choose whether returned values
 // need additional cloning.
-func (s *ModelAttributeService) resolve(view modelcatalog.View, config *ModelAttributeConfig, target modelcatalog.Target, candidates func(string) []string) modelcatalog.Resolution {
+func (s *ModelAttributeService) resolve(view modelrules.View, config *ModelAttributeConfig, target modelrules.Target, candidates func(string) []string) modelrules.Resolution {
 	target = target.WithServiceIdentity()
 	original := target
 	reference := ""
@@ -268,40 +326,31 @@ func (s *ModelAttributeService) resolve(view modelcatalog.View, config *ModelAtt
 		rule := config.matchRule(target.Model, candidates, target)
 		if rule != nil && rule.ReferenceModel != "" {
 			reference = rule.ReferenceModel
-			target.Model = reference
-			target.AttributeModel = ""
-			rule = config.matchRule(reference, candidates, target)
+			target = target.ForReference(reference)
+			rule = config.matchRule(target.Model, candidates, target)
+			if rule == nil && target.Model != reference {
+				rule = config.matchRule(reference, candidates, target)
+			}
 			if rule != nil && rule.ReferenceModel != "" {
 				// Invalid persisted chains remain unknown; using either source or target
 				// defaults would hide a configuration that the save API rejects.
-				return modelcatalog.Resolution{Target: original, ReferenceModel: reference, Version: view.Version(), Sources: map[string]string{}}
+				return modelrules.Resolution{Target: original, ReferenceModel: reference, Version: view.Version(), Sources: map[string]string{}}
 			}
 		}
 		if rule != nil {
 			override = rule.Attributes
 		}
 	}
-	result := view.Resolve(target, override)
-	// An injected single-model reader supplies attributes when no catalogue View
-	// callback exists. Production retains the View result and its adapter-resolved
-	// values.
-	if s.Catalog.View == nil && s.Catalog.Lookup != nil {
-		result.Attributes = modelcatalog.Merge(s.Catalog.Lookup(target.Model), override)
-	}
 	if reference != "" {
-		// Keep the target's canonical attribute identity for request-time conditions;
-		// the outbound model and authentication still belong to the actual route.
-		original.AttributeModel = result.Target.AttributeModel
-		result.Target = original
-		result.ReferenceModel = reference
+		return view.ResolveReference(original, reference, override)
 	}
-	return result
+	return view.Resolve(target, override)
 }
 
 // Preview applies a draft or stored profile to already enumerated configured
 // routes. Route enumeration precedes capability filtering so a draft can add
 // a missing capability and show the same values used by subsequent requests.
-func (s *ModelAttributeService) Preview(ctx context.Context, groupID int64, targets []modelcatalog.Target, draft *ModelAttributeConfig) ([]modelcatalog.Resolution, error) {
+func (s *ModelAttributeService) Preview(ctx context.Context, groupID int64, targets []modelrules.Target, draft *ModelAttributeConfig) ([]modelrules.Resolution, error) {
 	config := draft
 	if draft != nil {
 		if err := draft.ValidateReferences(); err != nil {
@@ -315,7 +364,7 @@ func (s *ModelAttributeService) Preview(ctx context.Context, groupID int64, targ
 			return nil, err
 		}
 	}
-	result := make([]modelcatalog.Resolution, 0, len(targets))
+	result := make([]modelrules.Resolution, 0, len(targets))
 	view := s.viewForContext(ctx)
 	candidates := s.identityCandidates()
 	for _, target := range targets {

@@ -16,12 +16,15 @@ export function fullPricing(): ModelPricingEntry {
     price_multiplier: 1.2,
     fast_mode_multiplier: null,
     fast_multiplier: 1.5,
-    flex_multiplier: 0.4,
+    ultrafast_multiplier: 3.5,
     max_reasoning_effort_multiplier: 2,
     input_price: 0,
     output_price: 0.000003,
     cache_write_price: 0.000004,
+    cache_write_5m_price: 0.0000035,
     cache_write_1h_price: 0.000005,
+    cache_write_30m_price: 0.0000025,
+    cache_write_12h_price: 0,
     cache_read_price: 0.0000001,
     image_input_price: 0.000006,
     image_output_price: 0.000007,
@@ -34,7 +37,10 @@ export function fullPricing(): ModelPricingEntry {
         input_price: 0,
         output_price: null,
         cache_write_price: null,
+        cache_write_5m_price: null,
         cache_write_1h_price: 0.000008,
+        cache_write_30m_price: null,
+        cache_write_12h_price: 0.00001,
         cache_read_price: null,
         input_multiplier: null,
         output_multiplier: 2,
@@ -62,6 +68,7 @@ describe('共享价格卡', () => {
     const api = fullPricing()
     const form = pricingEntryFromAPI(api)
     expect(form.output_price).toBe(3)
+    expect(form.cache_write_5m_price).toBe(3.5)
     expect(validatePricingForm([form], t)).toBeNull()
     expect(pricingEntryToAPI(form)).toEqual(api)
     form.models.push('another')
@@ -97,7 +104,7 @@ describe('共享价格卡', () => {
     const form = pricingEntryFromAPI(fullPricing())
     for (const field of [
       'fast_multiplier',
-      'flex_multiplier',
+      'ultrafast_multiplier',
       'max_reasoning_effort_multiplier',
     ] as const) {
       expect(validatePricingForm([{ ...form, [field]: value }], t)).toContain(
@@ -125,6 +132,9 @@ describe('共享价格卡', () => {
   it('拒绝非法价格和时区，接受仅配置 Fast 倍率', () => {
     const form = pricingEntryFromAPI(fullPricing())
     expect(validatePricingForm([{ ...form, output_price: Infinity }], t)).toContain('invalidPrice')
+    expect(validatePricingForm([{ ...form, cache_write_5m_price: -1 }], t)).toContain(
+      'invalidPrice',
+    )
     form.time_pricing.timezone = 'Unknown/Zone'
     expect(validatePricingForm([form], t)).not.toBeNull()
     const onlyFast = pricingEntryFromAPI({
@@ -133,7 +143,10 @@ describe('共享价格卡', () => {
       input_price: null,
       output_price: null,
       cache_write_price: null,
+      cache_write_5m_price: null,
       cache_write_1h_price: null,
+      cache_write_30m_price: null,
+      cache_write_12h_price: null,
       cache_read_price: null,
       image_input_price: null,
       image_output_price: null,

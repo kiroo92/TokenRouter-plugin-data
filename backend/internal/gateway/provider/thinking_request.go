@@ -5,7 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 )
 
 // thinking_request.go resolves model-family options for thinking-history
@@ -30,6 +30,14 @@ func FilterThinkingBlocks(body []byte, mappedModel ...string) []byte {
 // disabled families and failed protocol rewrites retain the supplied bytes.
 func FilterThinkingBlocksForRetry(body []byte, mappedModel ...string) []byte {
 	return requeststate.FilterThinkingBlocksForRetry(body, thinkingRequestOptions(mappedModel...))
+}
+
+// FilterThinkingBlocksForRetryFromError delegates error-offset-aware retry
+// cleanup under the mapped model's retry gate and returns removed nonempty
+// signature digests. Passback-required and unknown families keep their supplied
+// bytes and return nil digests.
+func FilterThinkingBlocksForRetryFromError(body, errBody []byte, mappedModel ...string) ([]byte, [][32]byte) {
+	return requeststate.FilterThinkingBlocksForRetryFromError(body, errBody, thinkingRequestOptions(mappedModel...))
 }
 
 // FilterSignatureSensitiveBlocksForRetry delegates signature-sensitive history
@@ -74,7 +82,7 @@ func NormalizeChineseLLMThinking(body []byte, mappedModel string) ([]byte, bool)
 // passback identity, native DeepSeek effort, GLM family, and exact GLM 5.3 are
 // resolved independently.
 func thinkingRequestOptions(models ...string) requeststate.ThinkingRequestOptions {
-	options := requeststate.ThinkingRequestOptions{PreFilter: true, RetryFilters: true, DummySignature: antigravity.DummyThoughtSignature}
+	options := requeststate.ThinkingRequestOptions{PreFilter: true, RetryFilters: true, DummySignature: gemini.DummyThoughtSignature}
 	if len(models) == 0 {
 		return options
 	}

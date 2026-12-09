@@ -3,18 +3,17 @@ package app
 import (
 	"context"
 	"fmt"
-	"log"
 	"log/slog"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
 	usageerrors "github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -29,7 +28,7 @@ import (
 // resolution to platform clients. cfg and proxies supply request-time
 // callbacks; unreadable or absent proxy results are reported through the
 // resolver's false availability result.
-func provideGeminiAuthorization(proxies egress.ProxyRepository, client provider.GeminiOAuthClient, discovery provider.GeminiCodeAssistClient, drive codeassist.DriveClient, cfg *config.Config) *provider.GeminiAuthorization {
+func provideGeminiAuthorization(proxies egress.ProxyRepository, client provider.GeminiOAuthClient, discovery provider.GeminiCodeAssistClient, cfg *config.Config) *provider.GeminiAuthorization {
 	options := provideradapter.GeminiAuthorizationOptions(func() google.OAuthConfig {
 		return google.OAuthConfig{ClientID: cfg.Provider.Gemini.OAuth.ClientID, ClientSecret: cfg.Provider.Gemini.OAuth.ClientSecret, Scopes: cfg.Provider.Gemini.OAuth.Scopes}
 	}, func(ctx context.Context, id int64) (string, bool) {
@@ -41,7 +40,7 @@ func provideGeminiAuthorization(proxies egress.ProxyRepository, client provider.
 		}
 		return proxy.URL(), true
 	})
-	return provider.NewGeminiAuthorization(client, discovery, drive, options)
+	return provider.NewGeminiAuthorization(client, discovery, options)
 }
 
 // provideGeminiQuotaPolicy binds startup tier overrides and policy JSON reads
@@ -53,7 +52,7 @@ func provideGeminiQuotaPolicy(cfg *config.Config, store *settings.Store) *provid
 	for id, v := range cfg.Provider.Gemini.Quota.Tiers {
 		tiers[id] = provider.GeminiTierQuotaOverride{ProRPD: v.ProRPD, FlashRPD: v.FlashRPD, CooldownMinutes: v.CooldownMinutes}
 	}
-	return provider.NewGeminiQuotaService(provider.GeminiQuotaOptions{StaticTiers: tiers, StaticPolicy: cfg.Provider.Gemini.Quota.Policy, Now: time.Now, Log: log.Printf, NotFound: settings.ErrSettingNotFound, LoadPolicy: func(ctx context.Context) (string, error) {
+	return provider.NewGeminiQuotaService(provider.GeminiQuotaOptions{StaticTiers: tiers, StaticPolicy: cfg.Provider.Gemini.Quota.Policy, Now: time.Now, Log: func(format string, args ...any) { logging.LegacyPrintf("service.provider_google", format, args...) }, NotFound: settings.ErrSettingNotFound, LoadPolicy: func(ctx context.Context) (string, error) {
 		return store.GetValue(ctx, provider.GeminiQuotaPolicySettingKey)
 	}})
 }
@@ -79,7 +78,7 @@ func provideGeminiTokens(store *postgres.ProviderStore, cache provider.AccessTok
 	executor := &provider.GeminiTokenRefresher{Authorization: authorization, Key: provideradapter.GeminiTokenCacheKey}
 	return &provider.GeminiTokenSource{Options: provider.GeminiTokenOptions{
 		Cache: cache, Repository: store, Policy: provider.GeminiProviderRefreshPolicy(),
-		Debug: slog.Debug, Warn: slog.Warn, Logf: log.Printf,
+		Debug: slog.Debug, Warn: slog.Warn, Logf: func(format string, args ...any) { logging.LegacyPrintf("service.provider_google", format, args...) },
 		Project: authorization.FetchProject, ResolveProxy: authorization.Options.ResolveProxy,
 		Vertex: func(ctx context.Context, value *provider.Record) (string, error) {
 			return provideradapter.VertexServiceAccountAccessToken(ctx, cache, value)
@@ -105,7 +104,7 @@ func provideAntigravityTokens(store *postgres.ProviderStore, cache provider.Acce
 		// Platform print diagnostics have no returned result. Output errors are
 		// discarded by this callback while the refresh operation retains its own credential or persistence error.
 		Printf: func(format string, args ...any) { _, _ = fmt.Printf(format, args...) },
-		Logf:   log.Printf,
+		Logf:   func(format string, args ...any) { logging.LegacyPrintf("service.provider_google", format, args...) },
 	}
 	return &provider.AntigravityTokenSource{Options: provider.AntigravityTokenOptions{
 		Cache: cache, Repository: store, Policy: provider.AntigravityProviderRefreshPolicy(),

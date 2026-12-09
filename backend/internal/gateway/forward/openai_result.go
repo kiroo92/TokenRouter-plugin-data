@@ -81,10 +81,11 @@ type OpenAIResult struct {
 	// ResponseHeaders retains headers captured for downstream output. Result
 	// assignment shares the map and value slices, so consumers clone both levels
 	// before independently mutating the captured headers.
-	ResponseHeaders  map[string][]string
-	Duration         time.Duration       // forwarding elapsed duration
-	Timings          *timing.Performance // frozen exchange performance observations
-	ClientDisconnect bool                // observed client disconnect flag
+	ResponseHeaders    map[string][]string
+	Duration           time.Duration                 // forwarding elapsed duration
+	Timings            *timing.Performance           // frozen exchange performance observations
+	ProtocolConversion *telemetry.ProtocolConversion // bounded protocol transformation diagnostics
+	ClientDisconnect   bool                          // observed client disconnect flag
 	// ImageCount carries the producer's image quantity for completion billing.
 	// Native protocol conversion can pass a model-derived estimate, while image
 	// response readers can supply counted output objects.
@@ -120,6 +121,17 @@ type OpenAIResult struct {
 	// SearchCount records native or emulated search-call observations. Completion
 	// applies its per-thousand-search calculation to this separate quantity when positive.
 	SearchCount int
+	// DeepSeekSearchCalls, DeepSeekFetchCalls, DeepSeekOCRPages,
+	// DeepSeekTTSChars, and DeepSeekASRHours track billable DeepSeek standalone
+	// tool, Codex Alpha Search, or optional model-API tool surcharges.
+	// DeepSeekToolStandalone marks model-free tool and DeepSeek Alpha Search calls
+	// that bypass token pricing.
+	DeepSeekSearchCalls    int     // billable DeepSeek search operations
+	DeepSeekFetchCalls     int     // billable DeepSeek fetch operations
+	DeepSeekOCRPages       int     // billable DeepSeek OCR pages
+	DeepSeekTTSChars       int     // billable DeepSeek TTS characters
+	DeepSeekASRHours       float64 // billable DeepSeek ASR audio hours
+	DeepSeekToolStandalone bool    // true for standalone DeepSeek tool or Alpha Search calls
 	// AudioUsage carries mode-specific audio pricing quantities when present.
 	// Assigning the result retains this pointer, so consumers clone the pointed-to
 	// value before mutating it independently.

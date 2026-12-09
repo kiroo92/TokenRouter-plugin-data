@@ -1,19 +1,18 @@
 package protocol
 
-// usage.go represents token and audio usage and reconciles cache-duration
-// categories and independently reported reasoning tokens.
+// usage.go represents token and audio usage and reconciles independently
+// reported reasoning tokens with inclusive output totals.
 // Token and audio usage feed different pricing dimensions after upstream
 // execution. Audio quantities depend on their processing mode, while cache
-// writes can carry both an aggregate token count and a TTL-specific breakdown
-// used by separate five-minute and one-hour prices.
+// writes carry an aggregate token count alongside five-minute and one-hour
+// detail counters reported by the upstream response.
 //
-// Reclassifying cache TTL moves the category counts while retaining other
-// usage fields, including the aggregate. Detail totals take precedence over
-// the aggregate for that operation, and filling absent five-minute detail alone
-// does not report a reclassification. Independently reported reasoning tokens
-// need another overlap rule: add only the observed gap between the total and
-// existing input/output, capped by the reported reasoning count, so inclusive
-// output totals are not counted again.
+// Independently reported reasoning tokens require an overlap rule when
+// upstreams report reasoning outside output_tokens while total_tokens includes
+// it. IncludeIndependentReasoningTokens adds only the positive gap between the
+// total and existing input plus output, capped by the reported reasoning count,
+// so inclusive output totals are never double-counted and inconsistent totals
+// leave output unchanged.
 
 // AudioUsage records the processing mode and quantity consumed by audio pricing.
 type AudioUsage struct {
@@ -24,61 +23,37 @@ type AudioUsage struct {
 	DurationOrUnits float64 // mode-specific billable quantity
 }
 
+// ServerToolUse records provider-reported successful server-side web tool
+// operations within one model response. Each counter represents completed
+// billable tool invocations rather than failed attempts or token quantities.
+type ServerToolUse struct {
+	Search      int `json:"tool_search,omitempty"`       // successful web search operations
+	Fetch       int `json:"tool_fetch,omitempty"`        // successful webpage fetch operations
+	ImageSearch int `json:"tool_image_search,omitempty"` // successful image search operations
+}
+
 // TokenUsage holds input, output, and cache token counts.
 type TokenUsage struct {
 	InputTokens              int `json:"input_tokens"`                // reported input tokens
 	OutputTokens             int `json:"output_tokens"`               // reported output tokens
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens"` // aggregate cache-write tokens
 	CacheReadInputTokens     int `json:"cache_read_input_tokens"`     // reported cache-read tokens
-	// CacheCreation5mTokens and CacheCreation1hTokens hold TTL details beneath
-	// CacheCreationInputTokens. ApplyCacheTTLOverride redistributes their summed
-	// detail count while leaving the aggregate field unchanged, even when its
-	// observation differs from that detail total.
+	// CacheCreation5mTokens and CacheCreation1hTokens hold upstream-reported
+	// TTL detail counts beneath CacheCreationInputTokens for separate
+	// five-minute and one-hour cache-write billing.
 	CacheCreation5mTokens int // five-minute cache-write tokens
 	CacheCreation1hTokens int // one-hour cache-write tokens
 	ImageOutputTokens     int `json:"image_output_tokens,omitempty"` // generated image tokens
 	// Speed records Claude's processing mode. Completion's ClaudeServiceTier
 	// maps a trimmed, case-insensitive "fast" value to the internal priority billing tier.
 	Speed string `json:"speed,omitempty"`
+	// ServerToolUse holds upstream server-side tool counts excluded from wire serialization.
+	ServerToolUse ServerToolUse `json:"-"`
 }
 
-// ApplyCacheTTLOverride moves cache-write detail into the requested TTL bucket
-// on a nonnil usage value. The exact target "1h" selects one hour; every other
-// value selects five minutes, including differently cased or padded targets.
-//
-// When both detail buckets are zero, a positive aggregate first fills the
-// five-minute bucket. That initialization alone returns false. Otherwise the
-// detail sum is authoritative, and true reports moving it from another category.
-// The aggregate and unrelated usage fields remain unchanged; callers serialize
-// this in-place reclassification before pricing consumes the TTL categories.
-func ApplyCacheTTLOverride(usage *TokenUsage, target string) bool {
-	// Older observations can provide only the aggregate cache-write count.
-	// Fill the default five-minute detail so TTL pricing can classify that known quantity.
-	if usage.CacheCreation5mTokens == 0 && usage.CacheCreation1hTokens == 0 && usage.CacheCreationInputTokens > 0 {
-		usage.CacheCreation5mTokens = usage.CacheCreationInputTokens
-	}
-
-	total := usage.CacheCreation5mTokens + usage.CacheCreation1hTokens
-	if total == 0 {
-		return false
-	}
-	switch target {
-	case "1h":
-		if usage.CacheCreation1hTokens == total {
-			return false // already entirely in the one-hour bucket
-		}
-		usage.CacheCreation1hTokens = total
-		usage.CacheCreation5mTokens = 0
-	default: // "5m"
-		// Unrecognized targets follow the five-minute category, including "1H".
-		// The caller's selected TTL therefore needs exact matching to request the one-hour price.
-		if usage.CacheCreation5mTokens == total {
-			return false // already entirely in the five-minute bucket
-		}
-		usage.CacheCreation5mTokens = total
-		usage.CacheCreation1hTokens = 0
-	}
-	return true
+// HasCalls reports whether any server-side tool counter is positive.
+func (s ServerToolUse) HasCalls() bool {
+	return s.Search > 0 || s.Fetch > 0 || s.ImageSearch > 0
 }
 
 // IncludeIndependentReasoningTokens adds separately reported reasoning to

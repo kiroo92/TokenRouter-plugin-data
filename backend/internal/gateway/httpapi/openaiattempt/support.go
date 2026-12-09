@@ -18,6 +18,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaysession "github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
@@ -69,14 +70,14 @@ func OpenAIProviderScheduleModel(c *gin.Context, provider *gatewayprovider.Execu
 			return actual
 		}
 	}
-	if c != nil {
-		if value, ok := c.Get(gatewayhttp.OpsUpstreamModelKey); ok {
-			if actual, ok := value.(string); ok && strings.TrimSpace(actual) != "" {
-				return strings.TrimSpace(actual)
-			}
-		}
+	if actual := gatewayhttp.GetOpsUpstreamModel(c); actual != "" {
+		return actual
 	}
-	return gatewayprovider.ExecutionModelPolicy(provider).OpenAIUpstream(forwardModel, requireCompact)
+	policy := gatewayprovider.ExecutionModelPolicy(provider)
+	if c != nil && c.Request != nil {
+		policy = policy.WithContext(c.Request.Context())
+	}
+	return policy.OpenAIUpstream(forwardModel, requireCompact)
 }
 
 // AppendOpenAIProviderProxyLogFields appends selected proxy ID, name, host, and
@@ -102,10 +103,15 @@ func AppendOpenAIProviderProxyLogFields(fields []zap.Field, provider *gatewaypro
 }
 
 // HandleOpenAISelectionBusinessError writes recognized group-selection errors
-// using OpenAI framing. Its return reports whether shared business-error
-// handling recognized the failure. Callers continue availability or
-// exhausted-retry classification only when this returns false.
+// using OpenAI framing. Native Chat tool incompatibility is a client request
+// error. Callers continue availability or exhausted-retry classification only
+// when this returns false.
 func (h *Support) HandleOpenAISelectionBusinessError(c *gin.Context, err error, streamStarted bool) bool {
+	if apperror.Reason(err) == gatewayprovider.NativeChatFunctionToolsUnsupported {
+		gatewayhttp.MarkOpsClientBusinessLimited(c, gatewayhttp.OpsClientBusinessLimitedReasonLocalModelConfiguration)
+		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(c, http.StatusBadRequest, "invalid_request_error", apperror.Message(err), streamStarted)
+		return true
+	}
 	return handleGroupSelectionBusinessError(c, err, streamStarted, func(status int, errType string, message string, streamStarted bool) {
 		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(c, status, errType, message, streamStarted)
 	})
@@ -149,12 +155,24 @@ func (h *Support) HandleAnthropicFailoverExhausted(c *gin.Context, failoverErr *
 }
 
 // EnsureAnthropicErrorResponse supplies a default Messages upstream error when
-// output is unwritten. Nil context, missing writer, or committed headers return
-// false. A written fallback returns true so the attempt can report which
-// terminal response it supplied.
+// the response still lacks a final failure. Nil contexts, missing writers,
+// semantically committed responses, delivered terminal SSE frames, and non-SSE
+// written responses return false.
+//
+// An open event stream that has only delivered heartbeats or partial content
+// promotes streamStarted so the fallback emits an Anthropic SSE error event
+// rather than appending raw JSON.
 func (h *Support) EnsureAnthropicErrorResponse(c *gin.Context, streamStarted bool) bool {
-	if c == nil || c.Writer == nil || c.Writer.Written() {
+	if c == nil || c.Writer == nil || gatewayhttp.IsResponseCommitted(c) || gatewayhttp.TerminalSSEDelivered(c) {
 		return false
+	}
+	if c.Writer.Written() {
+		// Non-SSE headers or bodies belong to an already written response; only an
+		// open event stream can accept an appended fallback SSE error frame.
+		if !gatewayhttp.CommittedSSE(c) {
+			return false
+		}
+		streamStarted = true
 	}
 	gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusBadGateway, "api_error", "Upstream request failed", streamStarted)
 	return true
@@ -202,7 +220,14 @@ func (h *Support) AcquireOpenAIProviderSlot(
 	// completion-release choice to the common slot adapter while other
 	// attempts use cancellation cleanup.
 	if selection != nil && selection.Provider != nil {
-		projected = &gatewayhttp.SelectedProviderSlot{CompleteBeforeRelease: reqStream && selection.Provider.Record.Platform == capability.PlatformQoder, ProviderID: selection.Provider.Record.ID, Acquired: selection.Acquired, ReleaseFunc: selection.ReleaseFunc, WaitPlan: selection.WaitPlan}
+		projected = &gatewayhttp.SelectedProviderSlot{
+			CompleteBeforeRelease: reqStream && selection.Provider.Record.Platform == capability.PlatformQoder,
+			ProviderID:            selection.Provider.Record.ID,
+			Acquired:              selection.Acquired,
+			PreserveStickyBinding: selection.PreserveStickyBinding,
+			ReleaseFunc:           selection.ReleaseFunc,
+			WaitPlan:              selection.WaitPlan,
+		}
 	}
 	release, ok := gatewayhttp.AcquireSelectedProviderSlot(c, groupID, sessionHash, projected, reqStream, streamStarted, reqLog, writeError, h.Concurrency, h.Sticky, gatewayhttp.ProviderSlotHooks{Acquired: gatewayhttp.MarkOpsProviderSlotAcquired, CapacityLimited: gatewayhttp.MarkOpsRoutingCapacityLimited})
 	if !ok {
@@ -242,16 +267,25 @@ func GetContextInt64(c *gin.Context, key string) (int64, bool) {
 
 // HandleFailoverExhausted writes terminal OpenAI recovery output under
 // configured error rules. Rules are optional. The shared writer updates
-// upstream observations or skip-monitoring state through synchronous hooks,
-// using the supplied stream marker and projected failure.
+// upstream observations and matched-rule monitoring or SLA state through
+// synchronous hooks, using the supplied stream marker and projected failure.
 func (h *Support) HandleFailoverExhausted(c *gin.Context, failoverErr *forwardcore.UpstreamFailoverError, streamStarted bool) {
 	var rules gatewayhttp.ErrorRuleMatcher
 	if h.Rules != nil {
 		rules = h.Rules
 	}
-	gatewayhttp.DefaultOpenAIErrorOutput().WriteFailoverExhausted(c, gatewayhttp.ProjectOpenAIFailoverError(failoverErr), streamStarted, rules, gatewayhttp.FailoverErrorHooks{Upstream: func(c *gin.Context, status int, message string) {
-		gatewayhttp.SetOpsUpstreamError(c, status, message, "")
-	}, SkipMonitoring: func(c *gin.Context) { c.Set(gatewayhttp.OpsSkipPassthroughKey, true) }})
+	gatewayhttp.DefaultOpenAIErrorOutput().WriteFailoverExhausted(
+		c,
+		gatewayhttp.ProjectOpenAIFailoverError(failoverErr),
+		streamStarted,
+		rules,
+		gatewayhttp.FailoverErrorHooks{
+			Upstream: func(c *gin.Context, status int, message string) {
+				gatewayhttp.SetOpsUpstreamError(c, status, message, "")
+			},
+			ApplyRuleObservation: gatewayhttp.ApplyOpsErrorRuleObservation,
+		},
+	)
 }
 
 // HandleFailoverExhaustedSimple maps an upstream status to safe terminal OpenAI
@@ -264,12 +298,13 @@ func (h *Support) HandleFailoverExhaustedSimple(c *gin.Context, statusCode int, 
 }
 
 // EnsureOpenAIStreamReadErrorResponse writes a recognized stream-read failure
-// when semantic output is uncommitted. Unrecognized errors or
-// unavailable/committed responses return false. Already-written HTTP headers
-// select streaming output; the returned true reports fallback emission.
+// when semantic output is uncommitted. Unrecognized errors, unavailable or
+// committed responses, and already delivered terminal SSE frames return false.
+// Already-written HTTP headers select streaming output; the returned true
+// reports fallback emission.
 func (h *Support) EnsureOpenAIStreamReadErrorResponse(c *gin.Context, err error, streamStarted bool) bool {
 	code, message, ok := openaierrors.OpenAIUpstreamStreamReadErrorDetails(err)
-	if !ok || c == nil || c.Writer == nil || gatewayhttp.IsResponseCommitted(c) {
+	if !ok || c == nil || c.Writer == nil || gatewayhttp.IsResponseCommitted(c) || gatewayhttp.TerminalSSEDelivered(c) {
 		return false
 	}
 	if c.Writer.Written() {
@@ -354,15 +389,7 @@ func (h *Support) RecordCyberPolicyIfMarked(c *gin.Context, apiKey *apikey.APIKe
 // giving Cyber usage capture a nonstreaming default when that observation is
 // unavailable.
 func requestIsStream(c *gin.Context) bool {
-	if c == nil {
-		return false
-	}
-	if v, ok := c.Get(gatewayhttp.OpsStreamKey); ok {
-		if b, ok := v.(bool); ok {
-			return b
-		}
-	}
-	return false
+	return gatewayhttp.GetOpsStream(c)
 }
 
 // OpenAIForwardMayFailover evaluates retry permission against meaningful-output

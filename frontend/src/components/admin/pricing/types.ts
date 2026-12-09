@@ -15,6 +15,10 @@ import type { BillingMode, TimePricingConfig, PricingInterval } from '@/api/admi
 // TranslateFn resolves pricing validation messages with their optional interpolation arguments.
 type TranslateFn = (key: string, params?: Record<string, unknown>) => string
 
+// CacheWritePricingMode selects whether a price card configures one uniform cache-write rate,
+// the 5m/1h lifetime pair, or the 30m/12h lifetime pair.
+export type CacheWritePricingMode = 'uniform' | '5m_1h' | '30m_12h'
+
 // IntervalFormEntry holds one editable context or named media price interval. Nullable amount
 // and multiplier fields accept empty numeric-input text during editing; converters turn cleared
 // values into null and retain explicit zero amounts.
@@ -26,8 +30,11 @@ export interface IntervalFormEntry {
   tier_label: string // media tier label
   input_price: number | string | null // USD per million input tokens
   output_price: number | string | null // USD per million output tokens
-  cache_write_price: number | string | null // USD per million cache-write tokens
+  cache_write_price: number | string | null // USD per million uniform cache-write tokens
+  cache_write_5m_price?: number | string | null // USD per million 5m cache-write tokens
   cache_write_1h_price?: number | string | null // USD per million hour-cache-write tokens
+  cache_write_30m_price?: number | string | null // USD per million 30m cache-write tokens
+  cache_write_12h_price?: number | string | null // USD per million 12h cache-write tokens
   cache_read_price: number | string | null // USD per million cache-read tokens
   input_multiplier: number | string | null // input token price factor
   output_multiplier: number | string | null // output token price factor
@@ -56,16 +63,19 @@ export interface PricingFormEntry {
   // fast_mode_multiplier stores the legacy Fast override, including zero. A configured current
   // Fast multiplier takes precedence during hydration and clears this legacy field.
   fast_mode_multiplier: number | string | null
-  // fast_multiplier, flex_multiplier, and max_reasoning_effort_multiplier are optional token
+  // fast_multiplier, ultrafast_multiplier, and max_reasoning_effort_multiplier are optional token
   // factors. Validation requires configured values to be positive; empty inputs keep the
   // inherited factor available.
   fast_multiplier?: number | string | null // Fast service-tier factor
-  flex_multiplier?: number | string | null // Flex service-tier factor
+  ultrafast_multiplier?: number | string | null // Ultrafast service-tier factor
   max_reasoning_effort_multiplier?: number | string | null // maximum reasoning price factor
   input_price: number | string | null // USD per million input tokens
   output_price: number | string | null // USD per million output tokens
-  cache_write_price: number | string | null // USD per million cache-write tokens
+  cache_write_price: number | string | null // USD per million uniform cache-write tokens
+  cache_write_5m_price?: number | string | null // USD per million 5m cache-write tokens
   cache_write_1h_price?: number | string | null // USD per million hour-cache-write tokens
+  cache_write_30m_price?: number | string | null // USD per million 30m cache-write tokens
+  cache_write_12h_price?: number | string | null // USD per million 12h cache-write tokens
   cache_read_price: number | string | null // USD per million cache-read tokens
   image_input_price: number | string | null // USD per million image-input tokens
   image_output_price: number | string | null // USD per million image-output tokens
@@ -320,6 +330,43 @@ function hasConfiguredPrice(val: number | string | null | undefined): boolean {
   return val !== null && val !== undefined && val !== ''
 }
 
+// resolveCacheWritePricingMode selects the initial cache-write UI mode from configured card
+// amounts, falling back to model or platform naming when no cache-write field is populated.
+export function resolveCacheWritePricingMode(
+  source: {
+    cache_write_price?: number | string | null // uniform write amount
+    cache_write_5m_price?: number | string | null // 5m write amount
+    cache_write_1h_price?: number | string | null // 1h write amount
+    cache_write_30m_price?: number | string | null // 30m write amount
+    cache_write_12h_price?: number | string | null // 12h write amount
+    models?: string[] // optional model patterns
+  },
+  platform?: string,
+): CacheWritePricingMode {
+  if (
+    hasConfiguredPrice(source.cache_write_30m_price) ||
+    hasConfiguredPrice(source.cache_write_12h_price)
+  ) {
+    return '30m_12h'
+  }
+  if (
+    hasConfiguredPrice(source.cache_write_5m_price) ||
+    hasConfiguredPrice(source.cache_write_1h_price)
+  ) {
+    return '5m_1h'
+  }
+  if (hasConfiguredPrice(source.cache_write_price)) {
+    return 'uniform'
+  }
+  const normalizedPlatform = (platform || '').trim().toLowerCase()
+  if (normalizedPlatform === 'openai') return '30m_12h'
+  if (normalizedPlatform === 'anthropic' || normalizedPlatform === 'kimi') return '5m_1h'
+  const firstModel = (source.models?.[0] || '').trim().toLowerCase()
+  if (/^(gpt-|chatgpt-|o1|o3|o4|codex)/.test(firstModel)) return '30m_12h'
+  if (/^(claude-|fable-|kimi)/.test(firstModel)) return '5m_1h'
+  return 'uniform'
+}
+
 // hasExplicitPricing reports whether a card configures a value used by its billing mode.
 // Per-request, image, and video cards inspect request amounts on the card or its intervals.
 // Token cards inspect token and image-token amounts, then interval token amounts and interval
@@ -345,7 +392,10 @@ export function hasExplicitPricing(entry: PricingFormEntry): boolean {
       entry.input_price,
       entry.output_price,
       entry.cache_write_price,
+      entry.cache_write_5m_price,
       entry.cache_write_1h_price,
+      entry.cache_write_30m_price,
+      entry.cache_write_12h_price,
       entry.cache_read_price,
       entry.image_input_price,
       entry.image_output_price,
@@ -359,7 +409,10 @@ export function hasExplicitPricing(entry: PricingFormEntry): boolean {
       iv.input_price,
       iv.output_price,
       iv.cache_write_price,
+      iv.cache_write_5m_price,
       iv.cache_write_1h_price,
+      iv.cache_write_30m_price,
+      iv.cache_write_12h_price,
       iv.cache_read_price,
       iv.input_multiplier,
       iv.output_multiplier,
@@ -380,7 +433,10 @@ export function apiIntervalsToForm(intervals: PricingInterval[]): IntervalFormEn
     input_price: perTokenToMTok(iv.input_price),
     output_price: perTokenToMTok(iv.output_price),
     cache_write_price: perTokenToMTok(iv.cache_write_price),
+    cache_write_5m_price: perTokenToMTok(iv.cache_write_5m_price),
     cache_write_1h_price: perTokenToMTok(iv.cache_write_1h_price),
+    cache_write_30m_price: perTokenToMTok(iv.cache_write_30m_price),
+    cache_write_12h_price: perTokenToMTok(iv.cache_write_12h_price),
     cache_read_price: perTokenToMTok(iv.cache_read_price),
     input_multiplier: iv.input_multiplier,
     output_multiplier: iv.output_multiplier,
@@ -402,7 +458,10 @@ export function formIntervalsToAPI(intervals: IntervalFormEntry[]): PricingInter
     input_price: mTokToPerToken(iv.input_price),
     output_price: mTokToPerToken(iv.output_price),
     cache_write_price: mTokToPerToken(iv.cache_write_price),
+    cache_write_5m_price: mTokToPerToken(iv.cache_write_5m_price),
     cache_write_1h_price: mTokToPerToken(iv.cache_write_1h_price),
+    cache_write_30m_price: mTokToPerToken(iv.cache_write_30m_price),
+    cache_write_12h_price: mTokToPerToken(iv.cache_write_12h_price),
     cache_read_price: mTokToPerToken(iv.cache_read_price),
     input_multiplier: toNullableNumber(iv.input_multiplier),
     output_multiplier: toNullableNumber(iv.output_multiplier),
@@ -567,7 +626,10 @@ function validateIntervalPrices(iv: IntervalFormEntry, idx: number, t: Translate
     ['inputPrice', iv.input_price],
     ['outputPrice', iv.output_price],
     ['cacheWritePrice', iv.cache_write_price],
+    ['cacheWrite5mPrice', iv.cache_write_5m_price],
     ['cacheWrite1hPrice', iv.cache_write_1h_price],
+    ['cacheWrite30mPrice', iv.cache_write_30m_price],
+    ['cacheWrite12hPrice', iv.cache_write_12h_price],
     ['cacheReadPrice', iv.cache_read_price],
     ['perRequestPrice', iv.per_request_price],
   ]
@@ -637,14 +699,16 @@ export function getPlatformTagClass(platform: string): string {
     case 'antigravity':
       return 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
     case 'grok':
-      return 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+      return 'bg-surface-strong text-gray-700 dark:text-dark-300'
     case 'kimi':
       return 'bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-400'
     case 'zhipu':
       return 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400'
     case 'deepseek':
       return 'bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-400'
+    case 'minimax':
+      return 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400'
     default:
-      return 'bg-gray-200/80 text-gray-800 dark:bg-dark-700 dark:text-dark-100'
+      return 'bg-surface-strong text-gray-800 dark:text-dark-100'
   }
 }

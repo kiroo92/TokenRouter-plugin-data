@@ -9,7 +9,7 @@
       </span>
       <button
         type="button"
-        class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-primary-600 transition-colors hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-primary-400 dark:hover:bg-primary-900/30"
+        class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:hover:text-white"
         :disabled="ipGeoBatchLoading || pendingIpCount === 0"
         @click="handleBatchFetchIpGeo"
       >
@@ -39,7 +39,7 @@
             </span>
             <button
               v-else-if="usageUserDisplayName(row) && userClickable && row.user_id"
-              class="font-medium text-primary-600 underline decoration-dashed underline-offset-2 transition-colors hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
+              class="font-medium text-link"
               :class="compactUserColumn ? 'min-w-0 truncate' : ''"
               @click="$emit('userClick', row.user_id, row.user?.email)"
               :title="compactUserColumn ? usageUserTitle(row) : t('admin.usage.clickToViewBalance')"
@@ -142,19 +142,35 @@
         </template>
 
         <template #cell-endpoint="{ row }">
-          <div class="max-w-[320px] space-y-1 text-xs">
-            <div class="break-all text-gray-700 dark:text-gray-300">
-              <span class="font-medium text-gray-500 dark:text-gray-400"
-                >{{ t('usage.inbound') }}:</span
-              >
-              <span class="ml-1">{{ row.inbound_endpoint?.trim() || '-' }}</span>
+          <!-- Override DataTable's td whitespace-nowrap so long upstream paths wrap inside max-w instead of overlapping adjacent columns. -->
+          <div class="flex max-w-[320px] items-center gap-1.5 whitespace-normal text-xs">
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="break-all text-gray-700 dark:text-gray-300">
+                <span class="font-medium text-gray-500 dark:text-gray-400"
+                  >{{ t('usage.inbound') }}:</span
+                >
+                <span class="ml-1">{{ row.inbound_endpoint?.trim() || '-' }}</span>
+              </div>
+              <div v-if="showUpstreamEndpoint" class="break-all text-gray-700 dark:text-gray-300">
+                <span class="font-medium text-gray-500 dark:text-gray-400"
+                  >{{ t('usage.upstream') }}:</span
+                >
+                <span class="ml-1">{{ row.upstream_endpoint?.trim() || '-' }}</span>
+              </div>
             </div>
-            <div v-if="showUpstreamEndpoint" class="break-all text-gray-700 dark:text-gray-300">
-              <span class="font-medium text-gray-500 dark:text-gray-400"
-                >{{ t('usage.upstream') }}:</span
-              >
-              <span class="ml-1">{{ row.upstream_endpoint?.trim() || '-' }}</span>
-            </div>
+            <button
+              v-if="showProtocolConversion && row.protocol_conversion"
+              type="button"
+              data-testid="protocol-conversion-info-button"
+              class="group relative flex h-4 w-4 shrink-0 cursor-help items-center justify-center rounded-full bg-surface-hover text-gray-400 transition-colors hover:bg-surface-strong hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:text-gray-500 dark:hover:text-white"
+              :aria-label="t('requests.protocolConversion.title')"
+              :title="t('requests.protocolConversion.title')"
+              @mouseenter="showConversionTooltip($event, row)"
+              @mouseleave="hideConversionTooltip"
+              @click.stop="toggleConversionTooltip($event, row)"
+            >
+              <Icon name="infoCircle" size="xs" />
+            </button>
           </div>
         </template>
 
@@ -244,7 +260,7 @@
               </div>
               <div
                 v-if="row.cache_read_tokens > 0 || row.cache_creation_tokens > 0"
-                class="flex items-center gap-2"
+                class="flex flex-wrap items-center gap-x-2 gap-y-1"
               >
                 <div v-if="row.cache_read_tokens > 0" class="inline-flex items-center gap-1">
                   <Icon name="archive" size="xs" class="h-3.5 w-3.5 text-sky-500" />
@@ -252,15 +268,32 @@
                     formatCacheTokens(row.cache_read_tokens)
                   }}</span>
                 </div>
-                <div v-if="row.cache_creation_tokens > 0" class="inline-flex items-center gap-1">
+                <div
+                  v-if="row.cache_creation_tokens > 0"
+                  class="inline-flex flex-wrap items-center gap-1"
+                >
                   <Icon name="edit" size="xs" class="h-3.5 w-3.5 text-amber-500" />
-                  <span class="font-medium text-amber-600 dark:text-amber-400">{{
-                    formatCacheTokens(row.cache_creation_tokens)
-                  }}</span>
                   <span
-                    v-if="row.cache_creation_1h_tokens > 0"
-                    class="inline-flex items-center rounded-compact px-1 py-px text-xs font-medium leading-tight bg-orange-100 text-orange-600 ring-1 ring-inset ring-orange-200 dark:bg-orange-500/20 dark:text-orange-400 dark:ring-orange-500/30"
-                    >1h</span
+                    v-for="bucket in cacheWriteBuckets(row)"
+                    :key="bucket.ttl"
+                    data-testid="cache-write-bucket"
+                    class="inline-flex items-center gap-1"
+                  >
+                    <span class="font-medium text-amber-600 dark:text-amber-400">{{
+                      formatCacheTokens(bucket.tokens)
+                    }}</span>
+                    <span
+                      :data-cache-write-ttl="bucket.ttl"
+                      class="inline-flex items-center rounded-compact px-1 py-px text-xs font-medium leading-tight bg-orange-100 text-orange-600 ring-1 ring-inset ring-orange-200 dark:bg-orange-500/20 dark:text-orange-400 dark:ring-orange-500/30"
+                      >{{ bucket.ttl }}</span
+                    >
+                  </span>
+                  <span
+                    v-if="row.cache_write_anomaly"
+                    data-testid="cache-write-anomaly-badge"
+                    :title="formatCacheWriteAnomalyText(row.cache_write_anomaly)"
+                    class="inline-flex items-center rounded-compact px-1 py-px text-xs font-medium leading-tight bg-amber-100 text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/20 dark:text-amber-400 dark:ring-amber-500/30 cursor-help"
+                    >{{ t('admin.usage.cacheWriteAnomalyBadge') }}</span
                   >
                   <span
                     v-if="row.cache_ttl_overridden"
@@ -278,12 +311,12 @@
               @mouseleave="hideTokenTooltip"
             >
               <div
-                class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-primary-100 dark:bg-gray-700 dark:group-hover:bg-primary-500/8"
+                class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-surface-hover transition-colors group-hover:bg-surface-strong"
               >
                 <Icon
                   name="infoCircle"
                   size="xs"
-                  class="text-gray-400 group-hover:text-primary-500 dark:text-gray-500 dark:group-hover:text-primary-500"
+                  class="text-gray-400 group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-white"
                 />
               </div>
             </div>
@@ -325,12 +358,12 @@
                 @mouseleave="hideTooltip"
               >
                 <div
-                  class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-primary-100 dark:bg-gray-700 dark:group-hover:bg-primary-500/8"
+                  class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-surface-hover transition-colors group-hover:bg-surface-strong"
                 >
                   <Icon
                     name="infoCircle"
                     size="xs"
-                    class="text-gray-400 group-hover:text-primary-500 dark:text-gray-500 dark:group-hover:text-primary-500"
+                    class="text-gray-400 group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-white"
                   />
                 </div>
               </div>
@@ -396,7 +429,7 @@
             <button
               v-if="row.detailed_timing"
               type="button"
-              class="group relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-400 transition-colors hover:bg-primary-100 hover:text-primary-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:bg-dark-700 dark:text-gray-500 dark:hover:bg-primary-500/8 dark:hover:text-primary-500"
+              class="group relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-surface-hover text-gray-400 transition-colors hover:bg-surface-strong hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:text-gray-500 dark:hover:text-white"
               :aria-label="t('usage.detailedTiming')"
               :title="t('usage.detailedTiming')"
               @mouseenter="showTimingTooltip($event, row)"
@@ -435,7 +468,7 @@
             </span>
             <button
               type="button"
-              class="shrink-0 rounded-compact p-0.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-700 dark:hover:text-gray-300"
+              class="shrink-0 rounded-compact p-0.5 text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-600 dark:hover:text-gray-300"
               :class="
                 copiedRequestId === row.upstream_request_id
                   ? 'text-green-500 hover:text-green-500'
@@ -576,52 +609,20 @@
                   tokenTooltipData.image_output_tokens.toLocaleString()
                 }}</span>
               </div>
-              <div v-if="tokenTooltipData && tokenTooltipData.cache_creation_tokens > 0">
-                <!-- Recorded five-minute and one-hour cache creation counts expand into separate detail rows. -->
-                <template
-                  v-if="
-                    tokenTooltipData.cache_creation_5m_tokens > 0 ||
-                    tokenTooltipData.cache_creation_1h_tokens > 0
-                  "
-                >
-                  <div
-                    v-if="tokenTooltipData.cache_creation_5m_tokens > 0"
-                    class="flex items-center justify-between gap-4"
+              <div
+                v-for="bucket in tokenTooltipCacheWrites"
+                :key="bucket.ttl"
+                class="flex items-center justify-between gap-4"
+              >
+                <span class="text-gray-400 flex items-center gap-1.5">
+                  {{ t('admin.usage.cacheCreationTokens') }}
+                  <span
+                    :data-cache-write-ttl="bucket.ttl"
+                    class="inline-flex items-center rounded-compact px-1 py-px text-xs font-medium leading-tight bg-orange-500/20 text-orange-400 ring-1 ring-inset ring-orange-500/30"
+                    >{{ bucket.ttl }}</span
                   >
-                    <span class="text-gray-400 flex items-center gap-1.5">
-                      {{ t('admin.usage.cacheCreation5mTokens') }}
-                      <span
-                        class="inline-flex items-center rounded-compact px-1 py-px text-xs font-medium leading-tight bg-amber-500/20 text-amber-400 ring-1 ring-inset ring-amber-500/30"
-                        >5m</span
-                      >
-                    </span>
-                    <span class="font-medium text-white">{{
-                      tokenTooltipData.cache_creation_5m_tokens.toLocaleString()
-                    }}</span>
-                  </div>
-                  <div
-                    v-if="tokenTooltipData.cache_creation_1h_tokens > 0"
-                    class="flex items-center justify-between gap-4"
-                  >
-                    <span class="text-gray-400 flex items-center gap-1.5">
-                      {{ t('admin.usage.cacheCreation1hTokens') }}
-                      <span
-                        class="inline-flex items-center rounded-compact px-1 py-px text-xs font-medium leading-tight bg-orange-500/20 text-orange-400 ring-1 ring-inset ring-orange-500/30"
-                        >1h</span
-                      >
-                    </span>
-                    <span class="font-medium text-white">{{
-                      tokenTooltipData.cache_creation_1h_tokens.toLocaleString()
-                    }}</span>
-                  </div>
-                </template>
-                <!-- Absent interval detail leaves the aggregate cache creation count visible. -->
-                <div v-else class="flex items-center justify-between gap-4">
-                  <span class="text-gray-400">{{ t('admin.usage.cacheCreationTokens') }}</span>
-                  <span class="font-medium text-white">{{
-                    tokenTooltipData.cache_creation_tokens.toLocaleString()
-                  }}</span>
-                </div>
+                </span>
+                <span class="font-medium text-white">{{ bucket.tokens.toLocaleString() }}</span>
               </div>
               <div
                 v-if="tokenTooltipData && tokenTooltipData.cache_ttl_overridden"
@@ -647,6 +648,32 @@
                 <span class="text-gray-400">{{ t('admin.usage.cacheReadTokens') }}</span>
                 <span class="font-medium text-white">{{
                   tokenTooltipData.cache_read_tokens.toLocaleString()
+                }}</span>
+              </div>
+            </div>
+            <div
+              v-if="tokenTooltipData && tokenTooltipData.cache_write_anomaly"
+              data-testid="cache-write-anomaly-detail"
+              class="space-y-1 rounded-compact bg-amber-500/10 px-2 py-1.5 ring-1 ring-inset ring-amber-500/20"
+            >
+              <div class="flex items-center justify-between gap-4">
+                <span class="text-amber-300">{{ t('admin.usage.cacheWriteAnomalyLabel') }}</span>
+                <span class="font-medium text-amber-400">{{
+                  cacheWriteAnomalyKindLabel(tokenTooltipData.cache_write_anomaly.kind)
+                }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-4">
+                <span class="text-gray-400">{{ t('admin.usage.cacheWriteAnomalyRawTotal') }}</span>
+                <span class="font-medium tabular-nums text-amber-200">{{
+                  tokenTooltipData.cache_write_anomaly.reported_total.toLocaleString()
+                }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-4">
+                <span class="text-gray-400">{{
+                  cacheWriteAnomalyRawSplitLabel(tokenTooltipData.cache_write_anomaly)
+                }}</span>
+                <span class="font-medium tabular-nums text-amber-200">{{
+                  cacheWriteAnomalyRawSplitValue(tokenTooltipData.cache_write_anomaly)
                 }}</span>
               </div>
             </div>
@@ -707,7 +734,10 @@
           >
             <span class="text-gray-400">{{ t('usage.timingRequestSize') }}</span>
             <span class="font-medium tabular-nums text-right">{{
-              formatRequestSize(timingTooltipData.detailed_timing?.request_content_length)
+              formatRequestSize(
+                timingTooltipData.detailed_timing?.request_raw_bytes ??
+                  timingTooltipData.detailed_timing?.request_content_length,
+              )
             }}</span>
             <span class="text-gray-400">{{ t('usage.timingAttempts') }}</span>
             <span class="font-medium tabular-nums text-right">{{
@@ -1083,6 +1113,114 @@
       </div>
     </MotionTransition>
   </Teleport>
+
+  <!-- Protocol conversion details render in a portal; pointer hover opens inspection and click pins it for touch use. -->
+  <Teleport to="body">
+    <MotionTransition name="fade">
+      <div
+        v-if="conversionTooltipVisible && conversionTooltipData?.protocol_conversion"
+        :inert="!conversionTooltipVisible || undefined"
+        ref="conversionTooltipRef"
+        data-testid="protocol-conversion-tooltip"
+        class="pointer-events-none fixed z-teleport-tooltip"
+        :class="{ invisible: !conversionTooltipReady }"
+        :style="{
+          left: conversionTooltipPosition.x + 'px',
+          top: conversionTooltipPosition.y + 'px',
+        }"
+      >
+        <div
+          class="w-max max-w-[calc(100vw-1.5rem)] break-words whitespace-normal tooltip-panel rounded-control px-3 py-2.5 text-xs shadow-xl md:whitespace-nowrap"
+        >
+          <div class="space-y-1.5">
+            <div class="text-xs font-semibold text-gray-300">
+              {{ t('requests.protocolConversion.title') }}
+            </div>
+            <div class="flex items-center justify-between gap-4">
+              <span class="text-gray-400">{{ t('requests.protocolConversion.mode') }}</span>
+              <span class="font-medium text-white">{{
+                getProtocolConversionModeLabel(
+                  conversionTooltipData.protocol_conversion.mode,
+                  translateKey,
+                )
+              }}</span>
+            </div>
+            <div class="flex items-center justify-between gap-4">
+              <span class="text-gray-400">{{
+                t('requests.protocolConversion.clientProtocol')
+              }}</span>
+              <span class="font-medium text-white">{{
+                getProtocolDisplayName(
+                  conversionTooltipData.protocol_conversion.client_protocol,
+                  translateKey,
+                )
+              }}</span>
+            </div>
+            <div class="flex items-center justify-between gap-4">
+              <span class="text-gray-400">{{
+                t('requests.protocolConversion.upstreamProtocol')
+              }}</span>
+              <span class="font-medium text-white">{{
+                getProtocolDisplayName(
+                  conversionTooltipData.protocol_conversion.upstream_protocol,
+                  translateKey,
+                )
+              }}</span>
+            </div>
+            <div
+              v-if="conversionTooltipData.protocol_conversion.dialect"
+              class="flex items-center justify-between gap-4"
+            >
+              <span class="text-gray-400">{{ t('requests.protocolConversion.dialect') }}</span>
+              <span class="font-mono font-medium text-cyan-300">{{
+                conversionTooltipData.protocol_conversion.dialect
+              }}</span>
+            </div>
+            <div
+              v-if="conversionTooltipData.protocol_conversion.replay_scheme"
+              class="flex items-center justify-between gap-4"
+            >
+              <span class="text-gray-400">{{ t('requests.protocolConversion.replayScheme') }}</span>
+              <span class="font-mono font-medium text-teal-300">{{
+                conversionTooltipData.protocol_conversion.replay_scheme
+              }}</span>
+            </div>
+            <div class="border-t border-gray-700 pt-1.5 dark:border-dark-600">
+              <template v-if="conversionTooltipLossItems.length > 0">
+                <div class="mb-1 text-gray-400">
+                  {{ t('requests.protocolConversion.losses') }}
+                </div>
+                <div
+                  v-for="item in conversionTooltipLossItems"
+                  :key="item.kind"
+                  data-testid="protocol-conversion-loss-row"
+                  class="flex items-center justify-between gap-4"
+                >
+                  <span class="text-amber-200">{{ item.label }}</span>
+                  <span class="font-mono font-medium tabular-nums text-amber-300"
+                    >×{{ item.count.toLocaleString() }}</span
+                  >
+                </div>
+              </template>
+              <div v-else class="text-emerald-300">
+                {{ t('requests.protocolConversion.lossless') }}
+              </div>
+            </div>
+          </div>
+          <div
+            v-if="conversionTooltipPosition.placement === 'right'"
+            class="tooltip-caret -left-1 -translate-y-1/2 border-b border-l"
+            :style="{ top: conversionTooltipPosition.arrowY + 'px' }"
+          ></div>
+          <div
+            v-else-if="conversionTooltipPosition.placement === 'left'"
+            class="tooltip-caret -right-1 -translate-y-1/2 border-r border-t"
+            :style="{ top: conversionTooltipPosition.arrowY + 'px' }"
+          ></div>
+        </div>
+      </div>
+    </MotionTransition>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -1139,6 +1277,11 @@ import GroupBadge from '@/components/common/GroupBadge.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
+import {
+  getProtocolConversionLossItems,
+  getProtocolConversionModeLabel,
+  getProtocolDisplayName,
+} from '@/utils/protocolConversion'
 import type { AdminUsageLog } from '@/api/usage.types'
 import type { Column } from '@/components/common/table/types'
 
@@ -1147,11 +1290,12 @@ import type { Column } from '@/components/common/table/types'
 // flags determine which details are exposed; user billing and provider charges use their
 // own amount formatters.
 //
-// Floating cost, token, and timing panels render outside table cells to escape
-// scrolling-container clipping. Their row identities are checked after Vue updates before
-// positioning, so a superseded opening cannot position another row's panel. Timing
-// additionally supports pinned inspection on touch screens. Viewport measurements choose a
-// side placement when space permits and clamp overlays when neither side fits.
+// Floating cost, token, timing, and protocol-conversion panels render outside table cells to
+// escape scrolling-container clipping. Their row identities are checked after Vue updates
+// before positioning, so a superseded opening cannot position another row's panel. Timing and
+// protocol conversion additionally support pinned inspection on touch screens. Viewport
+// measurements choose a side placement when space permits and clamp overlays when neither
+// side fits.
 
 // providerBilled multiplies the provider statistics cost by the provider rate. A missing
 // statistics cost uses total cost, a missing multiplier uses one, and NaN produces zero for
@@ -1187,6 +1331,9 @@ interface Props {
   // when presenting only actual user charges.
   showStandardCost?: boolean
   showUpstreamEndpoint?: boolean // upstream endpoint visibility flag
+  // showProtocolConversion enables administrator protocol conversion info triggers and
+  // detail tooltips; user-facing tables keep it false so internal route details stay hidden.
+  showProtocolConversion?: boolean
   // userClickable permits member names to emit administrator balance navigation; user pages
   // disable this action for team member rows.
   userClickable?: boolean
@@ -1211,6 +1358,7 @@ const props = withDefaults(defineProps<Props>(), {
   showProviderBilling: true,
   showStandardCost: true,
   showUpstreamEndpoint: true,
+  showProtocolConversion: false,
   userClickable: true,
   compactUserColumn: false,
   flat: false,
@@ -1226,7 +1374,7 @@ const emit = defineEmits<{
 // Translation, balance and USD formatting, and clipboard access supply presentation and
 // copy feedback for displayed usage rows.
 const { t } = useI18n()
-const { balanceUnitSymbol, usdUnitSymbol, formatBalanceAmount, formatUsdAmount } =
+const { prefixBalanceSymbol, usdUnitSymbol, formatBalanceAmount, formatUsdAmount } =
   useBalanceDisplay()
 const { copyToClipboard } = useClipboard()
 // copiedRequestId marks the upstream identifier whose copy action most recently succeeded
@@ -1237,7 +1385,11 @@ const copiedRequestId = ref<string | null>(null)
 const showProviderBilling = props.showProviderBilling
 const showStandardCost = props.showStandardCost
 const showUpstreamEndpoint = props.showUpstreamEndpoint
+const showProtocolConversion = computed(() => props.showProtocolConversion)
 const userClickable = props.userClickable
+// translateKey adapts vue-i18n's overloaded t function to pure protocol-conversion helpers.
+const translateKey = (key: string, fallback?: string): string =>
+  fallback !== undefined ? t(key, fallback) : t(key)
 // compactUserColumn follows the parent's compact member-column preference for team table
 // width and email truncation.
 const compactUserColumn = computed(() => props.compactUserColumn)
@@ -1357,6 +1509,118 @@ const tokenTooltipRef = ref<HTMLElement | null>(null)
 const tokenTooltipPosition = ref<TooltipPosition>({ x: 0, y: 0, arrowY: 0, placement: 'overlay' })
 const tokenTooltipData = ref<AdminUsageLog | null>(null)
 
+// tokenTooltipCacheWrites uses the same recorded buckets as the usage cell.
+const tokenTooltipCacheWrites = computed(() =>
+  tokenTooltipData.value ? cacheWriteBuckets(tokenTooltipData.value) : [],
+)
+
+// CacheWriteBucket pairs a displayed count with its concrete billed cache lifetime.
+interface CacheWriteBucket {
+  ttl: '5m' | '30m' | '1h' | '12h' // Concrete billed cache lifetime tag.
+  tokens: number // Positive token count for this bucket.
+}
+
+// cacheWriteBuckets partitions cache_creation_tokens into strictly one two-tier lifetime
+// family (5m/1h or 30m/12h). Untagged or partial counts assign the missing remainder to the
+// family's default short bucket and overreported counts cap at total, so displayed buckets
+// never expose untagged cache-write counts.
+function cacheWriteBuckets(row: AdminUsageLog): CacheWriteBucket[] {
+  const total = row.cache_creation_tokens
+  if (!(total > 0)) return []
+
+  const hasOpenAIBuckets =
+    row.cache_creation_30m_tokens != null || row.cache_creation_12h_tokens != null
+  const hasClaudeBuckets =
+    (row.cache_creation_5m_tokens ?? 0) > 0 || (row.cache_creation_1h_tokens ?? 0) > 0
+  const normalizedPlatform = (row.platform || '').trim().toLowerCase()
+  const isOpenAIFamily =
+    hasOpenAIBuckets ||
+    (!hasClaudeBuckets &&
+      (normalizedPlatform === 'openai' ||
+        normalizedPlatform === 'grok' ||
+        /^(gpt-|chatgpt-|o1|o3|o4|codex)/i.test((row.model || '').trim())))
+
+  const shortTtl = isOpenAIFamily ? '30m' : '5m'
+  const longTtl = isOpenAIFamily ? '12h' : '1h'
+  let shortTokens = Math.max(
+    isOpenAIFamily ? (row.cache_creation_30m_tokens ?? 0) : (row.cache_creation_5m_tokens ?? 0),
+    0,
+  )
+  let longTokens = Math.max(
+    isOpenAIFamily ? (row.cache_creation_12h_tokens ?? 0) : (row.cache_creation_1h_tokens ?? 0),
+    0,
+  )
+  const sum = shortTokens + longTokens
+  if (sum < total) {
+    shortTokens += total - sum
+  } else if (sum > total) {
+    shortTokens = Math.min(shortTokens, total)
+    longTokens = total - shortTokens
+  }
+  const buckets: CacheWriteBucket[] = []
+  if (shortTokens > 0) buckets.push({ ttl: shortTtl, tokens: shortTokens })
+  if (longTokens > 0) buckets.push({ ttl: longTtl, tokens: longTokens })
+  return buckets
+}
+
+// cacheWriteAnomalyKindLabel resolves the compact localized status label for an upstream
+// cache-write discrepancy category.
+function cacheWriteAnomalyKindLabel(
+  kind: NonNullable<AdminUsageLog['cache_write_anomaly']>['kind'],
+): string {
+  if (kind === 'partial_breakdown') return t('admin.usage.cacheWriteAnomalyKindPartial')
+  if (kind === 'missing_total') return t('admin.usage.cacheWriteAnomalyKindMissingTotal')
+  return t('admin.usage.cacheWriteAnomalyKindExceeds')
+}
+
+// cacheWriteAnomalyRawSplitLabel names the reported short and long TTL pair for the compact
+// anomaly diagnostic section inside the token detail tooltip.
+function cacheWriteAnomalyRawSplitLabel(
+  anomaly: NonNullable<AdminUsageLog['cache_write_anomaly']>,
+): string {
+  const isOpenAI = anomaly.reported_30m != null || anomaly.reported_12h != null
+  return t('admin.usage.cacheWriteAnomalyRawSplit', {
+    short: isOpenAI ? '30m' : '5m',
+    long: isOpenAI ? '12h' : '1h',
+  })
+}
+
+// cacheWriteAnomalyRawSplitValue formats the raw upstream short and long TTL counts, keeping
+// omitted optional OpenAI pointers distinguishable as '-' rather than zero.
+function cacheWriteAnomalyRawSplitValue(
+  anomaly: NonNullable<AdminUsageLog['cache_write_anomaly']>,
+): string {
+  if (anomaly.reported_30m != null || anomaly.reported_12h != null) {
+    const shortText = anomaly.reported_30m != null ? anomaly.reported_30m.toLocaleString() : '-'
+    const longText = anomaly.reported_12h != null ? anomaly.reported_12h.toLocaleString() : '-'
+    return `${shortText} / ${longText}`
+  }
+  return `${(anomaly.reported_5m ?? 0).toLocaleString()} / ${(anomaly.reported_1h ?? 0).toLocaleString()}`
+}
+
+// formatCacheWriteAnomalyText formats administrator cache-write anomaly kind and raw upstream
+// counts for inline badge hover titles.
+function formatCacheWriteAnomalyText(
+  anomaly: NonNullable<AdminUsageLog['cache_write_anomaly']>,
+): string {
+  const parts: string[] = [`total:${anomaly.reported_total.toLocaleString()}`]
+  if (anomaly.reported_30m != null || anomaly.reported_12h != null) {
+    parts.push(`30m:${anomaly.reported_30m != null ? anomaly.reported_30m.toLocaleString() : '-'}`)
+    parts.push(`12h:${anomaly.reported_12h != null ? anomaly.reported_12h.toLocaleString() : '-'}`)
+  } else {
+    parts.push(`5m:${(anomaly.reported_5m ?? 0).toLocaleString()}`)
+    parts.push(`1h:${(anomaly.reported_1h ?? 0).toLocaleString()}`)
+  }
+  const raw = parts.join(', ')
+  if (anomaly.kind === 'partial_breakdown') {
+    return t('admin.usage.cacheWriteAnomalyPartial', { raw })
+  }
+  if (anomaly.kind === 'missing_total') {
+    return t('admin.usage.cacheWriteAnomalyMissingTotal', { raw })
+  }
+  return t('admin.usage.cacheWriteAnomalyExceeds', { raw })
+}
+
 // timingTooltipVisible, timingTooltipReady, timingTooltipRef, timingTooltipPosition, and
 // timingTooltipData coordinate the timing panel: selection and mounting precede measured
 // positioning, then readiness reveals its content.
@@ -1369,6 +1633,28 @@ const timingTooltipData = ref<AdminUsageLog | null>(null)
 // while timingTooltipPinned keeps inspection open after pointer exit.
 const timingTooltipAnchor = ref<HTMLElement | null>(null)
 const timingTooltipPinned = ref(false)
+
+// conversionTooltipVisible, conversionTooltipReady, conversionTooltipRef,
+// conversionTooltipPosition, and conversionTooltipData coordinate the administrator
+// protocol-conversion floating panel across render measurement and viewport clamping.
+const conversionTooltipVisible = ref(false)
+const conversionTooltipReady = ref(false)
+const conversionTooltipRef = ref<HTMLElement | null>(null)
+const conversionTooltipPosition = ref<TooltipPosition>({
+  x: 0,
+  y: 0,
+  arrowY: 0,
+  placement: 'overlay',
+})
+const conversionTooltipData = ref<AdminUsageLog | null>(null)
+// conversionTooltipAnchor and conversionTooltipPinned mirror timing-panel touch pinning so
+// administrators can tap a conversion badge to keep its loss breakdown open.
+const conversionTooltipAnchor = ref<HTMLElement | null>(null)
+const conversionTooltipPinned = ref(false)
+// conversionTooltipLossItems formats the active row's loss_counts in deterministic key order.
+const conversionTooltipLossItems = computed(() =>
+  getProtocolConversionLossItems(conversionTooltipData.value?.protocol_conversion, translateKey),
+)
 
 // TooltipPlacement identifies a side panel or a centered viewport-clamped overlay.
 type TooltipPlacement = 'left' | 'right' | 'overlay'
@@ -1469,7 +1755,7 @@ const getRequestTypeBadgeClass = (row: AdminUsageLog): string => {
     return 'bg-violet-100 text-violet-800 dark:bg-violet-900 dark:text-violet-200'
   if (requestType === 'stream')
     return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
-  if (requestType === 'sync') return 'bg-gray-100 text-gray-800 dark:bg-dark-700 dark:text-dark-100'
+  if (requestType === 'sync') return 'bg-surface-strong text-gray-800 dark:text-dark-100'
   return 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
 }
 
@@ -1484,7 +1770,7 @@ const formatUserAgent = (ua: string): string => {
 const formatDetailedBalance = (value: number | null | undefined): string =>
   formatBalanceAmount(value, {
     fractionDigits: 6,
-    fallback: `${balanceUnitSymbol.value}0.000000`,
+    fallback: prefixBalanceSymbol('0.000000'),
   })
 
 // formatDetailedUsdAmount formats six-decimal provider amounts using the USD formatter.
@@ -1634,18 +1920,87 @@ const toggleTimingTooltip = async (event: MouseEvent, row: AdminUsageLog) => {
   await updateTimingTooltip(event, row)
 }
 
-// handleTimingTooltipDocumentClick ignores clicks contained by the current timing anchor.
-// Every other document click closes the panel, clearing its pinned state and stored row
-// through closeTimingTooltip.
+// handleTimingTooltipDocumentClick ignores clicks contained by the current timing or
+// protocol-conversion anchor and closes pinned inspection panels on outside clicks.
 const handleTimingTooltipDocumentClick = (event: MouseEvent) => {
   const target = event.target
-  if (
+  const inTimingAnchor =
     timingTooltipAnchor.value &&
     target instanceof Node &&
     timingTooltipAnchor.value.contains(target)
+  if (!inTimingAnchor) {
+    closeTimingTooltip()
+  }
+  const inConversionAnchor =
+    conversionTooltipAnchor.value &&
+    target instanceof Node &&
+    conversionTooltipAnchor.value.contains(target)
+  if (!inConversionAnchor) {
+    closeConversionTooltip()
+  }
+}
+
+// updateConversionTooltip opens protocol-conversion details for an administrator row with
+// recorded conversion metadata and measures its rendered panel after nextTick. Superseded or
+// closed openings exit before publishing viewport coordinates.
+const updateConversionTooltip = async (event: MouseEvent, row: AdminUsageLog) => {
+  if (!props.showProtocolConversion || !row.protocol_conversion) return
+  const target = event.currentTarget as HTMLElement
+  const rect = target.getBoundingClientRect()
+  conversionTooltipAnchor.value = target
+  conversionTooltipData.value = row
+  conversionTooltipReady.value = false
+  conversionTooltipVisible.value = true
+  await nextTick()
+
+  if (
+    !conversionTooltipVisible.value ||
+    conversionTooltipData.value !== row ||
+    !conversionTooltipRef.value
   )
     return
-  closeTimingTooltip()
+  conversionTooltipPosition.value = calculateTooltipPosition(
+    rect,
+    conversionTooltipRef.value.getBoundingClientRect(),
+  )
+  conversionTooltipReady.value = true
+}
+
+// showConversionTooltip opens hover details while no row has been pinned by a click.
+const showConversionTooltip = (event: MouseEvent, row: AdminUsageLog) => {
+  if (conversionTooltipPinned.value) return
+  void updateConversionTooltip(event, row)
+}
+
+// closeConversionTooltip resets visibility, readiness, anchor, and pin state for the
+// protocol-conversion floating panel.
+const closeConversionTooltip = () => {
+  conversionTooltipVisible.value = false
+  conversionTooltipReady.value = false
+  conversionTooltipData.value = null
+  conversionTooltipAnchor.value = null
+  conversionTooltipPinned.value = false
+}
+
+// hideConversionTooltip closes unpinned protocol-conversion hover inspection on pointer exit.
+const hideConversionTooltip = () => {
+  if (conversionTooltipPinned.value) return
+  closeConversionTooltip()
+}
+
+// toggleConversionTooltip pins protocol-conversion inspection on click or closes an already
+// pinned panel for the same row.
+const toggleConversionTooltip = async (event: MouseEvent, row: AdminUsageLog) => {
+  if (
+    conversionTooltipVisible.value &&
+    conversionTooltipPinned.value &&
+    conversionTooltipData.value === row
+  ) {
+    closeConversionTooltip()
+    return
+  }
+  conversionTooltipPinned.value = true
+  await updateConversionTooltip(event, row)
 }
 
 onMounted(() => {

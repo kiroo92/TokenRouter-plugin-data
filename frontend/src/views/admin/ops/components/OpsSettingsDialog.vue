@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import Skeleton from '@/components/common/Skeleton.vue'
+
 import Disclosure from '@/components/common/Disclosure.vue'
 
 import { ref, computed, watch } from 'vue'
@@ -394,8 +396,34 @@ async function saveAllSettings() {
     width="extra-wide"
     @close="emit('close')"
   >
-    <div v-if="loading" class="py-10 text-center text-sm text-gray-500">
-      {{ t('common.loading') }}
+    <div
+      v-if="loading"
+      class="space-y-6"
+      role="status"
+      :aria-label="t('common.loading')"
+      aria-busy="true"
+      data-loading-skeleton
+    >
+      <div class="space-y-3 rounded-surface bg-surface-subtle p-4" aria-hidden="true">
+        <Skeleton :width="142" :height="18" />
+        <div class="space-y-2">
+          <Skeleton :width="124" :height="14" />
+          <Skeleton :height="36" />
+          <Skeleton :width="260" :height="12" class="max-w-full" />
+        </div>
+      </div>
+      <div
+        v-for="section in 2"
+        :key="section"
+        class="space-y-3 rounded-surface bg-surface-subtle p-4"
+        aria-hidden="true"
+      >
+        <Skeleton :width="176" :height="18" />
+        <div class="flex items-center justify-between gap-4">
+          <Skeleton :width="124" :height="16" />
+          <Skeleton :width="44" :height="24" class="shrink-0 rounded-full" />
+        </div>
+      </div>
     </div>
 
     <div v-else-if="runtimeSettings && emailConfig && advancedSettings" class="space-y-6">
@@ -411,7 +439,7 @@ async function saveAllSettings() {
       </div>
 
       <!-- Collection and evaluation frequency -->
-      <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+      <div class="rounded-surface bg-surface-subtle p-4">
         <h4 class="mb-3 text-sm font-semibold text-gray-900 dark:text-white">{{
           t('admin.ops.settings.dataCollection')
         }}</h4>
@@ -431,7 +459,7 @@ async function saveAllSettings() {
       </div>
 
       <!-- Alert email configuration -->
-      <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+      <div class="rounded-surface bg-surface-subtle p-4">
         <h4 class="mb-3 text-sm font-semibold text-gray-900 dark:text-white">{{
           t('admin.ops.settings.alertConfig')
         }}</h4>
@@ -468,12 +496,12 @@ async function saveAllSettings() {
               <span
                 v-for="email in emailConfig.alert.recipients"
                 :key="email"
-                class="inline-flex items-center gap-2 rounded-full bg-primary-100 px-3 py-1 text-xs font-medium text-primary-700 dark:bg-primary-500/8 dark:text-primary-500"
+                class="inline-flex items-center gap-2 rounded-full border border-black/6 bg-surface px-3 py-1 text-xs font-medium text-gray-700 dark:border-dark-700 dark:text-dark-200"
               >
                 {{ email }}
                 <button
                   type="button"
-                  class="text-primary-700/80 hover:text-primary-900"
+                  class="text-gray-400 transition-colors hover:text-gray-900 dark:text-dark-400 dark:hover:text-white"
                   @click="removeRecipient('alert', email)"
                   >×</button
                 >
@@ -492,7 +520,7 @@ async function saveAllSettings() {
       </div>
 
       <!-- Scheduled report configuration -->
-      <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+      <div class="rounded-surface bg-surface-subtle p-4">
         <h4 class="mb-3 text-sm font-semibold text-gray-900 dark:text-white">{{
           t('admin.ops.settings.reportConfig')
         }}</h4>
@@ -529,12 +557,12 @@ async function saveAllSettings() {
               <span
                 v-for="email in emailConfig.report.recipients"
                 :key="email"
-                class="inline-flex items-center gap-2 rounded-full bg-primary-100 px-3 py-1 text-xs font-medium text-primary-700 dark:bg-primary-500/8 dark:text-primary-500"
+                class="inline-flex items-center gap-2 rounded-full border border-black/6 bg-surface px-3 py-1 text-xs font-medium text-gray-700 dark:border-dark-700 dark:text-dark-200"
               >
                 {{ email }}
                 <button
                   type="button"
-                  class="text-primary-700/80 hover:text-primary-900"
+                  class="text-gray-400 transition-colors hover:text-gray-900 dark:text-dark-400 dark:hover:text-white"
                   @click="removeRecipient('report', email)"
                   >×</button
                 >
@@ -579,7 +607,7 @@ async function saveAllSettings() {
       </div>
 
       <!-- Metric threshold settings -->
-      <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+      <div class="rounded-surface bg-surface-subtle p-4">
         <h4 class="mb-3 text-sm font-semibold text-gray-900 dark:text-white">{{
           t('admin.ops.settings.metricThresholds')
         }}</h4>
@@ -654,7 +682,7 @@ async function saveAllSettings() {
       <!-- Advanced dashboard settings -->
       <Disclosure
         summary-class="cursor-pointer p-4 text-sm font-semibold text-gray-900 dark:text-white"
-        class="rounded-surface bg-gray-50 dark:bg-dark-950"
+        class="rounded-surface bg-surface-subtle"
       >
         <template #summary>
           {{ t('admin.ops.settings.advancedSettings') }}

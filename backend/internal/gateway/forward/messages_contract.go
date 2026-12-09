@@ -200,14 +200,9 @@ type MessagePorts interface {
 	// together with InjectMetadata to the normalizer after the system path.
 	Metadata(context.Context, *requeststate.ParsedRequest) string
 	// NormalizeOAuth applies system-cache and metadata choices to OAuth request
-	// JSON. Messages republishes its returned bytes before cache and tool handling;
+	// JSON. Messages republishes its returned bytes before tool handling;
 	// storage sharing and optional rewrite behavior belong to the implementation.
 	NormalizeOAuth([]byte, NormalizeOptions) []byte
-	// RewriteCache applies configured OAuth cache-control preparation to the
-	// current normalized body. Messages reparses that result before tool adaptation
-	// and the later CacheLimit pass, so downstream steps see the selected request
-	// structure.
-	RewriteCache(context.Context, []byte) []byte
 	// RewriteTools returns adapted tool bytes and whether a tool-name rewrite
 	// was found. A true result is published before BindTools; false selects the
 	// ToolsLast path and does not bind new response-name state.
@@ -226,25 +221,15 @@ type MessagePorts interface {
 	// successful parsed-body replacement before later cache and model preparation
 	// continues.
 	NormalizeDateline(context.Context, []byte) ([]byte, bool)
-	// CacheLimit enforces the Anthropic request's total cache-control marker
-	// limit after optional mimic/dateline handling. Messages republishes its return
-	// before platform mapping and TTL injection, independently of which system
-	// rewrite path ran.
-	CacheLimit([]byte) []byte
 	// PlatformModel resolves the Anthropic upstream name after provider mapping.
 	// Messages replaces both body model and parsed model when it changes, while
 	// retaining the original client name for completion metadata.
 	PlatformModel(string) string
-	// InjectTTL reports whether selected-provider settings enable cache TTL
-	// injection for this request. A true result applies CacheTTL after model
-	// normalization and before credentials, with parsed replacement required for
-	// continued execution.
-	InjectTTL(context.Context) bool
-	// CacheTTL applies the selected one-hour cache-control TTL request rewrite.
-	// Messages calls it after TTL eligibility and republishes its return before
-	// credential/transport preparation; callback ownership remains with the
-	// implementation.
-	CacheTTL([]byte) []byte
+	// CachePolicy applies group Anthropic prompt-cache breakpoint placement,
+	// four-breakpoint limit enforcement, and ephemeral TTL rewriting for the
+	// resolved upstream model. Messages republishes its return before
+	// credential and transport preparation.
+	CachePolicy(context.Context, []byte, string) []byte
 	// Credential resolves and retains credentials for the prepared provider
 	// request. An error stops before transport and compatibility filters; success
 	// makes that retained credential available to the later executor exchange.
@@ -342,6 +327,17 @@ type MessagePorts interface {
 	GenericError()
 	// ServiceTier returns response-tier evidence collected by the current response adapter.
 	ServiceTier() string
+}
+
+// nativeMessagesReplayPreparer optionally unpacks or removes trc1 continuity
+// envelopes on native Anthropic Messages requests before cache-limit counting
+// and thinking-block filters inspect the payload.
+type nativeMessagesReplayPreparer interface {
+	// PrepareNativeReplay unpacks matching token-path trc1 continuity envelopes
+	// or deletes incompatible blocks for the supplied upstream model. Disabled
+	// runtimes and requests without a valid token-path carrier return body
+	// byte-for-byte unchanged.
+	PrepareNativeReplay(ctx context.Context, body []byte, model string) ([]byte, error)
 }
 
 // ShouldRetry reports whether caller-supplied retry eligibility permits HTTP 403

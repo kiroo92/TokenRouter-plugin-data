@@ -24,28 +24,37 @@ type ModelPlatformRules struct {
 	// NormalizeQoder compares route aliases on Qoder records. A nil callback leaves
 	// whitelist matching to exact case-folded names and terminal wildcard prefixes.
 	NormalizeQoder func(string) string
-	// QoderCompatible checks site eligibility for Qoder records. When nil, model
-	// admission does not impose an additional site check through this rule.
+	// QoderCompatible checks account eligibility for Qoder records. When nil, model
+	// admission does not impose an additional account check through this rule.
 	QoderCompatible func(string) bool
 	// OpenAIOAuthServable adds account-model eligibility for OpenAI OAuth records.
 	// A nil callback leaves that check to other callers or admission layers.
 	OpenAIOAuthServable func(string) bool
 }
 
-// IsModelSupported reports whether a requested model passes provider admission.
-// Nil records are rejected. Mapping executes once before whitelist membership,
-// so an alias is tested through its target rather than its request spelling.
+// IsModelSupported reports whether a requested model passes provider admission
+// without a request reasoning effort. It delegates to IsModelSupportedForEffort
+// with an empty effort so ordinary admission evaluates model_mapping only.
+func (r *Record) IsModelSupported(requestedModel string, defaults ModelMappingDefaults, rules ModelPlatformRules) bool {
+	return r.IsModelSupportedForEffort(requestedModel, "", defaults, rules)
+}
+
+// IsModelSupportedForEffort reports whether a requested model and optional
+// reasoning effort pass provider admission. Nil records are rejected. Mapping
+// executes once (checking effort_model_mapping when effort is nonblank before
+// falling back to model_mapping), so an alias is tested through its final
+// target rather than its request spelling.
 //
 // The effective scope distinguishes ordinary explicit whitelists from finite
-// OpenAI shadow models. Qoder site compatibility and OpenAI OAuth eligibility
+// OpenAI shadow models. Qoder account eligibility and OpenAI OAuth eligibility
 // apply to the mapped target after membership succeeds. Supplied callbacks can
 // read live record state, so callers keep configuration stable during a check.
-func (r *Record) IsModelSupported(requestedModel string, defaults ModelMappingDefaults, rules ModelPlatformRules) bool {
+func (r *Record) IsModelSupportedForEffort(requestedModel, effort string, defaults ModelMappingDefaults, rules ModelPlatformRules) bool {
 	if r == nil {
 		return false
 	}
 	mapping := ResolveModelMapping(r, defaults)
-	model, _ := ResolveMappedModel(mapping, requestedModel)
+	model, _, _ := ResolveMappedModelForEffort(mapping, ResolveEffortModelMapping(r), requestedModel, effort)
 	scope := r.effectiveModelScope(defaults, mapping)
 	if !ModelInFinalWhitelist(r.Platform, model, scope, rules.NormalizeQoder) {
 		return false
@@ -55,7 +64,7 @@ func (r *Record) IsModelSupported(requestedModel string, defaults ModelMappingDe
 
 // modelPlatformAllows reports whether a final model passes supplied platform
 // callbacks for a nonnil record. A record with per-model protocol declarations
-// requires the model to be declared; Qoder site and OpenAI OAuth checks use
+// requires the model to be declared; Qoder account and OpenAI OAuth checks use
 // their supplied callbacks. Missing callbacks leave those checks to callers.
 func (r *Record) modelPlatformAllows(model string, rules ModelPlatformRules) bool {
 	if protocols := r.ModelProtocols(); protocols != nil {
@@ -72,7 +81,7 @@ func (r *Record) modelPlatformAllows(model string, rules ModelPlatformRules) boo
 	return true
 }
 
-// FinalModelWhitelisted checks effective whitelist membership and Qoder site
+// FinalModelWhitelisted checks effective whitelist membership and Qoder account
 // eligibility for an already selected final model. Nil records are rejected and
 // model is used directly, so callers perform their intended mapping beforehand.
 //
@@ -134,12 +143,13 @@ func (r *Record) GetConfiguredRequestModels(defaults ModelMappingDefaults) []str
 		return nil
 	}
 	mapping := ResolveModelMapping(r, defaults)
+	effortMapping := ResolveEffortModelMapping(r)
 	scope := r.effectiveModelScope(defaults, mapping)
 	var platformModels []string
 	if defaults.Models != nil {
 		platformModels = defaults.Models(r)
 	}
-	return configuredRequestModels(mapping, scope, platformModels, func(model string) bool { return ModelInFinalWhitelist(r.Platform, model, scope, nil) })
+	return configuredRequestModels(mapping, effortMapping, scope, platformModels, func(model string) bool { return ModelInFinalWhitelist(r.Platform, model, scope, nil) })
 }
 
 // ResolveMappedModel returns one mapping target and whether a rule matched.

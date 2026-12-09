@@ -14,8 +14,12 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -59,6 +63,14 @@ import (
 // can replace the provider, while later timeout requires reconnection.
 func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, firstClientMessage []byte) error {
 	p, o, hooks := s.Port, s.Options, s.Hooks
+	turnContext := func(turn int) context.Context {
+		if hooks != nil && hooks.ContextForTurn != nil {
+			if turnCtx := hooks.ContextForTurn(turn); turnCtx != nil {
+				return turnCtx
+			}
+		}
+		return ctx
+	}
 	var turnParameters atomic.Pointer[Parameters]
 	initial := DefaultParameters()
 	// Truncate static durations to whole-second fallback parameters, dropping
@@ -230,6 +242,13 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 		Source:                   "passthrough",
 	})
 	p.SetUpstreamModel(firstUpstreamModel)
+	// Prepare outbound trc1 carrier replay on turn one's context before dialing
+	// upstream so invalid token-path JSON closes locally while turnPayloads
+	// retains pre-replay bytes and turn one captures native_replay diagnostics.
+	preparedFirstOutbound, replayErr := prepareOutboundNativeReplay(turnContext(1), p, o.ProviderID, firstUpstreamModel, firstClientMessage)
+	if replayErr != nil {
+		return p.CloseError(1008, "invalid websocket request payload", replayErr)
+	}
 	if err := p.PrepareDial(ctx, firstClientMessage, promptCacheKey); err != nil {
 		return err
 	}
@@ -330,9 +349,17 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 			if msgType != TextFrame && msgType != 2 {
 				return payload, nil, nil
 			}
+			if err := wirejson.ValidateRequestObject(payload); err != nil {
+				return payload, nil, p.CloseError(1008, "invalid websocket request payload", err)
+			}
 			// Apply user replacements before later-frame policy checks, so moderation
 			// and provider normalization inspect the content selected for forwarding.
 			payload = p.PromptReplace(ctx, payload)
+			// Normalize Codex standalone missing-call-ID outputs on subsequent
+			// dedicated-session frames before moderation and upstream forwarding.
+			if normalizedPayload, normRes := requeststate.NormalizeCodexBootstrapsForClient(payload, s.Options.Codex); normRes.Changed() {
+				payload = normalizedPayload
+			}
 			eventType := strings.TrimSpace(gjson.GetBytes(payload, "type").String())
 			isResponseCreate := eventType == "response.create"
 			responseCreateAt := time.Time{}
@@ -468,6 +495,13 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 			// succeed. Rejected frames retain those two fields, while requested effort
 			// was captured earlier and can already reflect this rejected request.
 			if policyErr == nil && blocked == nil && isResponseCreate {
+				// Validate and prepare outbound trc1 carrier replay on turnNo's context
+				// before turn admission and queue publication so rejected payloads cancel
+				// cleanly and accepted turns record native_replay diagnostics on their scope.
+				preparedOutbound, replayErr := prepareOutboundNativeReplay(turnContext(turnNo), p, o.ProviderID, model, out)
+				if replayErr != nil {
+					return payload, nil, p.CloseError(1008, "invalid websocket request payload", replayErr)
+				}
 				if hooks != nil && hooks.BeforeTurn != nil {
 					if err := hooks.BeforeTurn(turnNo); err != nil {
 						return payload, nil, err
@@ -502,6 +536,9 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 					hooks.TurnStarted(turnNo, responseCreateAt)
 				}
 				acceptedTurn = true
+				// Strip wire effort only on the outbound copy after usageMeta and
+				// turnPayloads have recorded the intact effective effort for accounting.
+				out = stripOutboundEffort(ctx, p, routingModel, preparedOutbound)
 			}
 			return out, blocked, policyErr
 		},
@@ -558,7 +595,8 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 	firstPerformance := beginPerformance(1, time.Now())
 	upstreamFirstMessageSent := false
 	firstWriteCtx, cancelFirstWrite := context.WithTimeout(ctx, o.WriteTimeout)
-	firstWriteErr := relayUpstreamFrameConn.WriteFrame(firstWriteCtx, TextFrame, firstClientMessage)
+	outboundFirstMessage := stripOutboundEffort(ctx, p, firstRoutingModel, preparedFirstOutbound)
+	firstWriteErr := relayUpstreamFrameConn.WriteFrame(firstWriteCtx, TextFrame, outboundFirstMessage)
 	cancelFirstWrite()
 	if firstWriteErr != nil {
 		return WrapIngressTurnError(
@@ -648,12 +686,13 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 				if turnOriginalModel == "" {
 					turnOriginalModel = turn.RequestModel
 				}
-				turnResult := &ForwardResult{
+				turnResult := &forward.OpenAIResult{
 					RequestID: turn.RequestID,
 					Usage: wire.ForwardUsage{
 						InputTokens:              turn.Usage.InputTokens,
 						OutputTokens:             turn.Usage.OutputTokens,
 						CacheCreationInputTokens: turn.Usage.CacheCreationInputTokens,
+						CacheWriteDetails:        turn.Usage.CacheWriteDetails,
 						CacheReadInputTokens:     turn.Usage.CacheReadInputTokens,
 						ImageOutputTokens:        turn.Usage.ImageOutputTokens,
 					},
@@ -670,6 +709,7 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 					ResponseHeaders:             cloneHeaders(handshakeHeaders),
 					Duration:                    turn.Duration,
 					Timings:                     turn.Timings,
+					ProtocolConversion:          telemetry.ProtocolConversionFromContext(turnContext(turnNo)),
 					ClientDisconnect:            turn.Timings != nil && turn.Timings.Values["client_disconnected"] == 1,
 				}
 				p.Log(fmt.Sprintf(
@@ -781,12 +821,13 @@ func (s *PassthroughSession) Run(ctx context.Context, clientConn ClientSocket, f
 		return p.CloseError(status, reason, cause)
 	}
 
-	result := &ForwardResult{
+	result := &forward.OpenAIResult{
 		RequestID: relayResult.RequestID,
 		Usage: wire.ForwardUsage{
 			InputTokens:              relayResult.Usage.InputTokens,
 			OutputTokens:             relayResult.Usage.OutputTokens,
 			CacheCreationInputTokens: relayResult.Usage.CacheCreationInputTokens,
+			CacheWriteDetails:        relayResult.Usage.CacheWriteDetails,
 			CacheReadInputTokens:     relayResult.Usage.CacheReadInputTokens,
 			ImageOutputTokens:        relayResult.Usage.ImageOutputTokens,
 		},

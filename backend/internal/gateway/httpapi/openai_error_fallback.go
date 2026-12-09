@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // openai_error_fallback.go decides whether forwarding failures still need
@@ -25,6 +27,25 @@ import (
 // recognized error prefixes as evidence; it infers prior delivery from those
 // observations rather than decoding the existing body.
 
+// IsAnthropicBetaBlockedError reports whether err carries a local Anthropic
+// beta policy rejection so OpenAI attempt bridges can skip provider penalties
+// and Cyber warning recording.
+func IsAnthropicBetaBlockedError(err error) bool {
+	_, ok := AnthropicBetaBlockedMessage(err)
+	return ok
+}
+
+// AnthropicBetaBlockedMessage extracts the client-facing denial message when
+// err carries a local Anthropic beta policy rejection. Callers outside the
+// upstream anthropic package use this helper to write HTTP 400 errors directly.
+func AnthropicBetaBlockedMessage(err error) (string, bool) {
+	blocked, ok := errors.AsType[*anthropic.BetaBlockedError](err)
+	if !ok {
+		return "", false
+	}
+	return blocked.Message, true
+}
+
 // EnsureResponse attempts a protocol failure response when the current writer
 // still needs one. A nil context or writer returns false. Both heartbeat
 // writers are stopped before output state is examined, and a Compact heartbeat
@@ -32,12 +53,14 @@ import (
 //
 // Heartbeat-adjusted bytes distinguish Images padding from response content,
 // and Compact content from keepalive-only commitment. Existing meaningful
-// committed output suppresses this fallback; padding can still receive JSON
-// and Compact keepalives can receive a terminal event. Cyber-warning evidence
-// supplies a request error and valid upstream status. Model-attribute failures
-// retain their structured status and reason; remaining errors receive the
-// generic 502 message. True reports attempted presentation,
-// not successful network delivery.
+// committed output or an already delivered terminal SSE frame suppresses this
+// fallback; padding can still receive JSON and Compact keepalives can receive a
+// terminal event. Cyber-warning evidence supplies a request error and valid
+// upstream status. Model-attribute failures retain their structured status and
+// reason; local Anthropic beta policy rejections mark Ops client business
+// limitation and write HTTP 400 invalid_request_error; remaining errors receive
+// the generic 502 message. True reports attempted presentation, not successful
+// network delivery.
 func (h OpenAIErrorOutput) EnsureResponse(c *gin.Context, streamStarted bool, err error) bool {
 	if c == nil || c.Writer == nil {
 		return false
@@ -58,13 +81,23 @@ func (h OpenAIErrorOutput) EnsureResponse(c *gin.Context, streamStarted bool, er
 		imageKeepaliveResponseWritten = adjustedSize >= 0
 	}
 	compactKeepaliveHasMeaningfulOutput := compactKeepaliveCommitted && HeartbeatAdjustedWrittenSize(c) > 0
-	// Dedicated commitment suppresses replacement after meaningful output, but
-	// a keepalive-only Compact commitment still needs its terminal Responses event.
-	if (IsResponseCommitted(c) && (!compactKeepaliveCommitted || compactKeepaliveHasMeaningfulOutput)) ||
+	// Dedicated commitment or an already delivered terminal SSE frame suppresses
+	// replacement after meaningful output, while a keepalive-only Compact
+	// commitment still needs its terminal Responses event.
+	if TerminalSSEDelivered(c) ||
+		(IsResponseCommitted(c) && (!compactKeepaliveCommitted || compactKeepaliveHasMeaningfulOutput)) ||
 		(!compactKeepaliveCommitted && imageKeepaliveResponseWritten) {
 		return false
 	}
 	if WriteOpenAIModelAttributeError(c, err, streamStarted) {
+		return true
+	}
+	if blocked, ok := errors.AsType[*anthropic.BetaBlockedError](err); ok {
+		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		if c.Writer.Written() && !imageKeepalivePaddingOnly {
+			streamStarted = true
+		}
+		h.StreamError(c, http.StatusBadRequest, "invalid_request_error", blocked.Message, streamStarted)
 		return true
 	}
 	errType := "upstream_error"

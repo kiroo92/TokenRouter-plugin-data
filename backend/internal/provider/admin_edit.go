@@ -64,6 +64,11 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 	// after this read.
 	if input.PatchCredentials {
 		credentialInput = CloneValues(input.Credentials)
+		// Normalize effort-scoped mappings on the raw patch itself so locked
+		// storage merges canonical keys rather than raw submitted spellings.
+		if err := NormalizeEffortModelMappingCredentials(credentialInput); err != nil {
+			return nil, err
+		}
 		copy := *input
 		copy.Credentials = MergeCredentials(provider.Credentials, CloneValues(credentialInput))
 		input = &copy
@@ -149,6 +154,11 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 	}
 	if provider.IsCredentialShadow() && input.Credentials != nil {
 		provider.Credentials = SanitizeSparkShadowCredentials(input.Credentials)
+		// Validate effort-scoped mappings on Spark shadows after allowlist
+		// filtering so malformed effort labels cannot persist on shadow rows.
+		if err := NormalizeEffortModelMappingCredentials(provider.Credentials); err != nil {
+			return nil, err
+		}
 	} else if len(input.Credentials) > 0 {
 		incomingCredentials := PreserveProtocolCredentials(provider.Credentials, input.Credentials)
 		if IsOpenAIAPIKeyProvider(provider) {
@@ -166,6 +176,11 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 		// Normalize header spellings after omitted secrets are merged so the saved
 		// override object has one lowercase key for each validated upstream header.
 		if err := egress.NormalizeHeaderOverrideCredentials(provider.Credentials); err != nil {
+			return nil, err
+		}
+		// Validate and normalize effort-scoped model overrides after merging
+		// credentials so persisted rules always carry canonical effort keys.
+		if err := NormalizeEffortModelMappingCredentials(provider.Credentials); err != nil {
 			return nil, err
 		}
 		// Remove exchange-only login material after restoring omitted secrets
@@ -201,31 +216,10 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 				normalizedExtra[UpstreamBalanceAlertExtraKey] = value
 			}
 		}
-		delete(normalizedExtra, OllamaCloudUsageSessionExtraKey)
-		delete(normalizedExtra, OllamaCloudUsageAutoRefreshExtraKey)
-		delete(normalizedExtra, OllamaCloudUsageSnapshotExtraKey)
-		delete(normalizedExtra, UsageMonitorSnapshotExtraKey)
-		// Retain the initial managed observations for prospective validation.
-		// The configuration writer later substitutes the latest billing and
-		// maintenance values under lock.
-		for _, key := range []string{
-			"quota_used",
-			"quota_daily_used",
-			"quota_daily_start",
-			"quota_weekly_used",
-			"quota_monthly_used",
-			"quota_weekly_start",
-			"quota_monthly_start",
-			"grok_billing_snapshot",
-			OllamaCloudUsageSessionExtraKey,
-			OllamaCloudUsageAutoRefreshExtraKey,
-			OllamaCloudUsageSnapshotExtraKey,
-			UsageMonitorSnapshotExtraKey,
-		} {
-			if v, ok := provider.Extra[key]; ok {
-				normalizedExtra[key] = v
-			}
-		}
+		// Retain cloned managed observations for prospective validation and
+		// plain-update stores. ConfigurationWriter later substitutes the latest
+		// billing and maintenance values under lock.
+		RestoreManagedConfigurationExtra(normalizedExtra, provider.Extra)
 		if IsOpenAIAPIKeyProvider(provider) {
 			// Continuation capability has an independent control. Carry its
 			// saved value through validation when omitted, and ask storage to
@@ -642,6 +636,11 @@ func (s *Admin) BulkUpdateProviders(ctx context.Context, input *BulkUpdateProvid
 	if err := egress.NormalizeHeaderOverrideCredentials(input.Credentials); err != nil {
 		return nil, err
 	}
+	// Validate effort-scoped model overrides before bulk JSONB merge so invalid
+	// effort labels or wildcards reject the batch instead of corrupting targets.
+	if err := NormalizeEffortModelMappingCredentials(input.Credentials); err != nil {
+		return nil, err
+	}
 	// A batch can span platforms. Use cross-platform credential sanitization so
 	// exchange-only SSO, passwords, and cookies cannot survive in any target's
 	// stored patch.
@@ -795,10 +794,9 @@ func normalizeProviderExtraPatch(updates map[string]any) (map[string]any, error)
 	// Dedicated maintenance APIs own these observations. Discard submitted
 	// snapshot keys so a configuration patch cannot install usage or session
 	// state from a client.
-	delete(updates, OllamaCloudUsageSessionExtraKey)
-	delete(updates, OllamaCloudUsageAutoRefreshExtraKey)
-	delete(updates, OllamaCloudUsageSnapshotExtraKey)
-	delete(updates, UsageMonitorSnapshotExtraKey)
+	for _, key := range discardedAdminPatchExtraKeys {
+		delete(updates, key)
+	}
 	return updates, nil
 }
 

@@ -41,6 +41,7 @@ func provideResponsesWSHTTP(
 	choices *selection.Compatible, planner *gatewayprovider.RoutePlanner,
 	subscriptions *billing.SubscriptionService,
 	prices *billing.PriceResolver,
+	costGuard *admission.ChatCostGuard,
 ) *wshttp.ResponsesWSHandler {
 	options := responsesWSOptions(cfg)
 	if source != nil {
@@ -48,6 +49,7 @@ func provideResponsesWSHTTP(
 	}
 	b := responsesWSBindings(source, credentials, funding, keys, common, prompt, blocks, choices, planner, subscriptions)
 	b.Pricing = &admission.ModelPricing{Resolver: prices}
+	b.CostGuard = costGuard
 	result := wshttp.New(options, b)
 	result.BindRequestActivity(activity.Enter)
 	return result
@@ -101,6 +103,9 @@ func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *ga
 			return planner.PlanKey(ctx, key, model)
 		}
 		b.Isolate = source.EnsureSessionIsolation
+		b.ResponseOwner = func() session.HTTPResponseOwnerReader {
+			return source.State
+		}
 		b.BindSticky = func(ctx context.Context, groupID *int64, hash string, id int64) error {
 			ttl := choices.SessionStickyTTL()
 			// Runtime settings can change after handler assembly. Read the current

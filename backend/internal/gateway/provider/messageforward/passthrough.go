@@ -46,6 +46,19 @@ func (a *anthropicPassthroughAdapter) MarkPassthrough() {
 	a.c.MarkPassthrough()
 }
 
+// CachePolicy applies group Anthropic prompt-cache breakpoint placement and
+// ephemeral TTL rewriting on API-key passthrough requests while leaving
+// untouched passthrough payloads byte-for-byte unchanged when policy is passive.
+func (a *anthropicPassthroughAdapter) CachePolicy(ctx context.Context, body []byte, model string) []byte {
+	if a.state != nil {
+		a.state.CachePolicyApplied = true
+	}
+	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
+		Origin: gatewayprovider.AnthropicCacheOriginNative,
+		Models: []string{model},
+	})
+}
+
 // ExecutePassthrough runs the Anthropic executor using passthrough request and
 // response options. The hooks observe this attempt synchronously, and the
 // executor closes the successful exchange response before returning.
@@ -75,9 +88,14 @@ func (a *anthropicPassthroughAdapter) ExecutePassthrough(ctx context.Context, in
 }
 
 // passthrough builds fresh attempt state and runs APIKeyPassthrough for the
-// selected provider. The shared flow validates credentials and controls
-// preparation, exchange, output, and partial-result handling for this call.
+// selected provider. Token-path trc1 continuity envelopes are unpacked or
+// stripped before shared passthrough filtering republishes the parsed request body.
 func (r *Runtime) passthrough(ctx context.Context, output HTTPBoundary, target *gatewayprovider.ExecutionProvider, input forwardcore.APIKeyInput) (*forwardcore.Result, error) {
+	var err error
+	input.Body, err = r.prepareNativeMessagesReplay(ctx, target, input.RequestModel, input.Body)
+	if err != nil {
+		return nil, err
+	}
 	adapter := &anthropicPassthroughAdapter{attempt: newAttempt(r, output, target)}
 	return forwardcore.APIKeyPassthrough(ctx, adapter, adapter.input(), input)
 }

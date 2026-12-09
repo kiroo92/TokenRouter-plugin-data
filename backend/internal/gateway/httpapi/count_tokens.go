@@ -128,13 +128,14 @@ func (h *CountTokensHandler) CountTokens(c *gin.Context) {
 	)
 	defer h.backend.CompatibilityMetrics(reqLog)
 
+	ensureRequestValidationMemo(c)
 	body, err := ReadLenientJSONRequestBodyWithPrealloc(c.Request, h.maxBodyBytes)
 	if err != nil {
 		if maxErr, ok := countMaxBytesError(err); ok {
 			h.errorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", BodyTooLargeMessage(maxErr.Limit))
 			return
 		}
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body")
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyReadErrorMessage(err))
 		return
 	}
 
@@ -144,12 +145,17 @@ func (h *CountTokensHandler) CountTokens(c *gin.Context) {
 	}
 
 	h.backend.ObserveRequest(c, "", false)
+	if err := requeststate.ValidateRequestObject(c.Request.Context(), body); err != nil {
+		LogRequestBodyParseFailure(reqLog, body, err)
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyParseErrorMessage(err))
+		return
+	}
 
 	// Apply prompt replacement before parsing so count forwarding and session
 	// hashing receive the same prepared bytes, rather than mixing client and replaced input.
 	body = h.prompt.ApplyUserPromptReplacementToBody(c.Request.Context(), body, "anthropic_messages")
 
-	bodyRef := requeststate.NewRequestBodyRef(body)
+	bodyRef := requeststate.NewRequestBodyRefWithContext(c.Request.Context(), body)
 	parsedReq, err := requeststate.ParseGatewayRequest(bodyRef, capability.PlatformAnthropic)
 	if err != nil {
 		LogRequestBodyParseFailure(reqLog, body, err)

@@ -34,10 +34,11 @@ type APIKeyAuthSnapshot struct {
 	GroupID     *int64 `json:"group_id,omitempty"`
 	IsComposite bool   `json:"is_composite"` // prefix selection mode flag
 	// ordered composite group snapshots.
-	CompositeGroups []APIKeyAuthCompositeGroupSnapshot `json:"composite_groups,omitempty"`
-	Name            string                             `json:"name"`             // saved credential display name
-	Status          string                             `json:"status"`           // stored credential lifecycle state
-	FastModePolicy  string                             `json:"fast_mode_policy"` // stored Key acceleration preference
+	CompositeGroups    []APIKeyAuthCompositeGroupSnapshot `json:"composite_groups,omitempty"`
+	Name               string                             `json:"name"`                  // saved credential display name
+	Status             string                             `json:"status"`                // stored credential lifecycle state
+	FastModePolicy     string                             `json:"fast_mode_policy"`      // stored Key acceleration preference
+	ForceClaude1hCache bool                               `json:"force_claude_1h_cache"` // stored Claude 1h cache override
 	// BillingMode and PreferredSubscriptionID select automatic, wallet or
 	// specified subscription funding. Admission checks the chosen source against
 	// the payer and final group after authentication.
@@ -215,6 +216,20 @@ type APIKeyAuthGroupSnapshot struct {
 	// Ordinary Key snapshot construction applies the bound policy normalizer;
 	// composite binding snapshots retain the supplied raw group value.
 	OpenAIFastPolicy string `json:"openai_fast_policy"` // configured group acceleration choice
+	// OpenAIFastAllowedTiers is serialized even when empty because a non-nil
+	// empty list disallows both accelerated tiers, while nil uses policy defaults.
+	// OpenAIFastDisallowedAction selects block, downgrade, or filter for
+	// disallowed accelerated tiers.
+	OpenAIFastAllowedTiers     []string `json:"openai_fast_allowed_tiers"`               // copied permitted accelerated tier set
+	OpenAIFastDisallowedAction string   `json:"openai_fast_disallowed_action,omitempty"` // disallowed accelerated tier action
+	// AnthropicFastPolicy, AnthropicContext1MPolicy, and the Anthropic cache
+	// fields carry the group's Anthropic Fast Mode, 1M Context, prompt-cache
+	// breakpoint, and cache TTL policies into request admission.
+	AnthropicFastPolicy            string `json:"anthropic_fast_policy,omitempty"`             // configured Anthropic Fast Mode policy
+	AnthropicContext1MPolicy       string `json:"anthropic_context_1m_policy,omitempty"`       // configured Anthropic 1M Context policy
+	AnthropicCacheBreakpointPolicy string `json:"anthropic_cache_breakpoint_policy,omitempty"` // configured Anthropic cache breakpoint policy
+	AnthropicCacheBreakpointMode   string `json:"anthropic_cache_breakpoint_mode,omitempty"`   // configured Anthropic cache breakpoint mode
+	AnthropicCacheTTLPolicy        string `json:"anthropic_cache_ttl_policy,omitempty"`        // configured Anthropic cache TTL policy
 	// configured default mapped model.
 	DefaultMappedModel string `json:"default_mapped_model,omitempty"`
 	// copied model-list display configuration.

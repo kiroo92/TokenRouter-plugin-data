@@ -100,33 +100,41 @@ func (s *Compatible) SelectProviderForModelWithExclusions(ctx context.Context, g
 	return s.selectProviderForModelWithExclusions(ctx, groupID, "", sessionHash, requestedModel, excludedIDs, false, 0, "")
 }
 
-// shouldUseGroupModelUnsupportedError reports whether the nonblank routing
-// model is unsupported by every record-schedulable candidate. Empty input pools
-// and blank models return false, and inactive records do not establish a
-// relevant pool.
-//
-// A single supporting candidate is enough to keep this result false. The caller
-// can then report temporary unavailability instead of claiming the group's
-// model configuration is missing. These checks examine record schedulability
-// and compatible model support; other request-specific quota and capacity gates
-// belong to the selection flow.
-func shouldUseGroupModelUnsupportedError(ctx context.Context, providers []gatewayprovider.ExecutionProvider, requestedModel string) bool {
-	requestedModel = strings.TrimSpace(requestedModel)
-	if requestedModel == "" || len(providers) == 0 {
-		return false
+// resolveCompatibleModelRejectionPool evaluates static compatible model support
+// across providers and optionally rechecks persistent active, schedulable group
+// members from repo before confirming a group-model rejection.
+func resolveCompatibleModelRejectionPool(
+	ctx context.Context,
+	repo Providers,
+	groupID *int64,
+	platform string,
+	providers []gatewayprovider.ExecutionProvider,
+	routingModel string,
+) ([]gatewayprovider.ExecutionProvider, bool) {
+	routingModel = strings.TrimSpace(routingModel)
+	if routingModel == "" || len(providers) == 0 {
+		return nil, false
 	}
-	hasRelevantProvider := false
-	for i := range providers {
-		acc := &providers[i]
-		if !acc.View().IsSchedulable() {
-			continue
-		}
-		hasRelevantProvider = true
-		if gatewayprovider.ExecutionModelPolicy(acc).SupportsCompatibleRouting(ctx, requestedModel) {
-			return false
-		}
-	}
-	return hasRelevantProvider
+	trimmedPlatform := strings.TrimSpace(platform)
+	return resolveModelRejectionPool(
+		ctx,
+		repo,
+		groupID,
+		trimmedPlatform,
+		providers,
+		func(acc *gatewayprovider.ExecutionProvider) bool {
+			if acc == nil || !acc.View().IsConfiguredSchedulable() {
+				return false
+			}
+			if trimmedPlatform != "" && acc.Record.Platform != trimmedPlatform {
+				return false
+			}
+			return gatewayprovider.ExecutionModelPolicy(acc).AllowsProtocol(ctx, "")
+		},
+		func(acc *gatewayprovider.ExecutionProvider) bool {
+			return providerHasUnsyncedQoderCatalog(acc) || gatewayprovider.ExecutionModelPolicy(acc).SupportsCompatibleRouting(ctx, routingModel)
+		},
+	)
 }
 
 // SelectProviderForTokenCount selects an unbilled target after platform, model,
@@ -158,20 +166,51 @@ func (s *Compatible) SelectProviderForTokenCount(
 // noAvailableOpenAISelectionErrorForRoutingWithDetails classifies compatible
 // selection exhaustion for the caller. Compact rejection takes precedence,
 // followed by routing's typed model error when the first supplied provider
-// collection supports that diagnosis.
+// collection supports that diagnosis under the lazily resolved group policy
+// and request effort.
 //
 // Other failures carry the client model and optional details in
 // openAINoAvailableSelectionError. That wrapper keeps ErrNoAvailableProviders
 // available through errors.Is while retaining the human-readable pool
 // diagnostics. Model support uses routingModel, keeping the provider-layer name
 // separate from the client name shown in the error.
-func noAvailableOpenAISelectionErrorForRoutingWithDetails(ctx context.Context, requestedModel string, routingModel string, compactBlocked bool, details string, providers ...[]gatewayprovider.ExecutionProvider) error {
+func noAvailableOpenAISelectionErrorForRoutingWithDetails(ctx context.Context, resolvePolicy func() *routing.GroupPolicyView, requestedModel string, routingModel string, compactBlocked bool, details string, providers ...[]gatewayprovider.ExecutionProvider) error {
+	return noAvailableOpenAISelectionErrorForPool(ctx, nil, selectionGroupIDFromContext(ctx), "", resolvePolicy, requestedModel, routingModel, compactBlocked, details, providers...)
+}
+
+// noAvailableOpenAISelectionErrorForPool classifies compatible selection
+// exhaustion using static model support and optional persistent group-member
+// confirmation. Policy lookup runs lazily only after persistent static checks
+// confirm the requested routing model is unsupported.
+func noAvailableOpenAISelectionErrorForPool(
+	ctx context.Context,
+	repo Providers,
+	groupID *int64,
+	platform string,
+	resolvePolicy func() *routing.GroupPolicyView,
+	requestedModel string,
+	routingModel string,
+	compactBlocked bool,
+	details string,
+	providers ...[]gatewayprovider.ExecutionProvider,
+) error {
 	if compactBlocked {
 		return schedulercore.ErrNoAvailableCompactProviders
 	}
-	if len(providers) > 0 && shouldUseGroupModelUnsupportedError(ctx, providers[0], routingModel) {
-		if err := routing.NewGroupModelRejection("", requestedModel, modelRejectionSources(providers[0])); err != nil {
-			return err
+	if len(providers) > 0 {
+		if rejectionPool, unsupported := resolveCompatibleModelRejectionPool(ctx, repo, groupID, platform, providers[0], routingModel); unsupported {
+			var policy *routing.GroupPolicyView
+			if resolvePolicy != nil {
+				policy = resolvePolicy()
+			}
+			opts := routing.GroupModelRejectionOptions{
+				Policy:          policy,
+				RoutingModel:    routingModel,
+				RequestedEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
+			}
+			if err := routing.NewGroupModelRejection(strings.TrimSpace(platform), requestedModel, modelRejectionSources(ctx, rejectionPool), opts); err != nil {
+				return err
+			}
 		}
 	}
 	message := "no available OpenAI providers"
@@ -230,7 +269,7 @@ func (s *Compatible) selectProviderForModelWithExclusionsForRouting(ctx context.
 		platform = forced
 	}
 	ctx = s.withCandidatePolicy(ctx, groupID, sessionHash)
-	core, scope := (&compatiblePicker{service: s}).platformSelector()
+	core, scope := (&compatiblePicker{service: s}).platformSelectorForContext(ctx)
 	selected, err := core.SelectBasicOnly(ctx, schedulercore.PlatformSelectionInput{GroupID: groupID, Platform: platform, SessionHash: sessionHash, RequestedModel: requestedModel, RoutingModel: routingModel, ExcludedIDs: excludedIDs, RequireCompact: requireCompact, StickyProviderID: stickyProviderID, RequiredCapability: requiredCapability})
 	return scope.oldProvider(selected), err
 }
@@ -266,7 +305,7 @@ func (s *Compatible) selectProviderWithLoadAwarenessForRouting(ctx context.Conte
 		platform = forced
 	}
 	ctx = s.withCandidatePolicy(ctx, groupID, sessionHash)
-	core, scope := (&compatiblePicker{service: s}).platformSelector()
+	core, scope := (&compatiblePicker{service: s}).platformSelectorForContext(ctx)
 	selected, err := core.SelectBasic(ctx, schedulercore.PlatformSelectionInput{GroupID: groupID, Platform: platform, SessionHash: sessionHash, RequestedModel: requestedModel, RoutingModel: routingModel, ExcludedIDs: excludedIDs, RequireCompact: requireCompact, RequiredCapability: requiredCapability})
 	return scope.restore(selected), err
 }
@@ -323,6 +362,7 @@ func (s *Compatible) resolveFreshSchedulableOpenAIProvider(ctx context.Context, 
 	if provider == nil {
 		return nil
 	}
+	resetChatToolObservation(ctx, provider.Record.ID, chatToolFresh)
 	platform = strings.TrimSpace(platform)
 
 	fresh := provider
@@ -344,13 +384,17 @@ func (s *Compatible) resolveFreshSchedulableOpenAIProvider(ctx context.Context, 
 	}) {
 		return nil
 	}
-	if s.isOpenAIProviderRequestRuntimeBlocked(fresh, requestedModel) {
+	if s.isOpenAIProviderRequestRuntimeBlocked(ctx, fresh, requestedModel) {
 		return nil
 	}
 	if s.isOpenAIProviderBlockedBySchedulingThreshold(ctx, fresh) {
 		return nil
 	}
 	if s.isOpenAIProxyStreamQuarantined(ctx, fresh) {
+		return nil
+	}
+	state, _ := ctx.Value(candidatePolicyKey{}).(candidatePolicy)
+	if s.chatToolEligibilityReason(ctx, fresh, state.groupID, requestedModel, requireCompact, chatToolFresh) != "" {
 		return nil
 	}
 	return fresh
@@ -386,6 +430,7 @@ func (s *Compatible) recheckSelectedOpenAIProviderFromDB(ctx context.Context, pr
 	if provider == nil {
 		return nil
 	}
+	resetChatToolObservation(ctx, provider.Record.ID, chatToolRechecked)
 	platform = strings.TrimSpace(platform)
 	if s.schedulerSnapshot == nil || s.providerRepo == nil {
 		if !s.openAIProviderMatchesSchedulingGroup(provider, groupID) {
@@ -406,6 +451,9 @@ func (s *Compatible) recheckSelectedOpenAIProviderFromDB(ctx context.Context, pr
 			return nil
 		}
 		if s.isOpenAIProxyStreamQuarantined(ctx, provider) {
+			return nil
+		}
+		if s.chatToolEligibilityReason(ctx, provider, groupID, requestedModel, requireCompact, chatToolRechecked) != "" {
 			return nil
 		}
 		return provider
@@ -431,13 +479,16 @@ func (s *Compatible) recheckSelectedOpenAIProviderFromDB(ctx context.Context, pr
 	}) {
 		return nil
 	}
-	if s.isOpenAIProviderRequestRuntimeBlocked(latest, requestedModel) {
+	if s.isOpenAIProviderRequestRuntimeBlocked(ctx, latest, requestedModel) {
 		return nil
 	}
 	if s.isOpenAIProviderBlockedBySchedulingThreshold(ctx, latest) {
 		return nil
 	}
 	if s.isOpenAIProxyStreamQuarantined(ctx, latest) {
+		return nil
+	}
+	if s.chatToolEligibilityReason(ctx, latest, groupID, requestedModel, requireCompact, chatToolRechecked) != "" {
 		return nil
 	}
 	return latest

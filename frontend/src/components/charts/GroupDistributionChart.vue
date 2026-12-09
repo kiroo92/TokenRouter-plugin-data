@@ -23,128 +23,127 @@
         </button>
       </div>
     </div>
-    <ChartSkeleton v-if="loading" variant="distribution" />
     <!-- Align the table and chart at their top edges on desktop. -->
-    <div
-      v-else-if="displayGroupStats.length > 0 && chartData"
-      class="flex flex-col items-center gap-4 sm:flex-row sm:items-start sm:gap-6"
+    <DistributionChartLayout
+      v-if="loading || (displayGroupStats.length > 0 && chartData)"
+      :loading="loading"
     >
-      <div class="h-48 w-48 shrink-0">
-        <Doughnut :data="chartData" :options="doughnutOptions" />
-      </div>
-      <div class="max-h-48 w-full min-w-0 flex-1 overflow-auto">
-        <table class="w-full text-xs">
-          <thead>
-            <tr class="text-gray-500 dark:text-gray-400">
-              <th class="pb-2 text-left">{{ t('admin.dashboard.group') }}</th>
-              <th class="pb-2 text-right">{{ t('admin.dashboard.requests') }}</th>
-              <th class="pb-2 text-right">{{ t('admin.dashboard.tokens') }}</th>
-              <th class="pb-2 text-right">{{ t('admin.dashboard.actual') }}</th>
-              <th v-if="showProviderCost" class="pb-2 text-right">
-                {{ t('admin.dashboard.providerCost') }}
-              </th>
-              <th v-if="showStandardCost" class="pb-2 text-right">
-                {{ t('admin.dashboard.standard') }}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <template v-for="group in displayGroupStats" :key="group.group_id">
-              <tr
-                data-icon-trigger
-                class="group/breakdown border-t border-gray-100 transition-colors dark:border-dark-600"
-                :class="
-                  enableBreakdown && group.group_id > 0
-                    ? 'cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/40'
-                    : ''
-                "
-                @click="
-                  enableBreakdown && group.group_id > 0 && toggleBreakdown('group', group.group_id)
-                "
-              >
-                <!--
-                  Color expandable group names on row hover; ungrouped rows keep
-                  ordinary text colors.
+      <template #chart>
+        <Doughnut v-if="chartData" :data="chartData" :options="doughnutOptions" />
+      </template>
+      <table class="w-full text-xs">
+        <thead>
+          <tr class="text-gray-500 dark:text-gray-400">
+            <th class="pb-2 text-left">{{ t('admin.dashboard.group') }}</th>
+            <th class="pb-2 text-right">{{ t('admin.dashboard.requests') }}</th>
+            <th class="pb-2 text-right">{{ t('admin.dashboard.tokens') }}</th>
+            <th class="pb-2 text-right">{{ t('admin.dashboard.actual') }}</th>
+            <th v-if="showProviderCost" class="pb-2 text-right">
+              {{ t('admin.dashboard.providerCost') }}
+            </th>
+            <th v-if="showStandardCost" class="pb-2 text-right">
+              {{ t('admin.dashboard.standard') }}
+            </th>
+          </tr>
+        </thead>
+        <TableSkeletonBody
+          v-if="loading"
+          :columns="4 + Number(showProviderCost) + Number(showStandardCost)"
+          :rows="4"
+          cell-class="py-2"
+        />
+        <tbody v-else>
+          <template v-for="group in displayGroupStats" :key="group.group_id">
+            <tr
+              data-icon-trigger
+              class="border-t border-gray-100 transition-colors dark:border-dark-600"
+              :class="
+                enableBreakdown && group.group_id > 0 ? 'cursor-pointer hover:bg-surface-hover' : ''
+              "
+              @click="
+                enableBreakdown && group.group_id > 0 && toggleBreakdown('group', group.group_id)
+              "
+            >
+              <!--
+                  Keep expandable group names neutral on row hover so the row hover surface
+                  provides the visual cue without brand-color clutter.
                 -->
-                <td
-                  class="max-w-[100px] truncate py-1.5 font-medium text-gray-900 dark:text-white"
-                  :class="
-                    enableBreakdown && group.group_id > 0
-                      ? 'group-hover/breakdown:text-primary-600 dark:group-hover/breakdown:text-primary-500'
-                      : ''
-                  "
-                  :title="group.group_name || String(group.group_id)"
-                >
-                  <span class="inline-flex items-center gap-1">
-                    <Icon
-                      v-if="enableBreakdown && group.group_id > 0"
-                      name="chevronRight"
-                      size="xs"
-                      :animate-on-hover="false"
-                      class="h-3 w-3 shrink-0 transition-transform duration-normal"
-                      :class="{ 'rotate-90': expandedKey === `group-${group.group_id}` }"
-                    />
-                    {{ group.group_name || t('admin.dashboard.noGroup') }}
-                  </span>
-                </td>
-                <td class="py-1.5 text-right text-gray-600 dark:text-gray-400">
-                  {{ formatNumber(group.requests) }}
-                </td>
-                <td class="py-1.5 text-right text-gray-600 dark:text-gray-400">
-                  {{ formatTokens(group.total_tokens) }}
-                </td>
-                <td class="py-1.5 text-right text-green-600 dark:text-green-400">
-                  {{ balanceUnitSymbol }}{{ formatCost(group.actual_cost) }}
-                </td>
-                <td
-                  v-if="showProviderCost"
-                  class="py-1.5 text-right text-orange-500 dark:text-orange-400"
-                >
-                  {{ usdUnitSymbol }}{{ formatCost(group.provider_cost) }}
-                </td>
-                <td
-                  v-if="showStandardCost"
-                  class="py-1.5 text-right text-gray-400 dark:text-gray-500"
-                >
-                  {{ usdUnitSymbol }}{{ formatCost(group.cost) }}
-                </td>
-              </tr>
-              <!-- User breakdown sub-rows -->
-              <ExpandableTableRow
-                :open="expandedKey === `group-${group.group_id}`"
-                :colspan="distributionColspan"
+              <td
+                class="max-w-[100px] truncate py-1.5 font-medium text-gray-900 dark:text-white"
+                :title="group.group_name || String(group.group_id)"
               >
-                <UserBreakdownSubTable
-                  :items="breakdownItems"
-                  :loading="breakdownLoading"
-                  :show-provider-cost="showProviderCost"
-                  :show-standard-cost="showStandardCost"
-                />
-              </ExpandableTableRow>
-            </template>
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div
+                <span class="inline-flex items-center gap-1">
+                  <Icon
+                    v-if="enableBreakdown && group.group_id > 0"
+                    name="chevronRight"
+                    size="xs"
+                    :animate-on-hover="false"
+                    class="h-3 w-3 shrink-0 transition-transform duration-normal"
+                    :class="{ 'rotate-90': expandedKey === `group-${group.group_id}` }"
+                  />
+                  {{ group.group_name || t('admin.dashboard.noGroup') }}
+                </span>
+              </td>
+              <td class="py-1.5 text-right text-gray-600 dark:text-gray-400">
+                {{ formatNumber(group.requests) }}
+              </td>
+              <td class="py-1.5 text-right text-gray-600 dark:text-gray-400">
+                {{ formatTokens(group.total_tokens) }}
+              </td>
+              <td class="py-1.5 text-right text-green-600 dark:text-green-400">
+                {{ prefixBalanceSymbol(formatCost(group.actual_cost)) }}
+              </td>
+              <td
+                v-if="showProviderCost"
+                class="py-1.5 text-right text-orange-500 dark:text-orange-400"
+              >
+                {{ usdUnitSymbol }}{{ formatCost(group.provider_cost) }}
+              </td>
+              <td
+                v-if="showStandardCost"
+                class="py-1.5 text-right text-gray-400 dark:text-gray-500"
+              >
+                {{ usdUnitSymbol }}{{ formatCost(group.cost) }}
+              </td>
+            </tr>
+            <!-- User breakdown sub-rows -->
+            <ExpandableTableRow
+              :open="expandedKey === `group-${group.group_id}`"
+              :colspan="distributionColspan"
+            >
+              <UserBreakdownSubTable
+                :items="breakdownItems"
+                :loading="breakdownLoading"
+                :show-provider-cost="showProviderCost"
+                :show-standard-cost="showStandardCost"
+              />
+            </ExpandableTableRow>
+          </template>
+        </tbody>
+      </table>
+    </DistributionChartLayout>
+    <EmptyState
       v-else
-      class="flex h-48 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
-    >
-      {{ t('admin.dashboard.noDataAvailable') }}
-    </div>
+      compact
+      icon-name="chart"
+      :title="t('admin.dashboard.noDataAvailable')"
+      class="h-48 py-0"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { getLocale } from '@/i18n'
 import { vSegmented } from '@/directives/segmented'
+import EmptyState from '@/components/common/EmptyState.vue'
 import ExpandableTableRow from '@/components/common/ExpandableTableRow.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from 'chart.js'
 import { Doughnut } from 'vue-chartjs'
-import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
+import DistributionChartLayout from './DistributionChartLayout.vue'
+import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import UserBreakdownSubTable from './UserBreakdownSubTable.vue'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
@@ -166,7 +165,7 @@ onBeforeUnmount(hideExternalTooltip)
 // Translations and currency symbols supply the chart headings, table values, and tooltip
 // labels for the active application settings.
 const { t } = useI18n()
-const { balanceUnitSymbol, usdUnitSymbol } = useBalanceDisplay()
+const { prefixBalanceSymbol, usdUnitSymbol } = useBalanceDisplay()
 
 // DistributionMetric selects the usage quantity used for chart ordering.
 // tokens uses total_tokens, while actual_cost uses the recorded actual charge.
@@ -316,9 +315,7 @@ const tooltipLabel = (context: any) => {
   // all selected metric values are zero.
   const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
   const formattedValue =
-    props.metric === 'actual_cost'
-      ? `${balanceUnitSymbol.value}${formatCost(value)}`
-      : formatTokens(value)
+    props.metric === 'actual_cost' ? prefixBalanceSymbol(formatCost(value)) : formatTokens(value)
   return `${context.label}: ${formattedValue} (${percentage}%)`
 }
 

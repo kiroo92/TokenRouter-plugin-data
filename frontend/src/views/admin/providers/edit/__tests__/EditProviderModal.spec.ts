@@ -77,6 +77,7 @@ vi.mock('vue-i18n', async () => {
     ...actual,
     useI18n: () => ({
       t: (key: string) => key,
+      n: (value: number) => value.toLocaleString('en-US'),
     }),
   }
 })
@@ -685,9 +686,9 @@ describe('EditProviderModal', () => {
   })
 
   // CN providers store independent custom addresses for their supported protocols. Hydration
-  // and submission retain those addresses for Kimi, Zhipu, and DeepSeek across the mounted
-  // editor.
-  it.each(['kimi', 'zhipu', 'deepseek'])(
+  // and submission retain those addresses for Kimi, Zhipu, DeepSeek, and MiniMax across the
+  // mounted editor.
+  it.each(['kimi', 'zhipu', 'deepseek', 'minimax'])(
     '%s adaptive 提供商回显并保存自定义端点',
     async (platform) => {
       const provider = buildProvider()
@@ -916,7 +917,19 @@ describe('EditProviderModal', () => {
         upstream_protocols:
           testCase.platform === 'zhipu'
             ? ['anthropic_messages', 'openai_chat_completions']
-            : ['anthropic_messages', 'openai_responses', 'openai_chat_completions'],
+            : testCase.platform === 'deepseek'
+              ? [
+                  'anthropic_messages',
+                  'openai_responses',
+                  'openai_chat_completions',
+                  'openai_alpha_search',
+                  'deepseek_search',
+                  'deepseek_fetch',
+                  'deepseek_ocr',
+                  'deepseek_tts',
+                  'deepseek_asr',
+                ]
+              : ['anthropic_messages', 'openai_responses', 'openai_chat_completions'],
         base_url: testCase.expectedBaseUrl,
         api_base_urls: testCase.expectedProtocolUrls,
       })
@@ -1820,6 +1833,68 @@ describe('EditProviderModal', () => {
     })
   })
 
+  // Reading the saved observation displays disabled routes too. A manual sync replaces
+  // those properties immediately, while the whitelist change is saved with the form.
+  it('shows Qoder model properties and saves the synchronized whitelist on update', async () => {
+    const provider = buildQoderProvider()
+    delete provider.credentials.model_mapping
+    const previous = {
+      key: 'old-route',
+      name: 'Previous model',
+      enabled: false,
+      default: false,
+      reasoning: false,
+      can_disable: false,
+      default_thinking: false,
+      efforts: null,
+      input_limit: 1000,
+      context_windows: null,
+      vision: false,
+    }
+    provider.qoder_model_catalog_status = { state: 'fresh', models: [], model_details: [previous] }
+    updateProviderMock.mockResolvedValue(provider)
+    const wrapper = mountModal(provider)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Previous model')
+    expect(wrapper.text()).toContain('common.disabled')
+    const selector = wrapper.findComponent(ModelWhitelistSelectorStub)
+    selector.vm.$emit('synced', {
+      models: ['qwen4-max'],
+      sync_status: {
+        state: 'fresh',
+        model_details: [
+          {
+            ...previous,
+            key: 'qmodel_latest',
+            name: 'Qwen4-Max',
+            alias: 'qwen4-max',
+            enabled: true,
+            reasoning: true,
+            default_thinking: true,
+            default_effort: 'high',
+            efforts: ['low', 'high'],
+            input_limit: 1000000,
+            output_limit: 65536,
+            context_windows: [200000, 1000000],
+          },
+        ],
+      },
+    })
+    selector.vm.$emit('update:modelValue', ['qwen4-max'])
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Previous model')
+    expect(wrapper.text()).toContain('Qwen4-Max')
+    expect(wrapper.text()).toContain('1,000,000 / 65,536')
+    expect(wrapper.text()).toContain('low / high')
+    expect(updateProviderMock).not.toHaveBeenCalled()
+    await wrapper.get('form#edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateProviderMock.mock.calls[0]?.[1]?.credentials.model_whitelist).toEqual([
+      'qwen4-max',
+    ])
+    wrapper.unmount()
+  })
+
   // A Qoder provider has no persisted model restrictions. Saving unrelated fields leaves
   // editor-generated defaults out of credentials so viewing the provider cannot create
   // restrictions.
@@ -2382,6 +2457,74 @@ describe('EditProviderModal', () => {
     await flushPromises()
     await wrapper.get('[data-settings-tab-button="models"]').trigger('click')
     expect(wrapper.getComponent(ModelWhitelistSelectorStub).props('providerId')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  // Antigravity AI Credits overage forwarding governs outbound request behavior rather
+  // than group membership or proxy routing. The toggle mounts inside the request tab
+  // panel instead of the basic tab panel.
+  it('places Antigravity allow-overages toggle in the request tab', async () => {
+    const provider = {
+      ...buildProvider(),
+      platform: 'antigravity' as const,
+      type: 'oauth' as const,
+      credentials: { project_id: 'demo-project' },
+      extra: { allow_overages: true },
+    }
+    const wrapper = mountModal(provider)
+    await flushPromises()
+
+    expect(
+      wrapper
+        .get('#edit-provider-allow-overages')
+        .element.closest('[data-settings-tab]')
+        ?.getAttribute('data-settings-tab'),
+    ).toBe('request')
+    wrapper.unmount()
+  })
+
+  // Clicking a MiniMax Global preset in the edit dialog's adaptive request tab switches all
+  // built-in official slots to api.minimax.io while preserving the saved M Plan billing mode.
+  it('switches built-in MiniMax M Plan endpoints to Global from adaptive slot presets', async () => {
+    const provider = {
+      ...buildProvider(),
+      platform: 'minimax' as const,
+      type: 'apikey' as const,
+      credentials: {
+        api_key: 'sk-cp-saved',
+        provider_mode: 'coding',
+        upstream_protocols: ['anthropic_messages', 'openai_responses', 'openai_chat_completions'],
+        api_base_urls: {
+          chat_completions: 'https://api.minimaxi.com/v1',
+          anthropic: 'https://api.minimaxi.com/anthropic',
+          responses: 'https://api.minimaxi.com/v1',
+        },
+      },
+    }
+    const wrapper = mountModal(provider)
+    await flushPromises()
+
+    const globalAnthropicPreset = wrapper
+      .findAll('[data-testid="cn-base-url-preset"]')
+      .find((btn) =>
+        btn.text().includes('MiniMax M Plan Global Anthropic (api.minimax.io/anthropic)'),
+      )
+    expect(globalAnthropicPreset).toBeDefined()
+    await globalAnthropicPreset!.trigger('click')
+
+    await wrapper.get('form#edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateProviderMock.mock.calls[0]?.[1]?.credentials).toEqual(
+      expect.objectContaining({
+        provider_mode: 'coding',
+        base_url: 'https://api.minimax.io/v1',
+        api_base_urls: {
+          chat_completions: 'https://api.minimax.io/v1',
+          anthropic: 'https://api.minimax.io/anthropic',
+          responses: 'https://api.minimax.io/v1',
+        },
+      }),
+    )
     wrapper.unmount()
   })
 })

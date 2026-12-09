@@ -3,7 +3,8 @@ package app
 import (
 	"context"
 	"database/sql"
-	"log"
+	"fmt"
+	"log/slog"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
@@ -27,7 +28,9 @@ func provideChannelMonitor(db *sql.DB, keys *apikey.APIKeyService, manager *life
 	lock := postgres.NewAdvisory(db)
 	aggregator := monitor.NewAggregator(repo, func(ctx context.Context) (func(), bool) {
 		return lock.Acquire(ctx, "channel-monitor-v2-aggregator")
-	}, log.Printf)
+	}, func(format string, args ...any) {
+		slog.Warn(fmt.Sprintf(format, args...))
+	})
 	// Register shutdown with the producer stage so cancellation and database
 	// transactions finish before later lifecycle hooks close shared storage.
 	manager.Register(lifecycle.Hook{

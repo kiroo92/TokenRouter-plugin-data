@@ -213,7 +213,7 @@ function installed(result: PluginChange): void {
         class="inline-flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium"
         :class="
           view === item.key
-            ? 'border-primary-500 text-primary-700 dark:text-primary-300'
+            ? 'border-primary-500 text-primary-700 dark:text-primary-400'
             : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'
         "
         @click="selectView(item.key)"
@@ -225,7 +225,7 @@ function installed(result: PluginChange): void {
           class="tabular-nums text-gray-400 dark:text-dark-500"
           >{{ item.count }}</span
         >
-        <span v-if="item.key === 'updates' && item.count" class="badge badge-primary">{{
+        <span v-if="item.key === 'updates' && item.count" class="badge badge-gray">{{
           item.count
         }}</span>
       </button>

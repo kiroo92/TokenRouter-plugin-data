@@ -22,6 +22,9 @@ import "time"
 // and PriorityCacheWritePresent retain supplied free priority amounts so zero
 // can select a bucket rather than inherit a standard amount.
 type ModelPricing struct {
+	ServiceTierPrices     []CatalogServicePrice // compiled directory tier prices
+	CacheCreation30mPrice *float64              // USD per thirty-minute write token
+	CacheCreation12hPrice *float64              // USD per twelve-hour write token
 	// TimePricing carries catalog daily rules. CalculateTokenCost evaluates them
 	// only for catalog-source resolution with its supplied model instant and
 	// location.
@@ -60,14 +63,17 @@ type ModelPricing struct {
 	CacheReadPricePerToken         float64 // USD per cache-read token
 	CacheReadPricePerTokenPriority float64 // USD per priority cache-read token
 	CacheCreation5mPrice           float64 // USD per short-TTL cache-write token
-	CacheCreation1hPrice           float64 // USD per hourly cache-write token
-	// SupportsCacheBreakdown permits TTL detail charging when at least one TTL
-	// rate is positive. Otherwise ComputeCacheCreationCost uses the supplied
-	// aggregate rate.
-	SupportsCacheBreakdown bool // TTL detail pricing support
-	// SupportsServiceTier records service-tier support for resolved metadata and
-	// administrator Flex display. Token calculation selects configured factors and
-	// amounts independently of this flag.
+	// CacheCreation5mPriceExplicit records an explicitly supplied five-minute
+	// write rate, including zero, so calculation and display keep free five-minute
+	// pricing distinct from an omitted slot.
+	CacheCreation5mPriceExplicit bool    // explicit five-minute write rate marker
+	CacheCreation1hPrice         float64 // USD per hourly cache-write token
+	// SupportsCacheBreakdown records an explicitly supplied hourly write rate,
+	// including zero, or legacy positive hourly catalog pricing.
+	SupportsCacheBreakdown bool // hourly cache-write pricing presence
+	// SupportsServiceTier records service-tier support for resolved metadata.
+	// Token calculation and Ultrafast display select configured factors, priority
+	// amounts, and compiled directory rules independently of this flag.
 	SupportsServiceTier bool // catalog service-tier support flag
 	// FastModeMultiplier takes precedence over FastMultiplier during calculation
 	// when supplied, including zero. Configured factor application stores a copied
@@ -77,9 +83,10 @@ type ModelPricing struct {
 	// absent. A supplied zero remains a configured factor rather than selecting
 	// priority amounts.
 	FastMultiplier *float64 // catalog or configured Fast factor
-	// FlexMultiplier scales token amounts for the normalized flex service tier
-	// when supplied. An absent pointer leaves that tier at unit scaling.
-	FlexMultiplier *float64 // configured Flex scaling factor
+	// UltrafastMultiplier scales token amounts for the normalized ultrafast
+	// service tier when supplied, taking precedence over catalog ultrafast rules.
+	// An absent pointer lets catalog rules or unit scaling apply.
+	UltrafastMultiplier *float64 // configured Ultrafast scaling factor
 	// MaxReasoningEffortMultiplier scales token costs when the final effort
 	// normalizes to max and the stored amount is positive. An absent value leaves
 	// costs unchanged.
@@ -115,7 +122,9 @@ type ContextModelPrice struct {
 // normalized to a positive aggregate while missing details can use aggregate
 // charging.
 type UsageTokens struct {
-	InputTokens int // reported aggregate input-token count
+	CacheCreation30mTokens *int // thirty-minute write count
+	CacheCreation12hTokens *int // twelve-hour write count
+	InputTokens            int  // reported aggregate input-token count
 	// ImageInputTokens retains the upstream image input subset, including any
 	// ImageCacheReadTokens reported within it. Calculation removes that explicit
 	// cached subset before capping image input at the ordinary InputTokens bucket.
@@ -153,36 +162,48 @@ type CostBreakdown struct {
 	// ActualCost over its computed base charge. Merely exceeding a threshold does
 	// not set it.
 	LongContextBillingApplied bool // built-in context charge-increase marker
+	// CacheWrite carries the settled cache-creation partition and optional
+	// upstream anomaly evidence produced alongside CacheCreationCost.
+	CacheWrite *CacheWriteSettlement // settled cache-write partition and anomaly
 }
 
 // ModelDisplayPricing contains rate-scaled USD amounts and optional price
 // controls for a model. InputPricePerToken, ImageInputPricePerToken,
-// OutputPricePerToken, CacheWritePricePerToken, CacheWrite1hPricePerToken,
-// CacheReadPricePerToken, and ImageOutputPricePerToken describe standard token
-// units.
+// OutputPricePerToken, CacheWritePricePerToken, CacheReadPricePerToken, and
+// ImageOutputPricePerToken describe standard scalar token units, while
+// CacheWrite5mPricePerToken, CacheWrite1hPricePerToken,
+// CacheWrite30mPricePerToken, and CacheWrite12hPricePerToken preserve optional
+// TTL rates, including explicit free values.
 //
 // FastInputPricePerToken, FastImageInputPricePerToken, FastOutputPricePerToken,
-// FastCacheWritePricePerToken, FastCacheWrite1hPricePerToken,
-// FastCacheReadPricePerToken, and FastImageOutputPricePerToken describe the
+// FastCacheWritePricePerToken, FastCacheReadPricePerToken,
+// FastImageOutputPricePerToken, and the FastCacheWrite* pointers describe the
 // respective Fast units. Both sets include the caller's rate multiplier;
 // configured effort and time controls are carried separately.
 type ModelDisplayPricing struct {
-	PricingMode                   string  // display classification: token, image, video, or unknown
-	PriceStatus                   string  // priced or unpriced display state
-	InputPricePerToken            float64 // USD per text-input token
-	ImageInputPricePerToken       float64 // USD per image-input token
-	OutputPricePerToken           float64 // USD per text-output token
-	CacheWritePricePerToken       float64 // USD per short-TTL cache-write token
-	CacheWrite1hPricePerToken     float64 // USD per hourly cache-write token
-	CacheReadPricePerToken        float64 // USD per cache-read token
-	ImageOutputPricePerToken      float64 // USD per image-output token
-	FastInputPricePerToken        float64 // Fast USD per text-input token
-	FastImageInputPricePerToken   float64 // Fast USD per image-input token
-	FastOutputPricePerToken       float64 // Fast USD per text-output token
-	FastCacheWritePricePerToken   float64 // Fast USD per short-TTL cache-write token
-	FastCacheWrite1hPricePerToken float64 // Fast USD per hourly cache-write token
-	FastCacheReadPricePerToken    float64 // Fast USD per cache-read token
-	FastImageOutputPricePerToken  float64 // Fast USD per image-output token
+	CacheWrite5mPricePerToken      *float64               // USD per five-minute write token
+	CacheWrite1hPricePerToken      *float64               // USD per hourly cache-write token
+	CacheWrite30mPricePerToken     *float64               // USD per thirty-minute write token
+	CacheWrite12hPricePerToken     *float64               // USD per twelve-hour write token
+	FastCacheWrite5mPricePerToken  *float64               // Fast USD per five-minute write token
+	FastCacheWrite1hPricePerToken  *float64               // Fast USD per hourly cache-write token
+	FastCacheWrite30mPricePerToken *float64               // Fast USD per thirty-minute write token
+	FastCacheWrite12hPricePerToken *float64               // Fast USD per twelve-hour write token
+	Ultrafast                      *ServiceTierTokenQuote // effective Ultrafast token prices
+	PricingMode                    string                 // display classification: token, image, video, or unknown
+	PriceStatus                    string                 // priced or unpriced display state
+	InputPricePerToken             float64                // USD per text-input token
+	ImageInputPricePerToken        float64                // USD per image-input token
+	OutputPricePerToken            float64                // USD per text-output token
+	CacheWritePricePerToken        float64                // USD per uniform cache-write token
+	CacheReadPricePerToken         float64                // USD per cache-read token
+	ImageOutputPricePerToken       float64                // USD per image-output token
+	FastInputPricePerToken         float64                // Fast USD per text-input token
+	FastImageInputPricePerToken    float64                // Fast USD per image-input token
+	FastOutputPricePerToken        float64                // Fast USD per text-output token
+	FastCacheWritePricePerToken    float64                // Fast USD per uniform cache-write token
+	FastCacheReadPricePerToken     float64                // Fast USD per cache-read token
+	FastImageOutputPricePerToken   float64                // Fast USD per image-output token
 	// ContextIntervals supplies separately displayed priced ranges when one flat
 	// price cannot represent all contexts. Amounts and upper-endpoint pointers
 	// reflect the chosen resolution.
@@ -209,36 +230,50 @@ type ModelDisplayPricing struct {
 	ImagePrice1K    float64  // USD per 1K output image
 	ImagePrice2K    float64  // USD per 2K output image
 	ImagePrice4K    float64  // USD per 4K output image
+	// RequestUnits carries quoted per-request or operation unit prices in card
+	// order, already scaled by the caller's display rate multiplier; a zero
+	// USDPerUnit represents an explicitly configured free unit.
+	RequestUnits []ModelDisplayRequestUnit // quoted per-request or tool unit prices
+}
+
+// ModelDisplayRequestUnit holds one quoted per-request or standalone-tool unit
+// amount alongside its configured tier label or canonical unit code.
+type ModelDisplayRequestUnit struct {
+	Label      string  // configured tier label, empty for unlabeled default or canonical tool unit
+	Unit       string  // canonical unit code: "", "request", "1k_calls", "1k_pages", "10k_chars", "hour"
+	USDPerUnit float64 // USD per unit including display rate multiplier
 }
 
 // ModelDisplayPricingInterval contains one (MinTokens,MaxTokens] displayed
-// token-price range. InputPricePerToken, ImageInputPricePerToken,
-// OutputPricePerToken, CacheWritePricePerToken, CacheWrite1hPricePerToken,
-// CacheReadPricePerToken, and ImageOutputPricePerToken supply standard USD
-// amounts. FastInputPricePerToken, FastImageInputPricePerToken,
-// FastOutputPricePerToken, FastCacheWritePricePerToken,
-// FastCacheWrite1hPricePerToken, FastCacheReadPricePerToken, and
-// FastImageOutputPricePerToken supply their Fast amounts; all include the
-// supplied display rate.
+// token-price range. Scalar fields supply standard and Fast token USD amounts,
+// while CacheWrite* pointers preserve optional TTL rates, including explicit
+// free values; all include the supplied display rate.
 type ModelDisplayPricingInterval struct {
-	MinTokens int // excluded lower context-token endpoint
+	CacheWrite5mPricePerToken      *float64               // USD per five-minute write token
+	CacheWrite1hPricePerToken      *float64               // USD per hourly cache-write token
+	CacheWrite30mPricePerToken     *float64               // USD per thirty-minute write token
+	CacheWrite12hPricePerToken     *float64               // USD per twelve-hour write token
+	FastCacheWrite5mPricePerToken  *float64               // Fast USD per five-minute write token
+	FastCacheWrite1hPricePerToken  *float64               // Fast USD per hourly cache-write token
+	FastCacheWrite30mPricePerToken *float64               // Fast USD per thirty-minute write token
+	FastCacheWrite12hPricePerToken *float64               // Fast USD per twelve-hour write token
+	Ultrafast                      *ServiceTierTokenQuote // effective Ultrafast token prices
+	MinTokens                      int                    // excluded lower context-token endpoint
 	// MaxTokens is the included upper context endpoint; nil leaves the range
 	// unbounded. Display construction may retain the caller's endpoint pointer.
-	MaxTokens                     *int    // included upper context-token endpoint
-	InputPricePerToken            float64 // USD per text-input token
-	ImageInputPricePerToken       float64 // USD per image-input token
-	OutputPricePerToken           float64 // USD per text-output token
-	CacheWritePricePerToken       float64 // USD per short-TTL cache-write token
-	CacheWrite1hPricePerToken     float64 // USD per hourly cache-write token
-	CacheReadPricePerToken        float64 // USD per cache-read token
-	ImageOutputPricePerToken      float64 // USD per image-output token
-	FastInputPricePerToken        float64 // Fast USD per text-input token
-	FastImageInputPricePerToken   float64 // Fast USD per image-input token
-	FastOutputPricePerToken       float64 // Fast USD per text-output token
-	FastCacheWritePricePerToken   float64 // Fast USD per short-TTL cache-write token
-	FastCacheWrite1hPricePerToken float64 // Fast USD per hourly cache-write token
-	FastCacheReadPricePerToken    float64 // Fast USD per cache-read token
-	FastImageOutputPricePerToken  float64 // Fast USD per image-output token
+	MaxTokens                    *int    // included upper context-token endpoint
+	InputPricePerToken           float64 // USD per text-input token
+	ImageInputPricePerToken      float64 // USD per image-input token
+	OutputPricePerToken          float64 // USD per text-output token
+	CacheWritePricePerToken      float64 // USD per uniform cache-write token
+	CacheReadPricePerToken       float64 // USD per cache-read token
+	ImageOutputPricePerToken     float64 // USD per image-output token
+	FastInputPricePerToken       float64 // Fast USD per text-input token
+	FastImageInputPricePerToken  float64 // Fast USD per image-input token
+	FastOutputPricePerToken      float64 // Fast USD per text-output token
+	FastCacheWritePricePerToken  float64 // Fast USD per uniform cache-write token
+	FastCacheReadPricePerToken   float64 // Fast USD per cache-read token
+	FastImageOutputPricePerToken float64 // Fast USD per image-output token
 }
 
 // AudioPriceConfig contains optional USD rates for three audio usage units.
@@ -288,4 +323,15 @@ type CostInput struct {
 	// locations select the unit time factor; the billing facade loads configured
 	// zone names.
 	TimePricingLocation *time.Location // card schedule clock location
+	// DefaultCacheWriteFamily selects the fallback TTL lifetime pair when neither
+	// reported usage nor configured TTL rates identify one; empty defaults to
+	// CacheWriteFamilyClaude.
+	DefaultCacheWriteFamily CacheWriteFamily // protocol fallback cache-write family
+}
+
+// ServiceTierSupport identifies which non-standard token service tiers a route
+// set can execute and settle.
+type ServiceTierSupport struct {
+	Fast      bool // priority or Anthropic fast speed supported
+	Ultrafast bool // ultrafast service tier supported
 }

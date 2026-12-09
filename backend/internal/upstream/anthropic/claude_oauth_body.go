@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -929,7 +930,11 @@ func RewriteSystemForNonClaudeCodeWithPromptBlocks(body []byte, system any, expa
 // invalid; top-level cache_control is outside this traversal, and tool markers
 // form their own ordered list.
 func CollectCacheControlPaths(body []byte) (invalidThinking []CacheControlPath, messagePaths []string, toolPaths []string, systemPaths []string) {
-	system := gjson.GetBytes(body, "system")
+	if !mayContainCacheControlToken(body) {
+		return nil, nil, nil, nil
+	}
+	root := parseAnthropicBodyView(body)
+	system := root.Get("system")
 	if system.IsArray() {
 		sysIndex := 0
 		system.ForEach(func(_, item gjson.Result) bool {
@@ -949,7 +954,7 @@ func CollectCacheControlPaths(body []byte) (invalidThinking []CacheControlPath, 
 		})
 	}
 
-	messages := gjson.GetBytes(body, "messages")
+	messages := root.Get("messages")
 	if messages.IsArray() {
 		msgIndex := 0
 		messages.ForEach(func(_, msg gjson.Result) bool {
@@ -977,7 +982,7 @@ func CollectCacheControlPaths(body []byte) (invalidThinking []CacheControlPath, 
 		})
 	}
 
-	tools := gjson.GetBytes(body, "tools")
+	tools := root.Get("tools")
 	if tools.IsArray() {
 		toolIndex := 0
 		tools.ForEach(func(_, tool gjson.Result) bool {
@@ -994,7 +999,9 @@ func CollectCacheControlPaths(body []byte) (invalidThinking []CacheControlPath, 
 
 // EnforceCacheControlLimit removes collected thinking markers and reduces other
 // collected block markers toward MaxCacheControlBlocks. It counts message,
-// tool, and system paths, with top-level cache_control outside the count.
+// tool, and system paths alongside any present top-level cache_control marker,
+// because Anthropic counts automatic top-level caching as one of the four
+// allowed breakpoint slots.
 //
 // Excess deletion prefers tools from the end, then messages from the start,
 // then system blocks from the end. This order retains message anchors ahead of
@@ -1026,10 +1033,12 @@ func EnforceCacheControlLimit(body []byte) []byte {
 		logger.LegacyPrintf("service.gateway", "%s", item.Log)
 	}
 
-	// Count collected nonthinking block markers after attempted cleanup. The
-	// collected paths exclude top-level cache_control, so that separate marker
-	// does not affect this reduction.
+	// Count collected nonthinking block markers together with any top-level
+	// cache_control marker, which occupies one slot of the four-breakpoint limit.
 	count := len(messagePaths) + len(toolPaths) + len(systemPaths)
+	if mayContainCacheControlToken(out) && parseAnthropicBodyView(out).Get("cache_control").Exists() {
+		count++
+	}
 	if count <= MaxCacheControlBlocks {
 		if modified {
 			return out
@@ -1099,31 +1108,31 @@ func InjectAnthropicCacheControlTTL1h(body []byte) []byte {
 	return ForceEphemeralCacheControlTTL(body, CacheTTLTarget1h)
 }
 
-// ForceEphemeralCacheControlTTL sets ttl on existing ephemeral markers at top
-// level and in system, message, or tool arrays. Empty body or ttl returns
-// unchanged bytes; failed individual writes leave that marker's value in place.
-func ForceEphemeralCacheControlTTL(body []byte, ttl string) []byte {
-	if len(body) == 0 || ttl == "" {
+// StripEphemeralCacheControlTTL removes explicit ttl fields from existing
+// ephemeral cache_control markers at top level and in system, message, and
+// tool arrays so every ephemeral marker uses Anthropic's universal five-minute
+// default without emitting explicit ttl strings that older Bedrock models or
+// compatible relays may reject. Non-ephemeral markers and markers without ttl
+// remain untouched.
+func StripEphemeralCacheControlTTL(body []byte) []byte {
+	if len(body) == 0 || !mayContainCacheControlToken(body) {
 		return body
 	}
-	out := body
+	root := parseAnthropicBodyView(body)
 	var paths []string
 	addPath := func(path string, value gjson.Result) {
 		cc := value.Get("cache_control")
-		if !cc.Exists() || cc.Get("type").String() != "ephemeral" {
-			return
-		}
-		if cc.Get("ttl").String() == ttl {
+		if !cc.Exists() || cc.Get("type").String() != "ephemeral" || !cc.Get("ttl").Exists() {
 			return
 		}
 		paths = append(paths, path+".cache_control.ttl")
 	}
 
-	if topCC := gjson.GetBytes(body, "cache_control"); topCC.Exists() && topCC.Get("type").String() == "ephemeral" && topCC.Get("ttl").String() != ttl {
+	if topCC := root.Get("cache_control"); topCC.Exists() && topCC.Get("type").String() == "ephemeral" && topCC.Get("ttl").Exists() {
 		paths = append(paths, "cache_control.ttl")
 	}
 
-	system := gjson.GetBytes(body, "system")
+	system := root.Get("system")
 	if system.IsArray() {
 		idx := -1
 		system.ForEach(func(_, block gjson.Result) bool {
@@ -1133,7 +1142,7 @@ func ForceEphemeralCacheControlTTL(body []byte, ttl string) []byte {
 		})
 	}
 
-	messages := gjson.GetBytes(body, "messages")
+	messages := root.Get("messages")
 	if messages.IsArray() {
 		msgIdx := -1
 		messages.ForEach(func(_, msg gjson.Result) bool {
@@ -1152,7 +1161,83 @@ func ForceEphemeralCacheControlTTL(body []byte, ttl string) []byte {
 		})
 	}
 
-	tools := gjson.GetBytes(body, "tools")
+	tools := root.Get("tools")
+	if tools.IsArray() {
+		idx := -1
+		tools.ForEach(func(_, tool gjson.Result) bool {
+			idx++
+			addPath(fmt.Sprintf("tools.%d", idx), tool)
+			return true
+		})
+	}
+
+	if len(paths) == 0 {
+		return body
+	}
+	out := body
+	for _, path := range paths {
+		if next, err := sjson.DeleteBytes(out, path); err == nil {
+			out = next
+		}
+	}
+	return out
+}
+
+// ForceEphemeralCacheControlTTL sets ttl on existing ephemeral markers at top
+// level and in system, message, or tool arrays. Empty body or ttl returns
+// unchanged bytes; failed individual writes leave that marker's value in place.
+func ForceEphemeralCacheControlTTL(body []byte, ttl string) []byte {
+	if len(body) == 0 || ttl == "" || !mayContainCacheControlToken(body) {
+		return body
+	}
+	root := parseAnthropicBodyView(body)
+	out := body
+	var paths []string
+	addPath := func(path string, value gjson.Result) {
+		cc := value.Get("cache_control")
+		if !cc.Exists() || cc.Get("type").String() != "ephemeral" {
+			return
+		}
+		if cc.Get("ttl").String() == ttl {
+			return
+		}
+		paths = append(paths, path+".cache_control.ttl")
+	}
+
+	if topCC := root.Get("cache_control"); topCC.Exists() && topCC.Get("type").String() == "ephemeral" && topCC.Get("ttl").String() != ttl {
+		paths = append(paths, "cache_control.ttl")
+	}
+
+	system := root.Get("system")
+	if system.IsArray() {
+		idx := -1
+		system.ForEach(func(_, block gjson.Result) bool {
+			idx++
+			addPath(fmt.Sprintf("system.%d", idx), block)
+			return true
+		})
+	}
+
+	messages := root.Get("messages")
+	if messages.IsArray() {
+		msgIdx := -1
+		messages.ForEach(func(_, msg gjson.Result) bool {
+			msgIdx++
+			content := msg.Get("content")
+			if !content.IsArray() {
+				return true
+			}
+			contentIdx := -1
+			content.ForEach(func(_, block gjson.Result) bool {
+				contentIdx++
+				addPath(fmt.Sprintf("messages.%d.content.%d", msgIdx, contentIdx), block)
+				return true
+			})
+			return true
+		})
+	}
+
+	tools := root.Get("tools")
 	if tools.IsArray() {
 		idx := -1
 		tools.ForEach(func(_, tool gjson.Result) bool {
@@ -1177,7 +1262,7 @@ func ForceEphemeralCacheControlTTL(body []byte, ttl string) []byte {
 // the billing prefix and an entrypoint marker. This identifies proxied traffic;
 // callers use separate Claude Code-only validation for authorization.
 func SystemHasClaudeCodeBillingAttribution(body []byte) bool {
-	system := gjson.GetBytes(body, "system")
+	system := parseAnthropicBodyView(body).Get("system")
 	if !system.IsArray() {
 		return false
 	}
@@ -1198,4 +1283,22 @@ func SystemHasClaudeCodeBillingAttribution(body []byte) bool {
 // qualify, while authorization policy remains with the caller.
 func IsProxiedClaudeCodeRequest(body []byte, metadataUserID string) bool {
 	return ParseMetadataUserID(metadataUserID) != nil && SystemHasClaudeCodeBillingAttribution(body)
+}
+
+// mayContainCacheControlToken screens raw JSON bytes for literal cache_control
+// or Unicode escape sequences before traversing system, message, and tool arrays.
+func mayContainCacheControlToken(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	return bytes.Contains(body, []byte("cache_control")) || bytes.Contains(body, []byte(`\u`))
+}
+
+// parseAnthropicBodyView borrows raw's backing bytes for read-only gjson lookups
+// so top-level message and tool array probes do not heap-copy large payloads.
+func parseAnthropicBodyView(raw []byte) gjson.Result {
+	if len(raw) == 0 {
+		return gjson.Result{}
+	}
+	return gjson.Parse(unsafe.String(unsafe.SliceData(raw), len(raw)))
 }

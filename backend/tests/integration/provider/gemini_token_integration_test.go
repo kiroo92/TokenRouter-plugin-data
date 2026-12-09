@@ -78,13 +78,12 @@ func TestGeminiTokenRefreshUsesOriginalCAS(t *testing.T) {
 			defer resumeOnce.Do(func() { close(resume) })
 			native := codeassist.NewOAuthClient(func() codeassist.OAuthConfig { return codeassist.OAuthConfig{} })
 			native.TokenURL = server.URL
-			oauth := provider.NewGeminiAuthorization(native, nil, nil, provideradapter.GeminiAuthorizationOptions(func() codeassist.OAuthConfig { return codeassist.OAuthConfig{} }, nil))
+			oauth := provider.NewGeminiAuthorization(native, nil, provideradapter.GeminiAuthorizationOptions(func() codeassist.OAuthConfig { return codeassist.OAuthConfig{} }, nil))
 			defer func() { require.NoError(t, oauth.StopContext(context.Background())) }()
 			cache := rediscache.NewOAuthTokenCache(rediscontainer.New(t))
 			store := repo
 			refresh := provider.NewOAuthRefreshAPI(store, cache, provider.RefreshOptions{
 				Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error,
-				Platform: provider.ProviderRefreshPlatformPolicy(),
 			})
 			t.Cleanup(func() { require.NoError(t, refresh.StopContext(context.Background())) })
 			executor := &provider.GeminiTokenRefresher{Authorization: oauth, Key: provideradapter.GeminiTokenCacheKey}

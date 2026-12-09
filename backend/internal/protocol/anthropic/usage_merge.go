@@ -108,28 +108,17 @@ func MergeAnthropicUsage(dst *protocol.TokenUsage, src AnthropicUsage) {
 	if strings.TrimSpace(src.Speed) != "" {
 		dst.Speed = src.Speed
 	}
-}
-
-// NormalizeUsage resolves one complete Messages usage value into canonical
-// disjoint buckets. Compatible prompt aliases and lifetime-only writes are
-// normalized through the same merger used by accounting; no input is invented
-// when the upstream supplies neither totals nor individual buckets.
-//
-// Returned values omit overlapping compatibility aliases, so another bridge
-// does not subtract the same cached prompt twice. Explicitly reported zero
-// lifetime details remain present in the result rather than becoming absent
-// observations during subsequent serialization.
-func NormalizeUsage(source AnthropicUsage) AnthropicUsage {
-	var usage protocol.TokenUsage
-	MergeAnthropicUsage(&usage, source)
-	result := UsageFromTokens(usage)
-	if source.CacheCreation != nil && result.CacheCreation == nil {
-		// Retain explicitly reported zero lifetimes in the canonical wire value;
-		// otherwise a later consumer could mistake a cleared bucket for absent metadata.
-		zero5m, zero1h := 0, 0
-		result.CacheCreation = &AnthropicCacheCreation{Ephemeral5mInputTokens: &zero5m, Ephemeral1hInputTokens: &zero1h}
+	if src.ServerToolUse != nil {
+		if src.ServerToolUse.ToolSearch > 0 {
+			dst.ServerToolUse.Search = src.ServerToolUse.ToolSearch
+		}
+		if src.ServerToolUse.ToolFetch > 0 {
+			dst.ServerToolUse.Fetch = src.ServerToolUse.ToolFetch
+		}
+		if src.ServerToolUse.ToolImageSearch > 0 {
+			dst.ServerToolUse.ImageSearch = src.ServerToolUse.ToolImageSearch
+		}
 	}
-	return result
 }
 
 // UsageFromTokens projects observed disjoint token buckets into Messages usage.

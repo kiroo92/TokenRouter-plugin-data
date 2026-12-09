@@ -8,9 +8,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/opencode"
@@ -36,21 +35,11 @@ import (
 type ExecutionProvider struct {
 	// Capabilities contains the resolution attached by request preparation;
 	// ExecutionModelAttributes reuses it when its target model matches.
-	Capabilities *modelcatalog.Resolution `json:"-"`
+	Capabilities *modelrules.Resolution `json:"-"`
 	// request provider configuration
 	Record provider.Record `json:"-"`
 	// request attempt route
 	Route requeststate.AttemptRoute `json:"-"`
-}
-
-// BindExecutionHeaders returns a callback that applies the target's current
-// provider header overrides to a writable header map. The callback rereads
-// Record on each invocation, so callers synchronize target changes with header
-// construction.
-func BindExecutionHeaders(value *ExecutionProvider) func(http.Header) {
-	return func(headers http.Header) {
-		provideradapter.ApplyProviderHeaderOverrides(ExecutionProtocolRecord(value), headers)
-	}
 }
 
 // FinalizeRequestHeaders installs the provider's final authentication and
@@ -78,15 +67,6 @@ func FinalizeRequestHeaders(value *ExecutionProvider, targetURL string, read fun
 		return
 	}
 	opencode.SetSession(headers, opencode.SessionID(read))
-}
-
-// BindExecutionHeaderValue returns a callback that looks up an override by
-// header name in the target's current configuration. It rereads Record on
-// every call; callers synchronize target changes with callback use.
-func BindExecutionHeaderValue(value *ExecutionProvider) func(string) (string, bool) {
-	return func(name string) (string, bool) {
-		return provideradapter.HeaderOverrideValue(ExecutionProtocolRecord(value), name)
-	}
 }
 
 // NewExecutionProvider copies a provider record into a request target using

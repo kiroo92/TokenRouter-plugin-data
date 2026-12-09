@@ -3,6 +3,8 @@ package pricing
 import (
 	"slices"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // resolve.go applies card overrides and resolves token intervals and
@@ -102,15 +104,15 @@ type ResolvedPricing struct {
 // catalog metadata while selected modifier fields are replaced.
 //
 // Interval conversion rereads ConfigPricing, so a copied effective card
-// receives the same Fast, Flex, and effort overrides. Nonempty supplied time
-// periods replace the card schedule after cloning. Some modifier pointers still
-// reference config; callers keep source amounts stable during use of the
+// receives the same Fast, Ultrafast, and effort overrides. Nonempty supplied
+// time periods replace the card schedule after cloning. Some modifier pointers
+// still reference config; callers keep source amounts stable during use of the
 // resolved record.
 func ApplyPricingModifiers(resolved *ResolvedPricing, config *ModelPricingEntry) {
 	if resolved == nil || resolved.Mode != BillingModeToken || config == nil || resolved.BasePricing == nil {
 		return
 	}
-	if config.FastMultiplier == nil && config.FastModeMultiplier == nil && config.FlexMultiplier == nil &&
+	if config.FastMultiplier == nil && config.FastModeMultiplier == nil && config.UltrafastMultiplier == nil &&
 		config.MaxReasoningEffortMultiplier == nil && config.TimePricing == nil {
 		return
 	}
@@ -127,8 +129,8 @@ func ApplyPricingModifiers(resolved *ResolvedPricing, config *ModelPricingEntry)
 		merged.FastMultiplier = config.FastMultiplier
 		merged.FastModeMultiplier = config.FastModeMultiplier
 	}
-	if config.FlexMultiplier != nil {
-		merged.FlexMultiplier = config.FlexMultiplier
+	if config.UltrafastMultiplier != nil {
+		merged.UltrafastMultiplier = config.UltrafastMultiplier
 	}
 	if config.MaxReasoningEffortMultiplier != nil {
 		merged.MaxReasoningEffortMultiplier = config.MaxReasoningEffortMultiplier
@@ -165,6 +167,43 @@ func (r *ResolvedPricing) IsUnpriced() bool {
 		return false
 	}
 	return !slices.ContainsFunc(r.Intervals, PricingIntervalHasEffectiveTokenPricing)
+}
+
+// SupportsUltrafast reports whether the resolved token price declares Ultrafast
+// via a configured multiplier or catalog service-tier rules. Nil and non-token
+// resolutions return false.
+func (r *ResolvedPricing) SupportsUltrafast() bool {
+	return r != nil && r.Mode == BillingModeToken && r.BasePricing != nil &&
+		(r.BasePricing.UltrafastMultiplier != nil || hasCatalogServiceTier(r.BasePricing, openai.ServiceTierUltrafast))
+}
+
+// RestrictServiceTiers returns a shallow copy of token resolution with
+// disallowed Fast and Ultrafast modifiers and directory rules removed. Nil
+// receivers return nil, and non-token or unrestricted resolutions return the
+// receiver unchanged.
+//
+// Base pricing and any retained configuration card are copied before clearing
+// disallowed multipliers so interval conversion and flat display quotes obey
+// the same route-level tier support without mutating shared resolver state.
+func (r *ResolvedPricing) RestrictServiceTiers(allowed ServiceTierSupport) *ResolvedPricing {
+	if r == nil || r.Mode != BillingModeToken || (allowed.Fast && allowed.Ultrafast) {
+		return r
+	}
+	out := *r
+	out.BasePricing = restrictModelPricingServiceTiers(r.BasePricing, allowed)
+	if r.ConfigPricing != nil && (!allowed.Fast || !allowed.Ultrafast) {
+		card := r.ConfigPricing.Clone()
+		if !allowed.Fast {
+			card.FastMultiplier = nil
+			card.FastModeMultiplier = nil
+		}
+		if !allowed.Ultrafast {
+			card.UltrafastMultiplier = nil
+		}
+		out.ConfigPricing = &card
+	}
+	out.SupportsServiceTier = out.BasePricing != nil && out.BasePricing.SupportsServiceTier
+	return &out
 }
 
 // hasBaseTokenPricing reports an available base pointer, including explicit
@@ -242,18 +281,6 @@ func ApplyTokenOverrides(chPricing *ModelPricingEntry, resolved *ResolvedPricing
 	// unit-only rows, so switching card modes cannot invent token ranges from
 	// stale unit fields.
 	validIntervals := FilterValidTokenIntervals(chPricing.Intervals)
-	// A supplied hourly amount establishes separate TTL intent even at zero,
-	// allowing downstream calculation to distinguish free hourly usage from an
-	// omitted hourly price.
-	if chPricing.CacheWrite1hPrice != nil {
-		resolved.SupportsCacheBreakdown = true
-	}
-	for _, iv := range validIntervals {
-		if iv.CacheWrite1hPrice != nil {
-			resolved.SupportsCacheBreakdown = true
-			break
-		}
-	}
 
 	// Apply default amounts before interval conversion so missing interval
 	// buckets, interval factors, and unmatched contexts share one available
@@ -272,9 +299,7 @@ func ApplyTokenOverrides(chPricing *ModelPricingEntry, resolved *ResolvedPricing
 	}
 
 	ApplyConfigTokenPriceOverrides(resolved.BasePricing, chPricing)
-	if resolved.SupportsCacheBreakdown {
-		resolved.BasePricing.SupportsCacheBreakdown = true
-	}
+	resolved.SupportsCacheBreakdown = resolved.BasePricing.SupportsCacheBreakdown
 	if chPricing.MaxReasoningEffortMultiplier != nil {
 		resolved.BasePricing.MaxReasoningEffortMultiplier = chPricing.MaxReasoningEffortMultiplier
 	}
@@ -338,16 +363,16 @@ func ApplyResolvedPriceMultiplier(resolved *ResolvedPricing, chPricing *ModelPri
 	resolved.ConfigPricing = &scaledConfigPricing
 }
 
-// ApplyResolvedFastModeMultiplier applies card Fast and Flex factors to token
-// base pricing. Nil resolution and other modes are ignored. Standard amounts
-// have already been resolved and scaled; the called helpers copy selected
-// factor values.
+// ApplyResolvedFastModeMultiplier applies card Fast and Ultrafast factors to
+// token base pricing. Nil resolution and other modes are ignored. Standard
+// amounts have already been resolved and scaled; the called helpers copy
+// selected factor values.
 func ApplyResolvedFastModeMultiplier(resolved *ResolvedPricing, chPricing *ModelPricingEntry) {
 	if resolved == nil || resolved.Mode != BillingModeToken {
 		return
 	}
 	ApplyConfigFastModeMultiplier(resolved.BasePricing, chPricing)
-	ApplyConfigFlexMultiplier(resolved.BasePricing, chPricing)
+	ApplyConfigUltrafastMultiplier(resolved.BasePricing, chPricing)
 }
 
 // NormalizedPriceMultiplier returns a card factor and whether its pointer is
@@ -390,6 +415,8 @@ func MultiplyModelPricing(pricing *ModelPricing, multiplier float64) *ModelPrici
 	scaled.CacheReadPricePerTokenPriority *= multiplier
 	scaled.CacheCreation5mPrice *= multiplier
 	scaled.CacheCreation1hPrice *= multiplier
+	scaled.CacheCreation30mPrice = MultiplyPricePointer(scaled.CacheCreation30mPrice, multiplier)
+	scaled.CacheCreation12hPrice = MultiplyPricePointer(scaled.CacheCreation12hPrice, multiplier)
 	scaled.ImageOutputPricePerToken *= multiplier
 	return &scaled
 }
@@ -408,7 +435,10 @@ func MultiplyPricingIntervals(intervals []PricingInterval, multiplier float64) [
 		scaled[i].InputPrice = MultiplyPricePointer(intervals[i].InputPrice, multiplier)
 		scaled[i].OutputPrice = MultiplyPricePointer(intervals[i].OutputPrice, multiplier)
 		scaled[i].CacheWritePrice = MultiplyPricePointer(intervals[i].CacheWritePrice, multiplier)
+		scaled[i].CacheWrite5mPrice = MultiplyPricePointer(intervals[i].CacheWrite5mPrice, multiplier)
 		scaled[i].CacheWrite1hPrice = MultiplyPricePointer(intervals[i].CacheWrite1hPrice, multiplier)
+		scaled[i].CacheWrite30mPrice = MultiplyPricePointer(intervals[i].CacheWrite30mPrice, multiplier)
+		scaled[i].CacheWrite12hPrice = MultiplyPricePointer(intervals[i].CacheWrite12hPrice, multiplier)
 		scaled[i].CacheReadPrice = MultiplyPricePointer(intervals[i].CacheReadPrice, multiplier)
 		scaled[i].PerRequestPrice = MultiplyPricePointer(intervals[i].PerRequestPrice, multiplier)
 	}
@@ -426,7 +456,10 @@ func MultiplyPricingFields(pricing *ModelPricingEntry, multiplier float64) {
 	pricing.InputPrice = MultiplyPricePointer(pricing.InputPrice, multiplier)
 	pricing.OutputPrice = MultiplyPricePointer(pricing.OutputPrice, multiplier)
 	pricing.CacheWritePrice = MultiplyPricePointer(pricing.CacheWritePrice, multiplier)
+	pricing.CacheWrite5mPrice = MultiplyPricePointer(pricing.CacheWrite5mPrice, multiplier)
 	pricing.CacheWrite1hPrice = MultiplyPricePointer(pricing.CacheWrite1hPrice, multiplier)
+	pricing.CacheWrite30mPrice = MultiplyPricePointer(pricing.CacheWrite30mPrice, multiplier)
+	pricing.CacheWrite12hPrice = MultiplyPricePointer(pricing.CacheWrite12hPrice, multiplier)
 	pricing.CacheReadPrice = MultiplyPricePointer(pricing.CacheReadPrice, multiplier)
 	pricing.ImageInputPrice = MultiplyPricePointer(pricing.ImageInputPrice, multiplier)
 	pricing.ImageOutputPrice = MultiplyPricePointer(pricing.ImageOutputPrice, multiplier)
@@ -453,7 +486,7 @@ func FilterValidTokenIntervals(intervals []PricingInterval) []PricingInterval {
 	var valid []PricingInterval
 	for _, iv := range intervals {
 		if iv.InputPrice != nil || iv.OutputPrice != nil ||
-			iv.CacheWritePrice != nil || iv.CacheWrite1hPrice != nil || iv.CacheReadPrice != nil ||
+			iv.CacheWritePrice != nil || iv.CacheWrite5mPrice != nil || iv.CacheWrite1hPrice != nil || iv.CacheWrite30mPrice != nil || iv.CacheWrite12hPrice != nil || iv.CacheReadPrice != nil ||
 			iv.InputMultiplier != nil || iv.OutputMultiplier != nil ||
 			iv.CacheWriteMultiplier != nil || iv.CacheReadMultiplier != nil {
 			valid = append(valid, iv)
@@ -529,28 +562,22 @@ func IntervalToModelPricingWithBase(iv *PricingInterval, supportsCacheBreakdown 
 		pricing.OutputPricePerToken *= *iv.OutputMultiplier
 		pricing.OutputPricePerTokenPriority *= *iv.OutputMultiplier
 	}
-	if iv.CacheWritePrice != nil {
-		priority := ConfigTierOverridePrice(pricing.CacheCreationPricePerToken, pricing.CacheCreationPricePerTokenPriority, *iv.CacheWritePrice)
-		pricing.CacheCreationPricePerToken = *iv.CacheWritePrice
-		pricing.CacheCreationPricePerTokenPriority = priority
-		pricing.CacheCreationPriceExplicit = true
-		pricing.CacheCreation5mPrice = *iv.CacheWritePrice
-		if iv.CacheWrite1hPrice == nil {
-			// The interval's short cache override also replaces hourly pricing when
-			// hourly is absent, so inherited TTL amounts cannot silently keep a
-			// different default.
-			pricing.CacheCreation1hPrice = *iv.CacheWritePrice
-		}
-	} else if iv.CacheWriteMultiplier != nil {
+	if iv.CacheWritePrice == nil && iv.CacheWriteMultiplier != nil {
 		pricing.CacheCreationPricePerToken *= *iv.CacheWriteMultiplier
 		pricing.CacheCreationPricePerTokenPriority *= *iv.CacheWriteMultiplier
 		pricing.CacheCreation5mPrice *= *iv.CacheWriteMultiplier
 		pricing.CacheCreation1hPrice *= *iv.CacheWriteMultiplier
+		pricing.CacheCreation30mPrice = MultiplyPricePointer(pricing.CacheCreation30mPrice, *iv.CacheWriteMultiplier)
+		pricing.CacheCreation12hPrice = MultiplyPricePointer(pricing.CacheCreation12hPrice, *iv.CacheWriteMultiplier)
 	}
-	if iv.CacheWrite1hPrice != nil {
-		pricing.CacheCreation1hPrice = *iv.CacheWrite1hPrice
-		pricing.SupportsCacheBreakdown = true
-	}
+	applyCacheWriteCardOverrides(
+		pricing,
+		iv.CacheWritePrice,
+		iv.CacheWrite5mPrice,
+		iv.CacheWrite1hPrice,
+		iv.CacheWrite30mPrice,
+		iv.CacheWrite12hPrice,
+	)
 	if iv.CacheReadPrice != nil {
 		priority := ConfigTierOverridePrice(pricing.CacheReadPricePerToken, pricing.CacheReadPricePerTokenPriority, *iv.CacheReadPrice)
 		pricing.CacheReadPricePerToken = *iv.CacheReadPrice
@@ -569,8 +596,13 @@ func IntervalToModelPricingWithBase(iv *PricingInterval, supportsCacheBreakdown 
 	if chPricing != nil {
 		applyConfigImagePriceOverrides(pricing, chPricing)
 		ApplyConfigFastModeMultiplier(pricing, chPricing)
-		ApplyConfigFlexMultiplier(pricing, chPricing)
+		ApplyConfigUltrafastMultiplier(pricing, chPricing)
 	}
+	retainFixedCalendarRates(pricing, &ModelPricingEntry{
+		InputPrice: iv.InputPrice, OutputPrice: iv.OutputPrice, CacheReadPrice: iv.CacheReadPrice,
+		CacheWritePrice: iv.CacheWritePrice, CacheWrite5mPrice: iv.CacheWrite5mPrice, CacheWrite1hPrice: iv.CacheWrite1hPrice,
+		CacheWrite30mPrice: iv.CacheWrite30mPrice, CacheWrite12hPrice: iv.CacheWrite12hPrice,
+	})
 	return pricing
 }
 
@@ -702,12 +734,12 @@ func HasExplicitPricingPrice(p ModelPricingEntry) bool {
 		}
 		return false
 	}
-	if p.InputPrice != nil || p.OutputPrice != nil || p.CacheWritePrice != nil || p.CacheWrite1hPrice != nil ||
+	if p.InputPrice != nil || p.OutputPrice != nil || p.CacheWritePrice != nil || p.CacheWrite5mPrice != nil || p.CacheWrite1hPrice != nil || p.CacheWrite30mPrice != nil || p.CacheWrite12hPrice != nil ||
 		p.CacheReadPrice != nil || p.ImageInputPrice != nil || p.ImageOutputPrice != nil {
 		return true
 	}
 	for _, iv := range p.Intervals {
-		if iv.InputPrice != nil || iv.OutputPrice != nil || iv.CacheWritePrice != nil || iv.CacheWrite1hPrice != nil || iv.CacheReadPrice != nil {
+		if iv.InputPrice != nil || iv.OutputPrice != nil || iv.CacheWritePrice != nil || iv.CacheWrite5mPrice != nil || iv.CacheWrite1hPrice != nil || iv.CacheWrite30mPrice != nil || iv.CacheWrite12hPrice != nil || iv.CacheReadPrice != nil {
 			return true
 		}
 	}
@@ -725,11 +757,11 @@ func NormalizePriceModelName(model string) string {
 // pricing must be non-nil; scalar and nested context price copies receive
 // validated overrides.
 //
-// Amount scaling follows overrides, then Fast, Flex, and effort pointers are
-// set from the card. Time and remaining modifier metadata can still reference
-// source records, so callers keep them stable. Card image defaults apply even
-// when image amounts are omitted, setting their calculation-specific free or
-// inherited behavior.
+// Amount scaling follows overrides, then Fast, Ultrafast, and effort pointers
+// are set from the card. Time and remaining modifier metadata can still
+// reference source records, so callers keep them stable. Card image defaults
+// apply even when image amounts are omitted, setting their calculation-specific
+// free or inherited behavior.
 func ApplyConfigPrice(pricing *ModelPricing, configPricing *ModelPricingEntry) *ModelPricing {
 	if configPricing == nil {
 		return pricing
@@ -744,7 +776,7 @@ func ApplyConfigPrice(pricing *ModelPricing, configPricing *ModelPricingEntry) *
 		pricing = MultiplyModelPricing(pricing, multiplier)
 	}
 	ApplyConfigFastModeMultiplier(pricing, configPricing)
-	ApplyConfigFlexMultiplier(pricing, configPricing)
+	ApplyConfigUltrafastMultiplier(pricing, configPricing)
 	if configPricing.MaxReasoningEffortMultiplier != nil {
 		pricing.MaxReasoningEffortMultiplier = configPricing.MaxReasoningEffortMultiplier
 	}

@@ -12,6 +12,9 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -70,8 +73,10 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 		return nil, routeErr
 	}
 	profile := openAIForwardProfile(provider)
+	attemptPrepStart := time.Now()
 	prepared, err := openaiexecution.PreparePrelude(ctx, body, profile, openAIForwardPreludeAdapter{s: s, c: c, provider: provider, ctx: ctx})
 	if err != nil {
+		timing.ObserveProviderPrepare(ctx, time.Since(attemptPrepStart))
 		return nil, err
 	}
 	body = prepared.Body
@@ -85,15 +90,23 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	isCodexCLI := prepared.CodexCLI
 	switch prepared.Route {
 	case openaiexecution.DispatchRawChat:
+		timing.ObserveProviderPrepare(ctx, time.Since(attemptPrepStart))
 		return s.Text.ResponsesViaRawChat(ctx, c, provider, body, tlsRouterMatch)
 	case openaiexecution.DispatchGrok:
+		timing.ObserveProviderPrepare(ctx, time.Since(attemptPrepStart))
 		return s.Grok.ForwardResponses(ctx, c, provider, body, originalModel, reqStream, startTime)
 	case openaiexecution.DispatchAnthropic:
 		return s.Text.NativeResponses(ctx, c, provider, body, reqModel)
 	case openaiexecution.DispatchPassthrough:
-		return s.Text.Passthrough(ctx, c, provider, originalBody, canonicalImageIntentBody, reqModel, prepared.ImageIntentInvalidated, prepared.ReasoningEffort, reqStream, startTime, tlsRouterMatch)
+		return s.Text.passthroughWithPreludeState(ctx, c, provider, originalBody, canonicalImageIntentBody, reqModel, prepared.ImageIntentInvalidated, prepared.ReasoningEffort, reqStream, startTime, prepared.SanitizedToolSchemasPlatform, prepared.SanitizedReasoningReplay, prepared.SanitizedInputItemIDs, tlsRouterMatch)
 	}
 
+	nativePrepRecorded := false
+	defer func() {
+		if !nativePrepRecorded {
+			timing.ObserveProviderPrepare(ctx, time.Since(attemptPrepStart))
+		}
+	}()
 	transformed, err := openaiexecution.TransformRequest(ctx, prepared, profile, openAIForwardTransformAdapter{openAIForwardPreludeAdapter{s: s, c: c, provider: provider, ctx: ctx}})
 	if err != nil {
 		return nil, err
@@ -106,6 +119,28 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	imageIntent := transformed.ImageIntent
 	fingerprintIDs := transformed.Fingerprint
 	reqBody := transformed.Decoded
+	if !prepared.Compact {
+		// Unpack matching trc1 encrypted_content or strip cross-account and
+		// foreign envelopes ahead of lineage digest lookup so transformed native
+		// Responses requests never leak gateway carriers or mark foreign digests.
+		rewritten, _, prepErr := gatewayprovider.PrepareNativeReplay(
+			ctx,
+			provider,
+			upstreamModel,
+			body,
+			s.modelAttributes(),
+			protocol.ProtocolOpenAIResponses,
+			protocol.ProtocolOpenAIResponses,
+		)
+		if prepErr != nil {
+			return nil, prepErr
+		}
+		if !bytes.Equal(rewritten, body) {
+			body = rewritten
+			requestView = requeststate.NewOpenAIRequestView(body)
+			reqBody = nil
+		}
+	}
 	// HTTP ciphertext recovery reuses model/policy preparation. Apply pending byte
 	// patches before decoding so the mutable map describes the body selected for this retry.
 	ensureReqBody := func() (map[string]any, error) {
@@ -202,6 +237,10 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 		},
 		ApplyHeaders: func(headers http.Header) { openai.ApplyCodexFingerprintHeaders(headers, fingerprintIDs) },
 		Do: func(request *http.Request) (*http.Response, error) {
+			if !nativePrepRecorded {
+				nativePrepRecorded = true
+				timing.ObserveProviderPrepare(ctx, time.Since(attemptPrepStart))
+			}
 			resetResponseModel(c)
 			proxyURL := ""
 			if provider.Record.ProxyID != nil && provider.Record.Proxy != nil {
@@ -255,4 +294,21 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 // policy for the selected attempt provider.
 func shouldForwardOpenAIResponsesViaRawChatCompletions(provider *gatewayprovider.ExecutionProvider) bool {
 	return gatewayprovider.ExecutionModelPolicy(provider).RawChat()
+}
+
+// modelAttributes resolves the shared ModelAttributeService attached to this
+// Responses executor. It prefers s.Text's attribute reader when present, falls
+// back to s.Requests.Readers.Attributes, and returns nil for nil receivers or
+// unconfigured test fixtures.
+func (s *OpenAIResponsesExecutor) modelAttributes() *routing.ModelAttributeService {
+	if s == nil {
+		return nil
+	}
+	if s.Text != nil {
+		return s.Text.modelAttributes()
+	}
+	if s.Requests != nil && s.Requests.Readers != nil {
+		return s.Requests.Readers.Attributes
+	}
+	return nil
 }

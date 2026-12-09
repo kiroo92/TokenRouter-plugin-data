@@ -102,10 +102,10 @@ func TestInvoiceSwitchPreservesPartialUpdates(t *testing.T) {
 	require.True(t, config.ConfigParsePaymentConfig(map[string]string{}).InvoiceEnabled)
 	require.False(t, config.ConfigParsePaymentConfig(map[string]string{SettingInvoiceEnabled: "false"}).InvoiceEnabled)
 	disabled := false
-	values, err := PreparePaymentConfig(UpdatePaymentConfigRequest{InvoiceEnabled: &disabled}, nil)
+	values, err := PreparePaymentConfigWithCurrent(UpdatePaymentConfigRequest{InvoiceEnabled: &disabled}, nil)
 	require.NoError(t, err)
 	require.Equal(t, "false", values[SettingInvoiceEnabled])
-	values, err = PreparePaymentConfig(UpdatePaymentConfigRequest{}, map[string]string{SettingInvoiceEnabled: "false"})
+	values, err = PreparePaymentConfigWithCurrent(UpdatePaymentConfigRequest{}, map[string]string{SettingInvoiceEnabled: "false"})
 	require.NoError(t, err)
 	require.NotContains(t, values, SettingInvoiceEnabled)
 }

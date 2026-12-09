@@ -10,17 +10,20 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
-import {
-  opsAPI,
-  type OpsDashboardOverview,
-  type OpsMetricThresholds,
-  type OpsRealtimeTrafficSummary,
-} from '@/api/admin/ops'
+import type { OpsDashboardOverview, OpsMetricThresholds } from '@/api/admin/ops.types'
 import type { OpsRequestDetailsPreset } from './OpsRequestDetailsModal.vue'
 import { useAdminSettingsStore } from '@/stores'
 import { formatBytes, formatNumber } from '@/utils/format'
 import { buildOpsPlatformOptions } from '../platformOptions'
+import { useOpsRealtimeTraffic } from '../composables/useOpsRealtimeTraffic'
+import {
+  buildOpsDiagnosisReport,
+  formatDateTimeLocalInput,
+  parseDateTimeLocalInputToISO,
+  type DiagnosisItem,
+} from '../utils/opsDiagnosis'
 import { formatMemorySizeMB } from '../utils/opsFormatters'
 
 // OpsDashboardHeader.vue presents dashboard filters, traffic summaries, health
@@ -254,16 +257,16 @@ function handleGroupChange(val: string | number | boolean | null) {
 }
 
 // handleTimeRangeChange opens an editor for custom ranges or emits the chosen
-// preset. The editor starts with the previous hour encoded as sliced ISO
-// timestamp strings and defers publication until confirmation.
+// preset. The editor starts with the previous hour encoded in local calendar
+// time and defers publication until confirmation.
 function handleTimeRangeChange(val: string | number | boolean | null) {
   const newValue = String(val || '1h')
   if (newValue === 'custom') {
-    // Seed the editor with a one-hour interval.
+    // Seed the editor with a one-hour local interval without UTC offset drift.
     const now = new Date()
     const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000)
-    customStartTimeInput.value = oneHourAgo.toISOString().slice(0, 16)
-    customEndTimeInput.value = now.toISOString().slice(0, 16)
+    customStartTimeInput.value = formatDateTimeLocalInput(oneHourAgo)
+    customEndTimeInput.value = formatDateTimeLocalInput(now)
     showCustomTimeRangeDialog.value = true
   } else {
     emit('update:timeRange', newValue)
@@ -271,17 +274,15 @@ function handleTimeRangeChange(val: string | number | boolean | null) {
 }
 
 // handleCustomTimeRangeConfirm converts both editor inputs into ISO timestamps
-// before publishing the selection. Empty inputs leave the editor open; parseable
-// values are expected because conversion errors are not caught.
+// before publishing the selection. Empty or invalid inputs leave the editor open.
 //
 // The timestamp event precedes the custom-mode event so the parent range watcher
 // can see both bounds when it builds query parameters. This ordering also
-// supports editing bounds while custom mode is already selected. The editor
-// closes after both events have been emitted to its owner.
+// supports editing bounds while custom mode is already selected.
 function handleCustomTimeRangeConfirm() {
-  if (!customStartTimeInput.value || !customEndTimeInput.value) return
-  const startTime = new Date(customStartTimeInput.value).toISOString()
-  const endTime = new Date(customEndTimeInput.value).toISOString()
+  const startTime = parseDateTimeLocalInputToISO(customStartTimeInput.value)
+  const endTime = parseDateTimeLocalInputToISO(customEndTimeInput.value)
+  if (!startTime || !endTime) return
   // Emit custom time range first so the parent can build correct API params when
   // it reacts to timeRange switching to "custom".
   emit('update:customTimeRange', startTime, endTime)
@@ -386,63 +387,14 @@ function getThresholdColorClass(level: ThresholdLevel): string {
 const totalRequestsLabel = computed(() => formatNumber(overview.value?.request_count_total ?? 0))
 const totalTokensLabel = computed(() => formatNumber(overview.value?.token_consumed ?? 0))
 
-// Realtime request state stores the short-window result and suppresses
-// concurrent reads through its busy flag until completion.
-const realtimeTrafficSummary = ref<OpsRealtimeTrafficSummary | null>(null)
-const realtimeTrafficLoading = ref(false)
-
-// makeZeroRealtimeTrafficSummary constructs an empty measurement for the current
-// filters and window. Start and end share the current ISO timestamp, and all
-// traffic values are zero for disabled monitoring.
-function makeZeroRealtimeTrafficSummary(): OpsRealtimeTrafficSummary {
-  const now = new Date().toISOString()
-  return {
-    window: realtimeWindow.value,
-    start_time: now,
-    end_time: now,
-    platform: props.platform,
-    group_id: props.groupId,
-    qps: { current: 0, peak: 0, avg: 0 },
-    tps: { current: 0, peak: 0, avg: 0 },
-  }
-}
-
-// loadRealtimeTrafficSummary queries the current short traffic window unless a
-// read is already busy. Disabled monitoring publishes a zero summary, and a
-// disabled API response updates the local monitoring flag.
-//
-// The response summary replaces the prior snapshot, while retrieval failure
-// clears it and logs the error. The busy guard suppresses requests triggered
-// during an active read; there is no generation comparison when that read
-// completes, so a filter change can precede publication of the older query
-// result.
-async function loadRealtimeTrafficSummary() {
-  if (realtimeTrafficLoading.value) return
-  if (!adminSettingsStore.opsRealtimeMonitoringEnabled) {
-    realtimeTrafficSummary.value = makeZeroRealtimeTrafficSummary()
-    return
-  }
-  realtimeTrafficLoading.value = true
-  try {
-    const res = await opsAPI.getRealtimeTrafficSummary(
-      realtimeWindow.value,
-      props.platform,
-      props.groupId,
-    )
-    if (res && res.enabled === false) {
-      adminSettingsStore.setOpsRealtimeMonitoringEnabledLocal(false)
-    }
-    realtimeTrafficSummary.value = res?.summary ?? null
-  } catch (err) {
-    // Clear the failed realtime snapshot so current-rate defaults and
-    // unavailable peak labels reflect the missing result instead of the previous
-    // window.
-    console.error('[OpsDashboardHeader] Failed to load realtime traffic summary', err)
-    realtimeTrafficSummary.value = null
-  } finally {
-    realtimeTrafficLoading.value = false
-  }
-}
+const { realtimeTrafficSummary, loadRealtimeTrafficSummary, applyDisabledMonitoringState } =
+  useOpsRealtimeTraffic({
+    window: realtimeWindow,
+    getPlatform: () => props.platform,
+    getGroupId: () => props.groupId,
+    isMonitoringEnabled: () => adminSettingsStore.opsRealtimeMonitoringEnabled,
+    onServerDisabled: () => adminSettingsStore.setOpsRealtimeMonitoringEnabledLocal(false),
+  })
 
 watch(
   () => [realtimeWindow.value, props.platform, props.groupId] as const,
@@ -456,13 +408,11 @@ watch(
   () => adminSettingsStore.opsRealtimeMonitoringEnabled,
   (enabled) => {
     if (!enabled) {
-      // Keep UI stable when realtime monitoring is turned off.
-      realtimeTrafficSummary.value = makeZeroRealtimeTrafficSummary()
+      applyDisabledMonitoringState()
     } else {
       loadRealtimeTrafficSummary()
     }
   },
-  { immediate: true },
 )
 
 // Realtime traffic refresh follows the parent (OpsDashboard) refresh cadence.
@@ -609,208 +559,11 @@ const dashOffset = computed(() => {
   return circumference.value - (score / 100) * circumference.value
 })
 
-// DiagnosisItem carries a translated severity, consequence, and optional action
-// for the health report.
-interface DiagnosisItem {
-  type: 'critical' | 'warning' | 'info' // diagnostic severity display band
-  message: string // translated diagnostic message text
-  impact: string // translated diagnostic consequence text
-  action?: string // optional translated recovery suggestion
-}
-
-// diagnosisReport combines resource, latency, error-rate, SLA, and score
-// observations into an ordered report. An absent overview yields no entries,
-// while an idle system returns an informational item before evaluating other
-// measurements.
-//
-// Resource conditions are appended first and health-score conditions last. Each
-// rule uses the fixed cutoffs in this computation, independently of configurable
-// metric badge thresholds. If no condition produces a report item, a healthy
-// informational entry fills the report so the populated header retains an
-// explanation.
-const diagnosisReport = computed<DiagnosisItem[]>(() => {
-  const ov = overview.value
-  if (!ov) return []
-
-  const report: DiagnosisItem[] = []
-
-  if (isSystemIdle.value) {
-    report.push({
-      type: 'info',
-      message: t('admin.ops.diagnosis.idle'),
-      impact: t('admin.ops.diagnosis.idleImpact'),
-    })
-    return report
-  }
-
-  // Resource diagnostics (highest priority)
-  const sm = ov.system_metrics
-  if (sm) {
-    if (sm.db_ok === false) {
-      report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.dbDown'),
-        impact: t('admin.ops.diagnosis.dbDownImpact'),
-        action: t('admin.ops.diagnosis.dbDownAction'),
-      })
-    }
-    if (sm.redis_ok === false) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.redisDown'),
-        impact: t('admin.ops.diagnosis.redisDownImpact'),
-        action: t('admin.ops.diagnosis.redisDownAction'),
-      })
-    }
-
-    const cpuPct = sm.cpu_usage_percent ?? 0
-    if (cpuPct > 90) {
-      report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.cpuCritical', { usage: cpuPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.cpuCriticalImpact'),
-        action: t('admin.ops.diagnosis.cpuCriticalAction'),
-      })
-    } else if (cpuPct > 80) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.cpuHigh', { usage: cpuPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.cpuHighImpact'),
-        action: t('admin.ops.diagnosis.cpuHighAction'),
-      })
-    }
-
-    const memPct = sm.memory_usage_percent ?? 0
-    if (memPct > 90) {
-      report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.memoryCritical', { usage: memPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.memoryCriticalImpact'),
-        action: t('admin.ops.diagnosis.memoryCriticalAction'),
-      })
-    } else if (memPct > 85) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.memoryHigh', { usage: memPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.memoryHighImpact'),
-        action: t('admin.ops.diagnosis.memoryHighAction'),
-      })
-    }
-
-    const diskPct = sm.disk_usage_percent ?? 0
-    if (diskPct > 95) {
-      report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.diskCritical', { usage: diskPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.diskCriticalImpact'),
-        action: t('admin.ops.diagnosis.diskCriticalAction'),
-      })
-    } else if (diskPct > 85) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.diskHigh', { usage: diskPct.toFixed(1) }),
-        impact: t('admin.ops.diagnosis.diskHighImpact'),
-        action: t('admin.ops.diagnosis.diskHighAction'),
-      })
-    }
-  }
-
-  const ttftP99 = ov.ttft?.p99_ms ?? 0
-  // The diagnostic warning uses a fixed 500-millisecond first-token cutoff.
-  if (ttftP99 > 500) {
-    report.push({
-      type: 'warning',
-      message: t('admin.ops.diagnosis.ttftHigh', { ttft: ttftP99.toFixed(0) }),
-      impact: t('admin.ops.diagnosis.ttftHighImpact'),
-      action: t('admin.ops.diagnosis.ttftHighAction'),
-    })
-  }
-
-  // Error rate diagnostics (adjusted thresholds) Convert upstream error ratios
-  // into percentage-point diagnostic thresholds.
-  const upstreamRatePct = (ov.upstream_error_rate ?? 0) * 100
-  if (upstreamRatePct > 5) {
-    report.push({
-      type: 'critical',
-      message: t('admin.ops.diagnosis.upstreamCritical', { rate: upstreamRatePct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.upstreamCriticalImpact'),
-      action: t('admin.ops.diagnosis.upstreamCriticalAction'),
-    })
-  } else if (upstreamRatePct > 2) {
-    report.push({
-      type: 'warning',
-      message: t('admin.ops.diagnosis.upstreamHigh', { rate: upstreamRatePct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.upstreamHighImpact'),
-      action: t('admin.ops.diagnosis.upstreamHighAction'),
-    })
-  }
-
-  // Convert request error ratios into percentage-point diagnostic thresholds.
-  const errorPct = (ov.error_rate ?? 0) * 100
-  if (errorPct > 3) {
-    report.push({
-      type: 'critical',
-      message: t('admin.ops.diagnosis.errorHigh', { rate: errorPct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.errorHighImpact'),
-      action: t('admin.ops.diagnosis.errorHighAction'),
-    })
-  } else if (errorPct > 0.5) {
-    report.push({
-      type: 'warning',
-      message: t('admin.ops.diagnosis.errorElevated', { rate: errorPct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.errorElevatedImpact'),
-      action: t('admin.ops.diagnosis.errorElevatedAction'),
-    })
-  }
-
-  // SLA diagnostics Convert SLA ratios into percentage-point diagnostic
-  // thresholds.
-  const slaPct = (ov.sla ?? 0) * 100
-  if (slaPct < 90) {
-    report.push({
-      type: 'critical',
-      message: t('admin.ops.diagnosis.slaCritical', { sla: slaPct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.slaCriticalImpact'),
-      action: t('admin.ops.diagnosis.slaCriticalAction'),
-    })
-  } else if (slaPct < 98) {
-    report.push({
-      type: 'warning',
-      message: t('admin.ops.diagnosis.slaLow', { sla: slaPct.toFixed(2) }),
-      impact: t('admin.ops.diagnosis.slaLowImpact'),
-      action: t('admin.ops.diagnosis.slaLowAction'),
-    })
-  }
-
-  // Health score diagnostics (lowest priority)
-  if (healthScoreValue.value != null) {
-    if (healthScoreValue.value < 60) {
-      report.push({
-        type: 'critical',
-        message: t('admin.ops.diagnosis.healthCritical', { score: healthScoreValue.value }),
-        impact: t('admin.ops.diagnosis.healthCriticalImpact'),
-        action: t('admin.ops.diagnosis.healthCriticalAction'),
-      })
-    } else if (healthScoreValue.value < 90) {
-      report.push({
-        type: 'warning',
-        message: t('admin.ops.diagnosis.healthLow', { score: healthScoreValue.value }),
-        impact: t('admin.ops.diagnosis.healthLowImpact'),
-        action: t('admin.ops.diagnosis.healthLowAction'),
-      })
-    }
-  }
-
-  if (report.length === 0) {
-    report.push({
-      type: 'info',
-      message: t('admin.ops.diagnosis.healthy'),
-      impact: t('admin.ops.diagnosis.healthyImpact'),
-    })
-  }
-
-  return report
-})
+// diagnosisReport evaluates resource, TTFT, error-rate, SLA, and health-score
+// observations using operator-configured thresholds with default fallbacks.
+const diagnosisReport = computed<DiagnosisItem[]>(() =>
+  buildOpsDiagnosisReport(overview.value ?? null, props.thresholds, isSystemIdle.value, t),
+)
 
 // formatTimeShort renders valid heartbeat timestamps in the browser local time
 // format. Missing or invalid timestamps return a dash so the job details can
@@ -1105,7 +858,7 @@ function handleToolbarRefresh() {
 <template>
   <div
     :class="[
-      'flex flex-col gap-4 rounded-surface bg-white shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700',
+      'flex flex-col gap-4 rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700',
       props.fullscreen ? 'p-8' : 'p-6',
     ]"
   >
@@ -1166,7 +919,7 @@ function handleToolbarRefresh() {
         <template v-if="!props.fullscreen">
           <FilterDropdown
             :active-count="activeFilterCount"
-            trigger-class="flex rounded-control bg-gray-100 text-gray-500 transition-colors hover:bg-gray-200 dark:bg-dark-950 dark:text-gray-400 dark:hover:bg-dark-800 btn-icon-sm"
+            trigger-class="flex rounded-control border border-gray-200 bg-surface text-gray-500 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-gray-400 btn-icon-sm"
             @reset="resetOpsFilters"
           >
             <FilterField :label="t('admin.ops.errorLog.platform')" icon="cloud">
@@ -1215,7 +968,7 @@ function handleToolbarRefresh() {
           <button
             v-if="!props.fullscreen"
             type="button"
-            class="flex rounded-control bg-gray-100 text-gray-500 transition-colors hover:bg-gray-200 dark:bg-dark-950 dark:text-gray-400 dark:hover:bg-dark-800 btn-icon-sm"
+            class="flex rounded-control border border-gray-200 bg-surface text-gray-500 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-gray-400 btn-icon-sm"
             :disabled="loading"
             :title="t('common.refresh')"
             @click="handleToolbarRefresh"
@@ -1229,13 +982,13 @@ function handleToolbarRefresh() {
             />
           </button>
 
-          <div class="mx-1 hidden h-4 w-[1px] bg-gray-200 dark:bg-dark-700 sm:block"></div>
+          <div class="mx-1 hidden h-4 w-[1px] bg-surface-strong sm:block"></div>
 
           <!-- Alert Rules Button (hidden in fullscreen) -->
           <button
             v-if="!props.fullscreen"
             type="button"
-            class="flex rounded-control bg-primary-100 p-0 text-xs font-bold text-primary-700 transition-colors hover:bg-primary-200 dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8 sm:h-8 sm:w-auto sm:gap-1.5 sm:px-3 btn-icon-sm"
+            class="flex rounded-control border border-black/8 bg-surface p-0 text-xs font-bold text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-dark-200 sm:h-8 sm:w-auto sm:gap-1.5 sm:px-3 btn-icon-sm"
             :title="t('admin.ops.alertRules.title')"
             @click="emit('openAlertRules')"
           >
@@ -1247,7 +1000,7 @@ function handleToolbarRefresh() {
           <button
             v-if="!props.fullscreen"
             type="button"
-            class="flex rounded-control bg-gray-100 p-0 text-xs font-bold text-gray-700 transition-colors hover:bg-gray-200 dark:bg-dark-950 dark:text-gray-300 dark:hover:bg-dark-800 sm:h-8 sm:w-auto sm:gap-1.5 sm:px-3 btn-icon-sm"
+            class="flex rounded-control border border-gray-200 bg-surface p-0 text-xs font-bold text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-gray-300 sm:h-8 sm:w-auto sm:gap-1.5 sm:px-3 btn-icon-sm"
             :title="t('admin.ops.settings.title')"
             @click="emit('openSettings')"
           >
@@ -1259,7 +1012,7 @@ function handleToolbarRefresh() {
           <button
             v-if="!props.fullscreen"
             type="button"
-            class="flex rounded-control bg-gray-100 text-gray-700 transition-colors hover:bg-gray-200 dark:bg-dark-950 dark:text-gray-300 dark:hover:bg-dark-800 btn-icon-sm"
+            class="flex rounded-control border border-gray-200 bg-surface text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-gray-300 btn-icon-sm"
             :title="t('admin.ops.fullscreen.enter')"
             @click="emit('enterFullscreen')"
           >
@@ -1273,21 +1026,21 @@ function handleToolbarRefresh() {
       <!-- Left: Health + Realtime -->
       <div
         :class="[
-          'rounded-surface bg-gray-50 dark:bg-dark-950 lg:col-span-5',
+          'rounded-surface border border-gray-200/70 bg-surface-subtle dark:border-dark-700 lg:col-span-5',
           props.fullscreen ? 'p-6' : 'p-4',
         ]"
       >
         <div class="grid h-full grid-cols-1 gap-4 md:grid-cols-[200px_1fr] md:items-center">
           <!-- 1) Health Score -->
           <div
-            class="group relative flex cursor-pointer flex-col items-center justify-center rounded-surface py-2 transition hover:bg-white/60 dark:hover:bg-dark-800/60 md:border-r md:border-gray-200 md:pr-6 dark:md:border-dark-700"
+            class="group relative flex cursor-pointer flex-col items-center justify-center rounded-surface py-2 transition hover:bg-surface-hover md:border-r md:border-gray-200 md:pr-6 dark:md:border-dark-700"
           >
             <!-- The outer diagnostic overlay owns positioning; its inner surface uses the shared panel palette. -->
             <div
               class="pointer-events-none absolute left-1/2 top-full z-50 mt-2 w-72 -translate-x-1/2 opacity-0 transition-opacity duration-normal group-hover:pointer-events-auto group-hover:opacity-100 md:left-full md:top-0 md:ml-2 md:mt-0 md:translate-x-0"
             >
               <div
-                class="rounded-surface bg-white p-4 shadow-xl ring-1 ring-black/5 dark:bg-dark-900 dark:ring-dark-600"
+                class="rounded-surface bg-surface p-4 shadow-xl ring-1 ring-black/5 dark:ring-dark-600"
               >
                 <h4
                   class="mb-3 border-b border-gray-100 pb-2 text-sm font-bold text-gray-900 dark:border-dark-600 dark:text-white flex items-center gap-2"
@@ -1419,11 +1172,11 @@ function handleToolbarRefresh() {
                   v-for="window in availableRealtimeWindows"
                   :key="window"
                   type="button"
-                  class="rounded-compact px-1.5 py-0.5 text-xs font-bold transition-colors sm:px-2 sm:text-xs"
+                  class="rounded-compact px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset transition-colors sm:px-2 sm:text-xs"
                   :class="
                     realtimeWindow === window
-                      ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                      : 'bg-gray-200 text-gray-600 hover:bg-gray-300 dark:bg-dark-950 dark:text-gray-400 dark:hover:bg-dark-800'
+                      ? 'bg-surface-hover font-semibold text-ink ring-black/15 dark:bg-surface-strong dark:text-white dark:ring-dark-500'
+                      : 'bg-surface text-ink-secondary ring-black/8 hover:bg-surface-hover hover:text-ink dark:ring-dark-600 dark:hover:text-white'
                   "
                   @click="realtimeWindow = window"
                 >
@@ -1558,7 +1311,10 @@ function handleToolbarRefresh() {
         class="grid h-full grid-cols-1 content-center gap-4 sm:grid-cols-2 lg:col-span-7 lg:grid-cols-3"
       >
         <!-- Card 1: Requests -->
-        <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950" style="order: 1">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-4 dark:border-dark-700"
+          style="order: 1"
+        >
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-1">
               <span class="text-xs font-bold uppercase text-gray-400">{{
@@ -1571,7 +1327,7 @@ function handleToolbarRefresh() {
             </div>
             <button
               v-if="!props.fullscreen"
-              class="text-xs font-bold text-primary-500 hover:underline"
+              class="text-xs font-medium text-ink-secondary transition-colors hover:text-ink hover:underline"
               type="button"
               @click="openDetails({ title: t('admin.ops.requestDetails.title') })"
             >
@@ -1601,7 +1357,10 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- Card 2: SLA -->
-        <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950" style="order: 2">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-4 dark:border-dark-700"
+          style="order: 2"
+        >
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
               <span class="text-xs font-bold uppercase text-gray-400">{{
@@ -1621,7 +1380,7 @@ function handleToolbarRefresh() {
             </div>
             <button
               v-if="!props.fullscreen"
-              class="text-xs font-bold text-primary-500 hover:underline"
+              class="text-xs font-medium text-ink-secondary transition-colors hover:text-ink hover:underline"
               type="button"
               @click="
                 openDetails({
@@ -1640,7 +1399,7 @@ function handleToolbarRefresh() {
           >
             {{ slaPercent == null ? '-' : `${slaPercent.toFixed(3)}%` }}
           </div>
-          <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-700">
+          <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface-strong">
             <div
               class="h-full transition-[width,background-color]"
               :class="
@@ -1664,7 +1423,10 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- Card 4: Request Duration -->
-        <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950" style="order: 4">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-4 dark:border-dark-700"
+          style="order: 4"
+        >
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-1">
               <span class="text-xs font-bold uppercase text-gray-400">{{
@@ -1674,7 +1436,7 @@ function handleToolbarRefresh() {
             </div>
             <button
               v-if="!props.fullscreen"
-              class="text-xs font-bold text-primary-500 hover:underline"
+              class="text-xs font-medium text-ink-secondary transition-colors hover:text-ink hover:underline"
               type="button"
               @click="openDetails({ title: t('admin.ops.latencyDuration'), sort: 'duration_desc' })"
             >
@@ -1727,7 +1489,10 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- Card 5: TTFT -->
-        <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950" style="order: 5">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-4 dark:border-dark-700"
+          style="order: 5"
+        >
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-1">
               <span class="text-xs font-bold uppercase text-gray-400">TTFT</span>
@@ -1735,7 +1500,7 @@ function handleToolbarRefresh() {
             </div>
             <button
               v-if="!props.fullscreen"
-              class="text-xs font-bold text-primary-500 hover:underline"
+              class="text-xs font-medium text-ink-secondary transition-colors hover:text-ink hover:underline"
               type="button"
               @click="openDetails({ title: t('admin.ops.ttftLabel'), sort: 'duration_desc' })"
             >
@@ -1801,7 +1566,10 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- Card 3: Request Errors -->
-        <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950" style="order: 3">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-4 dark:border-dark-700"
+          style="order: 3"
+        >
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-1">
               <span class="text-xs font-bold uppercase text-gray-400">{{
@@ -1811,7 +1579,7 @@ function handleToolbarRefresh() {
             </div>
             <button
               v-if="!props.fullscreen"
-              class="text-xs font-bold text-primary-500 hover:underline"
+              class="text-xs font-medium text-ink-secondary transition-colors hover:text-ink hover:underline"
               type="button"
               @click="openErrorDetails('request')"
             >
@@ -1841,7 +1609,10 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- Card 6: Upstream Errors -->
-        <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950" style="order: 6">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-4 dark:border-dark-700"
+          style="order: 6"
+        >
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-1">
               <span class="text-xs font-bold uppercase text-gray-400">{{
@@ -1854,7 +1625,7 @@ function handleToolbarRefresh() {
             </div>
             <button
               v-if="!props.fullscreen"
-              class="text-xs font-bold text-primary-500 hover:underline"
+              class="text-xs font-medium text-ink-secondary transition-colors hover:text-ink hover:underline"
               type="button"
               @click="openErrorDetails('upstream')"
             >
@@ -1893,7 +1664,9 @@ function handleToolbarRefresh() {
     <div v-if="overview" class="mt-2 border-t border-gray-100 pt-4 dark:border-dark-700">
       <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-7">
         <!-- CPU -->
-        <div class="rounded-surface bg-gray-50 p-3 dark:bg-dark-950">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-3 dark:border-dark-700"
+        >
           <div class="flex items-center gap-1">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">CPU</div>
             <HelpTooltip v-if="!props.fullscreen" :content="t('admin.ops.tooltips.cpu')" />
@@ -1907,7 +1680,9 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- MEM -->
-        <div class="rounded-surface bg-gray-50 p-3 dark:bg-dark-950">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-3 dark:border-dark-700"
+        >
           <div class="flex items-center gap-1">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
               {{ t('admin.ops.memory') }}
@@ -1927,7 +1702,9 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- Disk capacity -->
-        <div class="rounded-surface bg-gray-50 p-3 dark:bg-dark-950">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-3 dark:border-dark-700"
+        >
           <div class="flex items-center gap-1">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
               {{ t('admin.ops.disk') }}
@@ -1943,7 +1720,9 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- DB -->
-        <div class="rounded-surface bg-gray-50 p-3 dark:bg-dark-950">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-3 dark:border-dark-700"
+        >
           <div class="flex items-center gap-1">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
               {{ t('admin.ops.db') }}
@@ -1964,7 +1743,9 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- Redis -->
-        <div class="rounded-surface bg-gray-50 p-3 dark:bg-dark-950">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-3 dark:border-dark-700"
+        >
           <div class="flex items-center gap-1">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">Redis</div>
             <HelpTooltip v-if="!props.fullscreen" :content="t('admin.ops.tooltips.redis')" />
@@ -1985,7 +1766,9 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- Goroutines -->
-        <div class="rounded-surface bg-gray-50 p-3 dark:bg-dark-950">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-3 dark:border-dark-700"
+        >
           <div class="flex items-center gap-1">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
               {{ t('admin.ops.goroutines') }}
@@ -2009,7 +1792,9 @@ function handleToolbarRefresh() {
         </div>
 
         <!-- Jobs -->
-        <div class="rounded-surface bg-gray-50 p-3 dark:bg-dark-950">
+        <div
+          class="rounded-surface border border-gray-200/70 bg-surface-subtle p-3 dark:border-dark-700"
+        >
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1">
               <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
@@ -2019,7 +1804,7 @@ function handleToolbarRefresh() {
             </div>
             <button
               v-if="!props.fullscreen"
-              class="text-xs font-bold text-primary-500 hover:underline"
+              class="text-xs font-medium text-ink-secondary transition-colors hover:text-ink hover:underline"
               type="button"
               @click="openJobsDetails"
             >
@@ -2045,14 +1830,12 @@ function handleToolbarRefresh() {
       width="wide"
       @close="showJobsDetails = false"
     >
-      <div v-if="!jobHeartbeats.length" class="text-sm text-gray-500 dark:text-gray-400">
-        {{ t('admin.ops.noData') }}
-      </div>
+      <EmptyState v-if="!jobHeartbeats.length" compact :title="t('admin.ops.noData')" />
       <div v-else class="space-y-3">
         <div
           v-for="hb in jobHeartbeats"
           :key="hb.job_name"
-          class="rounded-surface border border-gray-100 bg-white p-4 dark:border-dark-700 dark:bg-dark-950"
+          class="rounded-surface border border-gray-100 bg-surface p-4 dark:border-dark-700"
         >
           <div class="flex items-center justify-between gap-3">
             <div class="truncate text-sm font-semibold text-gray-900 dark:text-white">

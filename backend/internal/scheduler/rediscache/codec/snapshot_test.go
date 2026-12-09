@@ -2,6 +2,7 @@ package codec
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -24,6 +25,34 @@ type geminiQuotaUsageFixture struct {
 	// calls increments on each fixture read so the test can distinguish skipped
 	// third-party quota checks from official usage queries.
 	calls int // observed usage query count
+}
+
+// TestProviderCodecQoderCatalogSurvivesCredentialFiltering preserves account
+// eligibility before full credential hydration. The metadata payload carries
+// its derived observation identity and site without copying the access token.
+func TestProviderCodecQoderCatalogSurvivesCredentialFiltering(t *testing.T) {
+	value := &provider.Record{ID: 19, Platform: provider.PlatformQoder, Type: provider.ProviderTypeCosy, Credentials: map[string]any{"site": "cn", "uid": "fixture-user", "security_oauth_token": "private-access-token"}}
+	value.Extra = map[string]any{provider.QoderCatalogExtraKey: map[string]any{"identity": provider.QoderCatalogIdentity(value), "version": "fixture", "fetched_at": time.Now(), "models": []map[string]any{{"key": "qmodel", "alias": "qwen-test", "enabled": true, "input_limit": 1000000}}}}
+	full, metadata, err := (ProviderCodec{}).Encode(WrapRecord(value))
+	require.NoError(t, err)
+	require.NotContains(t, string(metadata), "private-access-token")
+	for _, payload := range [][]byte{full, metadata} {
+		decoded, err := UnmarshalProviderRecord(payload)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{"qwen-test"}, decoded.QoderRequestModelIDs())
+		require.Equal(t, "cn", decoded.ModelAttributeTarget("qmodel", "qoder_chat").Site)
+		public, err := json.Marshal(decoded)
+		require.NoError(t, err)
+		require.NotContains(t, string(public), "QoderCatalogIdentityHint")
+	}
+	value.Credentials["security_oauth_token"] = "rotated-token"
+	require.NotEmpty(t, value.QoderRequestModelIDs())
+	value.Credentials["organization_id"] = "replacement-org"
+	_, metadata, err = (ProviderCodec{}).Encode(WrapRecord(value))
+	require.NoError(t, err)
+	decoded, err := UnmarshalProviderRecord(metadata)
+	require.NoError(t, err)
+	require.Empty(t, decoded.QoderRequestModelIDs())
 }
 
 // GetModelUsage counts the fixture query and returns an empty result for the
@@ -73,11 +102,11 @@ func TestProviderCodecGeminiQuotaPrecheck(t *testing.T) {
 			usageReads: true,
 		},
 		{
-			name: "google_one_ultra",
+			name: "code_assist_enterprise",
 			kind: provider.ProviderTypeOAuth,
 			credentials: map[string]any{
-				"oauth_type": "google_one",
-				"tier_id":    "google_ai_ultra",
+				"oauth_type": "code_assist",
+				"tier_id":    "gcp_enterprise",
 			},
 			allowed:    true,
 			usageReads: true,
@@ -174,4 +203,85 @@ func TestGIFPolicySurvivesSnapshotRoundTrip(t *testing.T) {
 		require.Equal(t, "streaming", decoded.Credentials["images_generations_mode"])
 		require.False(t, decoded.SupportsImageGIF("openai_images_generations"))
 	}
+}
+
+// TestProviderCodecUsageMonitorAndSchedulingMetadataSurviveFiltering encodes a
+// Coding Plan provider and an OAuth provider through metadata filtering. It
+// verifies threshold, privacy, RPM, and usage-monitor evaluations match the
+// full record while OAuth secrets stay absent from slim metadata.
+func TestProviderCodecUsageMonitorAndSchedulingMetadataSurviveFiltering(t *testing.T) {
+	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	resetAt := now.Add(2 * time.Hour)
+	usedAmount := 92.0
+	limitAmount := 100.0
+	remainingAmount := 8.0
+	proxyID := int64(44)
+	kimi := &provider.Record{
+		ID:          81,
+		Platform:    provider.PlatformKimi,
+		Type:        provider.ProviderTypeAPIKey,
+		Status:      provider.StatusActive,
+		ProxyID:     &proxyID,
+		Schedulable: true,
+		Credentials: map[string]any{
+			"api_key":                       "sk-kimi-test",
+			"provider_mode":                 provider.ProviderModeCoding,
+			"provider_scheduling_threshold": 85,
+		},
+		Extra: map[string]any{
+			"enable_tls_fingerprint": true,
+		},
+	}
+	kimi.Extra[provider.UsageMonitorSnapshotExtraKey] = provider.UsageMonitorSnapshot{
+		Version:      provider.UsageMonitorSnapshotVersion,
+		Adapter:      provider.UpstreamUsageAdapterKimiCoding,
+		IdentityHash: provider.UsageMonitorIdentityFingerprint(kimi),
+		Mode:         "limits",
+		ObservedAt:   &now,
+		Limits: []provider.UpstreamUsageLimit{
+			{Name: "5h", Used: &usedAmount, Limit: &limitAmount, Remaining: &remainingAmount, ResetAt: &resetAt},
+		},
+	}
+
+	_, kimiMeta, err := (ProviderCodec{}).Encode(WrapRecord(kimi))
+	require.NoError(t, err)
+	decodedKimi, err := UnmarshalProviderRecord(kimiMeta)
+	require.NoError(t, err)
+	require.NotNil(t, decodedKimi.ProxyID)
+	require.Equal(t, proxyID, *decodedKimi.ProxyID)
+	require.NotNil(t, provider.ValidUsageMonitorSnapshot(decodedKimi))
+	decision := provider.EvaluateProviderSchedulingThreshold(decodedKimi, map[string]int{}, now)
+	require.True(t, decision.ShouldPause)
+	require.Equal(t, 85, decision.ThresholdPercent)
+
+	publicJSON, err := json.Marshal(decodedKimi)
+	require.NoError(t, err)
+	require.NotContains(t, string(publicJSON), "UsageMonitorIdentityHint")
+
+	oauth := &provider.Record{
+		ID:          82,
+		Platform:    provider.PlatformOpenAI,
+		Type:        provider.ProviderTypeOAuth,
+		Status:      provider.StatusActive,
+		Schedulable: true,
+		Credentials: map[string]any{
+			"access_token":  "secret-oauth-access",
+			"refresh_token": "secret-oauth-refresh",
+			"id_token":      "secret-id-token",
+			"plan_type":     "plus",
+		},
+		Extra: map[string]any{
+			"privacy_mode": provider.PrivacyModeTrainingOff,
+			"base_rpm":     120,
+		},
+	}
+	_, oauthMeta, err := (ProviderCodec{}).Encode(WrapRecord(oauth))
+	require.NoError(t, err)
+	require.NotContains(t, string(oauthMeta), "secret-oauth-access")
+	require.NotContains(t, string(oauthMeta), "secret-oauth-refresh")
+	require.NotContains(t, string(oauthMeta), "secret-id-token")
+	decodedOAuth, err := UnmarshalProviderRecord(oauthMeta)
+	require.NoError(t, err)
+	require.True(t, decodedOAuth.IsPrivacySet())
+	require.Equal(t, 120, decodedOAuth.GetExtraInt("base_rpm"))
 }

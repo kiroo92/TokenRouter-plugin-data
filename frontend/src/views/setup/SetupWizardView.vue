@@ -1,7 +1,5 @@
 <template>
-  <div
-    class="flex min-h-screen items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100 p-4 dark:from-dark-900 dark:to-dark-800"
-  >
+  <div class="flex min-h-screen items-center justify-center bg-surface-canvas p-4">
     <div v-content-reveal="motionRoute?.path" class="w-full max-w-2xl">
       <div class="mb-8 text-center">
         <div
@@ -25,7 +23,7 @@
                     ? 'bg-primary-500 text-white'
                     : currentStep === index
                       ? 'bg-primary-500 text-white ring-4 ring-primary-100 dark:ring-primary-900'
-                      : 'bg-gray-200 text-gray-500 dark:bg-dark-700 dark:text-dark-400',
+                      : 'bg-surface-strong text-gray-500 dark:text-dark-400',
                 ]"
               >
                 <Icon
@@ -51,13 +49,13 @@
             <div
               v-if="index < steps.length - 1"
               class="mx-2 h-0.5 w-6 sm:mx-3 sm:w-12"
-              :class="currentStep > index ? 'bg-primary-500' : 'bg-gray-200 dark:bg-dark-700'"
+              :class="currentStep > index ? 'bg-primary-500' : 'bg-surface-strong'"
             ></div>
           </template>
         </div>
       </div>
 
-      <div class="rounded-surface bg-white p-8 shadow-xl dark:bg-dark-900">
+      <div class="rounded-surface bg-surface p-8 shadow-xl">
         <!-- The database step requires a successful connection test before forward navigation is enabled. -->
         <div v-if="currentStep === 0" v-content-reveal class="space-y-6">
           <div class="mb-6 text-center">
@@ -345,7 +343,7 @@
           </div>
 
           <div class="space-y-4">
-            <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-800">
+            <div class="rounded-surface bg-surface-subtle p-4">
               <h3 class="mb-2 text-sm font-medium text-gray-500 dark:text-dark-400">
                 {{ t('setup.ready.database') }}
               </h3>
@@ -356,7 +354,7 @@
               </p>
             </div>
 
-            <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-700">
+            <div class="rounded-surface bg-surface-subtle p-4">
               <h3 class="mb-2 text-sm font-medium text-gray-500 dark:text-dark-400">
                 {{ t('setup.ready.redis') }}
               </h3>
@@ -365,7 +363,7 @@
               </p>
             </div>
 
-            <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-700">
+            <div class="rounded-surface bg-surface-subtle p-4">
               <h3 class="mb-2 text-sm font-medium text-gray-500 dark:text-dark-400">
                 {{ t('setup.ready.adminEmail') }}
               </h3>
@@ -477,8 +475,13 @@ import { useRoute as useMotionRoute } from 'vue-router'
 
 import { ref, reactive, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { testDatabase, testRedis, install, type InstallRequest } from '@/api/setup'
-import { buildGatewayUrl } from '@/api/client'
+import {
+  testDatabase,
+  testRedis,
+  install,
+  probeSetupRestartReady,
+  type InstallRequest,
+} from '@/api/setup'
 import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -727,24 +730,14 @@ async function waitForServiceRestart() {
     try {
       // Probe the setup endpoint because HTTP availability alone does not imply
       // normal application mode; restart transitions can also fail at the transport level.
-      const response = await fetch(buildGatewayUrl('/setup/status'), {
-        method: 'GET',
-        cache: 'no-store',
-      })
-
-      if (response.ok) {
-        const data = await response.json()
-        // Accept response data that does not mark setup as required; this existing
-        // truthiness check also accepts an omitted flag rather than validating its presence.
-        if (data.data && !data.data.needs_setup) {
-          serviceReady.value = true
-          // Leave the readiness message visible briefly before navigating to login;
-          // the scheduled timeout retains the existing behavior after this function returns.
-          setTimeout(() => {
-            window.location.href = '/login'
-          }, 1500)
-          return
-        }
+      if (await probeSetupRestartReady()) {
+        serviceReady.value = true
+        // Leave the readiness message visible briefly before navigating to login;
+        // the scheduled timeout retains the existing behavior after this function returns.
+        setTimeout(() => {
+          window.location.href = '/login'
+        }, 1500)
+        return
       }
     } catch {
       // Restart-time transport or decoding failures leave another probe eligible;

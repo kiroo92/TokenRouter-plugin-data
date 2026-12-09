@@ -1,10 +1,7 @@
 <template>
   <AppLayout>
     <div class="w-full min-w-0 space-y-4">
-      <!-- Mount editable panels after bulk loading completes; every tab then keeps its controls mounted while hidden. -->
-      <SettingsSkeleton v-if="loading" />
-
-      <form v-else @submit.prevent="saveAllSettings" class="space-y-4" novalidate>
+      <form @submit.prevent="saveAllSettings" class="space-y-4" novalidate>
         <div class="settings-tabs-sticky">
           <div
             :class="[
@@ -26,6 +23,7 @@
                   type="button"
                   role="tab"
                   :aria-selected="activeTab === tab.key"
+                  :disabled="loading"
                   :tabindex="activeTab === tab.key ? 0 : -1"
                   :class="['settings-tab', activeTab === tab.key && 'settings-tab-active']"
                   @click="selectSettingsTab(tab.key)"
@@ -56,6 +54,7 @@
                   type="button"
                   role="tab"
                   :aria-selected="activeGatewaySection === section.key"
+                  :disabled="loading"
                   :tabindex="activeGatewaySection === section.key ? 0 : -1"
                   :data-testid="`gateway-section-tab-${section.key}`"
                   :class="[
@@ -83,142 +82,147 @@
           </div>
         </div>
 
-        <div
-          v-show="activeTab === 'security'"
-          v-content-reveal="activeTab === 'security'"
-          class="space-y-4"
-        >
-          <AdminApiKeySettings :controller="adminApiKey" />
-        </div>
-
-        <div
-          v-show="activeTab === 'gateway'"
-          v-content-reveal="activeTab === 'gateway'"
-          :ref="navigation.gatewayContentStartRef"
-          class="gateway-settings-content space-y-4"
-        >
-          <GatewayPolicySettings
-            :controller="gateway"
-            :active-gateway-section="activeGatewaySection"
-          />
-        </div>
-
-        <div
-          v-show="activeTab === 'security'"
-          v-content-reveal="activeTab === 'security'"
-          class="space-y-4"
-        >
-          <SecuritySettings :form="form" :controller="security" />
-
-          <IdentitySettings :form="form" :controller="identity" />
-        </div>
-
-        <div
-          v-show="activeTab === 'users'"
-          v-content-reveal="activeTab === 'users'"
-          class="space-y-4"
-        >
-          <UserDefaultsSettings :form="form" :controller="users" />
-        </div>
-
-        <div
-          v-show="activeTab === 'gateway'"
-          v-content-reveal="activeTab === 'gateway'"
-          class="space-y-4"
-        >
-          <GatewayForwardingSettings
-            :form="form"
-            :controller="gateway"
-            :web-search="webSearch"
-            :active-gateway-section="activeGatewaySection"
-          />
-        </div>
-
-        <div
-          v-show="activeTab === 'general'"
-          v-content-reveal="activeTab === 'general'"
-          class="space-y-4"
-        >
-          <GeneralSettings :form="form" :controller="general" :images-disabled="discarding" />
-        </div>
-
-        <div
-          v-show="activeTab === 'agreement'"
-          v-content-reveal="activeTab === 'agreement'"
-          class="space-y-4"
-        >
-          <AgreementSettings :form="form" :controller="agreement" />
-        </div>
-
-        <div
-          v-show="activeTab === 'features'"
-          v-content-reveal="activeTab === 'features'"
-          class="space-y-4"
-        >
-          <FeatureSettings
-            :form="form"
-            :controller="features"
-            :preview-balance-unit-name="general.previewBalanceUnitName.value"
-          />
-        </div>
-
-        <div
-          v-show="activeTab === 'payment'"
-          v-content-reveal="activeTab === 'payment'"
-          class="space-y-4"
-        >
-          <PaymentSettings
-            :form="form"
-            :controller="payment"
-            :preview-balance-unit-name="general.previewBalanceUnitName.value"
-          />
-        </div>
-
-        <div
-          v-show="activeTab === 'email'"
-          v-content-reveal="activeTab === 'email'"
-          class="space-y-4"
-        >
-          <EmailSettings
-            :form="form"
-            :controller="email"
-            :load-failed="loadFailed"
-            :preview-balance-unit-symbol="general.previewBalanceUnitSymbol.value"
-          />
-        </div>
-
-        <div v-show="activeTab === 'backup'" v-content-reveal="activeTab === 'backup'">
-          <BackupSettings />
-        </div>
-
-        <SettingsSaveBar
-          :visible="settingsSaveRegistry.dirty.value && !loadFailed"
-          :message="t('admin.settings.unsavedChanges')"
-        >
-          <button
-            type="button"
-            :disabled="saving || discarding"
-            class="btn bg-transparent text-white/70 hover:bg-white/10 hover:text-white focus:ring-offset-gray-900 dark:text-dark-200 dark:hover:bg-dark-800 dark:focus:ring-offset-dark-900"
-            data-testid="settings-save-bar-discard"
-            @click="discardAllSettings"
+        <!-- The real navigation reserves its own height; editable panels wait for the bulk response. -->
+        <SettingsSkeleton
+          v-if="loading"
+          :tab="activeTab"
+          :gateway-section="activeGatewaySection"
+          :smtp-enabled="appStore.cachedPublicSettings?.email_verify_enabled ?? null"
+        />
+        <template v-else>
+          <div
+            v-show="activeTab === 'security'"
+            v-content-reveal="activeTab === 'security'"
+            class="space-y-4"
           >
-            {{ t('admin.settings.discardChanges') }}
-          </button>
-          <button
-            type="submit"
-            :disabled="saving || discarding"
-            class="btn btn-primary focus:ring-offset-gray-900 dark:focus:ring-offset-dark-900"
+            <AdminApiKeySettings :controller="adminApiKey" />
+          </div>
+
+          <div
+            v-show="activeTab === 'gateway'"
+            v-content-reveal="activeTab === 'gateway'"
+            :ref="navigation.gatewayContentStartRef"
+            class="gateway-settings-content space-y-4"
           >
-            <Icon
-              name="loader"
-              size="sm"
-              :animate-on-hover="false"
-              v-if="saving"
-              class="h-4 w-4 animate-spin"
+            <GatewayPolicySettings
+              :controller="gateway"
+              :active-gateway-section="activeGatewaySection"
             />
-            {{ saving ? t('admin.settings.saving') : t('admin.settings.saveSettings') }}
-          </button>
-        </SettingsSaveBar>
+          </div>
+
+          <div
+            v-show="activeTab === 'security'"
+            v-content-reveal="activeTab === 'security'"
+            class="space-y-4"
+          >
+            <SecuritySettings :form="form" :controller="security" />
+
+            <IdentitySettings :form="form" :controller="identity" />
+          </div>
+
+          <div
+            v-show="activeTab === 'users'"
+            v-content-reveal="activeTab === 'users'"
+            class="space-y-4"
+          >
+            <UserDefaultsSettings :form="form" :controller="users" />
+          </div>
+
+          <div
+            v-show="activeTab === 'gateway'"
+            v-content-reveal="activeTab === 'gateway'"
+            class="space-y-4"
+          >
+            <GatewayForwardingSettings
+              :form="form"
+              :controller="gateway"
+              :web-search="webSearch"
+              :active-gateway-section="activeGatewaySection"
+            />
+          </div>
+
+          <div
+            v-show="activeTab === 'general'"
+            v-content-reveal="activeTab === 'general'"
+            class="space-y-4"
+          >
+            <GeneralSettings :form="form" :controller="general" :images-disabled="discarding" />
+          </div>
+
+          <div
+            v-show="activeTab === 'agreement'"
+            v-content-reveal="activeTab === 'agreement'"
+            class="space-y-4"
+          >
+            <AgreementSettings :form="form" :controller="agreement" />
+          </div>
+
+          <div
+            v-show="activeTab === 'features'"
+            v-content-reveal="activeTab === 'features'"
+            class="space-y-4"
+          >
+            <FeatureSettings
+              :form="form"
+              :controller="features"
+              :preview-balance-unit-name="general.previewBalanceUnitName.value"
+            />
+          </div>
+
+          <div
+            v-show="activeTab === 'payment'"
+            v-content-reveal="activeTab === 'payment'"
+            class="space-y-4"
+          >
+            <PaymentSettings
+              :form="form"
+              :controller="payment"
+              :preview-balance-unit-name="general.previewBalanceUnitName.value"
+            />
+          </div>
+
+          <div
+            v-show="activeTab === 'email'"
+            v-content-reveal="activeTab === 'email'"
+            class="space-y-4"
+          >
+            <EmailSettings
+              :form="form"
+              :controller="email"
+              :load-failed="loadFailed"
+              :preview-balance-unit-symbol="general.previewBalanceUnitSymbol.value"
+            />
+          </div>
+
+          <div v-show="activeTab === 'backup'" v-content-reveal="activeTab === 'backup'">
+            <BackupSettings />
+          </div>
+
+          <SettingsSaveBar
+            :visible="settingsSaveRegistry.dirty.value && !loadFailed"
+            :message="t('admin.settings.unsavedChanges')"
+          >
+            <button
+              type="button"
+              :disabled="saving || discarding"
+              class="btn bg-transparent text-white/70 hover:bg-white/10 hover:text-white dark:text-dark-200 dark:hover:bg-surface-hover"
+              data-testid="settings-save-bar-discard"
+              @click="discardAllSettings"
+            >
+              {{ t('admin.settings.discardChanges') }}
+            </button>
+            <button type="submit" :disabled="saving || discarding" class="btn btn-primary">
+              <Icon
+                name="loader"
+                size="sm"
+                :animate-on-hover="false"
+                v-if="saving"
+                class="h-4 w-4 animate-spin"
+              />
+              {{ saving ? t('admin.settings.saving') : t('admin.settings.saveSettings') }}
+            </button>
+          </SettingsSaveBar>
+        </template>
       </form>
 
       <!-- Provider dialogs own nested forms, so they remain siblings of the settings form and cannot submit its drafts. -->
@@ -306,7 +310,7 @@ import { useSettingsPersistence } from './settings/settingsPersistence'
  *
  * All tab containers remain mounted while hidden, preserving editor drafts and
  * child save registrations. The bulk target includes search and registers before
- * the eight dedicated targets and mounted child targets. Payment dialogs stay
+ * the seven dedicated targets and mounted child targets. Payment dialogs stay
  * outside the root form because their submissions belong to immediate provider
  * operations. The page delegates bulk persistence ordering to settingsPersistence.ts.
  */
@@ -369,9 +373,6 @@ const {
   rateLimit429CooldownForm,
   streamTimeoutForm,
   rectifierForm,
-  betaPolicyForm,
-  openaiFastPolicyForm,
-  openaiFastPolicyLoaded,
   loadOllamaCloudUsageSettings,
   saveOllamaCloudUsageSettings,
   loadOverloadCooldownSettings,
@@ -384,8 +385,6 @@ const {
   saveStreamTimeoutSettings,
   loadRectifierSettings,
   saveRectifierSettings,
-  loadBetaPolicySettings,
-  saveBetaPolicySettings,
 } = gateway
 
 const email = useEmailSettings(form)
@@ -410,7 +409,7 @@ const buildPayload = createSettingsPayload(form, {
   features,
   gateway,
 })
-const hydration = createSettingsHydration(form, { general, security, users, gateway, email })
+const hydration = createSettingsHydration(form, { general, security, users, email })
 const { loading, loadFailed, settingsStepUp, loadSettings, saveSettings } = useSettingsPersistence({
   buildPayload,
   ...hydration,
@@ -459,7 +458,6 @@ const { isDirty: isSettingsDirty, markClean: markSettingsClean } = useDirtyTrack
     authSourceDefaults,
     registrationEmailSuffixWhitelist: registrationEmailSuffixWhitelistTags.value,
     tablePageSizeOptions: tablePageSizeOptionsInput.value,
-    openaiFastPolicyRules: openaiFastPolicyLoaded.value ? openaiFastPolicyForm.rules : null,
   }),
   webSearch: () => ({
     enabled: webSearchConfig.enabled,
@@ -470,7 +468,6 @@ const { isDirty: isSettingsDirty, markClean: markSettingsClean } = useDirtyTrack
   rateLimit429Cooldown: () => rateLimit429CooldownForm,
   streamTimeout: () => streamTimeoutForm,
   rectifier: () => rectifierForm,
-  betaPolicy: () => betaPolicyForm,
   ollamaCloudUsage: () => ollamaCloudUsageForm,
   panelRateLimit: () => panelRateLimitForm,
 })
@@ -529,14 +526,6 @@ const settingsSaveTargets: Array<[string, SettingsSaveTarget]> = [
       dirty: computed(() => isSettingsDirty('rectifier')),
       save: saveRectifierSettings,
       discard: loadRectifierSettings,
-    },
-  ],
-  [
-    'betaPolicy',
-    {
-      dirty: computed(() => isSettingsDirty('betaPolicy')),
-      save: saveBetaPolicySettings,
-      discard: loadBetaPolicySettings,
     },
   ],
   [
@@ -621,7 +610,6 @@ onMounted(() => {
   loadPanelRateLimitSettings()
   loadStreamTimeoutSettings()
   loadRectifierSettings()
-  loadBetaPolicySettings()
   loadProviders()
 })
 </script>
@@ -637,7 +625,7 @@ onMounted(() => {
 }
 
 .settings-tabs-shell {
-  @apply -mx-1 rounded-full border border-gray-200 bg-white p-1.5 dark:border-dark-600/70 dark:bg-dark-900;
+  @apply -mx-1 rounded-full border border-gray-200 bg-surface p-1.5 dark:border-dark-600/70;
   /* The inset edge and lower shadow separate the floating tab shell from scrolling cards. */
   box-shadow:
     0 1px 0 rgb(255 255 255 / 0.9) inset,
@@ -685,7 +673,7 @@ onMounted(() => {
 .settings-tab::before {
   @apply absolute inset-0 -z-10 rounded-full opacity-0 transition-opacity duration-normal;
   content: '';
-  background: linear-gradient(135deg, rgb(248 250 252 / 0.95), rgb(241 245 249 / 0.8));
+  background: var(--surface-hover);
 }
 
 .settings-tab:hover::before,
@@ -698,7 +686,7 @@ onMounted(() => {
 }
 
 .settings-tab-active {
-  @apply border-primary-200/80 bg-white text-primary-700 shadow-sm dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500;
+  @apply border-primary-200/80 bg-surface text-primary-700 shadow-sm dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500;
   box-shadow: 0 1px 0 rgb(255 255 255 / 0.92) inset;
 }
 
@@ -745,7 +733,7 @@ onMounted(() => {
 
 .gateway-section-tab:hover,
 .gateway-section-tab:focus-visible {
-  @apply bg-gray-50 text-gray-900 dark:bg-dark-700 dark:text-white;
+  @apply bg-surface-hover text-gray-900 dark:text-white;
 }
 
 .gateway-section-tab:focus-visible {
@@ -753,7 +741,7 @@ onMounted(() => {
 }
 
 .gateway-section-tab-active {
-  @apply border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-400/30 dark:bg-primary-400/10 dark:text-primary-200;
+  @apply border-primary-200 bg-primary-100 text-primary-700 dark:border-primary-500/20 dark:bg-primary-500/8 dark:text-primary-500;
 }
 
 .gateway-section-tab-icon {
@@ -786,14 +774,9 @@ onMounted(() => {
 .dark .settings-tabs-shell {
   /* A brighter border separates the dark sticky shell from the cards beneath its shadow. */
   border-color: theme('borderColor.dark.500');
-  background: theme('colors.dark.900');
   box-shadow:
     0 1px 0 rgb(255 255 255 / 0.06) inset,
     0 12px 28px -14px rgb(0 0 0 / 0.8);
-}
-
-.dark .settings-tab::before {
-  background: linear-gradient(135deg, rgb(39 39 42 / 0.9), rgb(63 63 70 / 0.62));
 }
 
 .dark .settings-tab-active {

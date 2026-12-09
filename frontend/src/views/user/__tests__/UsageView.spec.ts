@@ -2,22 +2,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 
 import UsageView from '../UsageView.vue'
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { resolveRollingRange } from '@/utils/dateRange'
 
-// UsageView.spec.ts tests user usage filters, error visibility, team scope, and CSV export.
-// API substitutes expose the parameters sent by real page loaders, while child-control
-// stubs reveal column permissions and export assertions compare the complete user-facing
-// record format across pages.
+// UsageView.spec.ts tests user usage filters, error visibility, team scope, and background
+// CSV export panel integration. API substitutes expose the parameters sent by real page
+// loaders, while child-control stubs verify column permissions, inherited filter chips, and
+// active background export badge state.
 
 enableAutoUnmount(afterEach)
 
 // User and team API substitutes record queries and control membership, public error
-// visibility, translated options, chart data, and notification effects for the page.
+// visibility, translated options, chart data, background export tasks, and notifications.
 const {
   query,
   getStats,
   getDashboardModels,
   getDashboardSnapshotV2,
   listMyErrorRequests,
+  listExportTasks,
   publicSettings,
   list,
   getAvailable,
@@ -35,6 +38,7 @@ const {
   getDashboardModels: vi.fn(),
   getDashboardSnapshotV2: vi.fn(),
   listMyErrorRequests: vi.fn(),
+  listExportTasks: vi.fn(),
   publicSettings: { allow_user_view_error_requests: undefined as boolean | undefined },
   list: vi.fn(),
   getAvailable: vi.fn(),
@@ -94,13 +98,12 @@ const messages: Record<string, string> = {
   'usage.ws': 'WS',
   'usage.stream': 'Stream',
   'usage.sync': 'Sync',
-  'usage.exporting': 'Exporting',
   'usage.exportCsv': 'Export',
+  'usage.compactionFilter': 'Compaction',
+  'usage.nativeCompactionV2': 'Native compaction',
+  'usage.legacyCompaction': 'Legacy compaction',
+  'requests.id': 'Request ID',
   'usage.failedToLoad': 'Failed to load',
-  'usage.noDataToExport': 'No data',
-  'usage.preparingExport': 'Preparing export',
-  'usage.exportSuccess': 'Export success',
-  'usage.exportFailed': 'Export failed',
   'common.refresh': 'Refresh',
   'common.reset': 'Reset',
 }
@@ -112,12 +115,24 @@ vi.mock('@/api', () => ({
     getDashboardModels,
     getDashboardSnapshotV2,
     listMyErrorRequests,
+    listExportTasks,
   },
   keysAPI: {
     list,
   },
   userGroupsAPI: {
     getAvailable,
+  },
+}))
+
+vi.mock('@/api/usage', () => ({
+  usageAPI: {
+    query,
+    getStats,
+    getDashboardModels,
+    getDashboardSnapshotV2,
+    listMyErrorRequests,
+    listExportTasks,
   },
 }))
 
@@ -140,16 +155,17 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
-vi.mock('@/composables/useBalanceDisplay', () => ({
-  useBalanceDisplay: () => ({ balanceUnitName: { value: 'Credits' }, usdUnitName: 'USD' }),
-}))
-
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string) => messages[key] ?? key,
+      t: (key: string, params?: Record<string, unknown>) => {
+        if (key === 'usage.exportPanel.activeCountLabel') {
+          return `Export (${params?.count ?? 0})`
+        }
+        return messages[key] ?? key
+      },
     }),
   }
 })
@@ -167,8 +183,25 @@ const UsageTableStub = {
     'columns', // visible table column definitions
     'userClickable', // administrator navigation permission flag
     'compactUserColumn', // compact member attribution flag
+    'showProtocolConversion', // administrator protocol-conversion visibility flag
+    'showUpstreamEndpoint', // administrator upstream-endpoint visibility flag
   ],
   template: '<div data-test="usage-table" />',
+}
+// UsageExportDialogStub captures inherited date, filter, and chip props and exposes events
+// used to drive active background export badge transitions.
+const UsageExportDialogStub = {
+  name: 'UsageExportDialog',
+  props: [
+    'show', // modal visibility flag
+    'mode', // user or administrator mode
+    'startDate', // inherited inclusive start date
+    'endDate', // inherited inclusive end date
+    'filters', // inherited filter object
+    'filterLabels', // human-readable filter summary chips
+  ],
+  emits: ['close', 'tasksChanged', 'activeIdsChanged'],
+  template: '<div data-test="usage-export-dialog" />',
 }
 
 // usageLog supplies representative usage measurements reused by rendering cases, with each
@@ -207,7 +240,7 @@ const usageLog = {
 }
 
 // mountUsageView renders the user page with controlled child widgets and API substitutes.
-// The actual page loaders, preference actions, permission checks, and CSV serialization
+// The actual page loaders, preference actions, permission checks, and export panel wiring
 // stay active for these assertions.
 function mountUsageView() {
   return mount(UsageView, {
@@ -221,6 +254,7 @@ function mountUsageView() {
         Icon: true,
         UsageStatsCards: chartStub,
         UsageTable: UsageTableStub,
+        UsageExportDialog: UsageExportDialogStub,
         ModelDistributionChart: chartStub,
         GroupDistributionChart: chartStub,
         EndpointDistributionChart: chartStub,
@@ -240,6 +274,13 @@ describe('user UsageView', () => {
     getDashboardModels.mockReset()
     getDashboardSnapshotV2.mockReset()
     listMyErrorRequests.mockReset().mockResolvedValue({ items: [], total: 0, pages: 0 })
+    listExportTasks.mockReset().mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 10,
+      pages: 0,
+    })
     publicSettings.allow_user_view_error_requests = undefined
     list.mockReset()
     getAvailable.mockReset()
@@ -578,187 +619,571 @@ describe('user UsageView', () => {
     ).not.toContain('tps')
   })
 
-  // CSV export runs with selected user filters and representative usage values. The test
-  // protects exact user-facing columns, byte-order mark, filtered requests, and excluding
-  // provider-specific administrator fields.
-  it('exports csv with current filters and without admin-only fields', async () => {
+  // Clicking the toolbar export button on the user Usage view opens UsageExportDialog
+  // with the current date range. Resolved filter chips include API key, group, zero-valued
+  // balance billing, and false-valued legacy compaction selections.
+  it('opens UsageExportDialog with inherited date range and resolved filter labels', async () => {
+    getAvailable.mockResolvedValue([{ id: 3, name: 'vip', display_name: 'VIP Group' }])
     const wrapper = mountUsageView()
     await flushPromises()
 
-    let exportedBlob: Blob | null = null
-    let csvContent = ''
-    const OriginalBlob = globalThis.Blob
-    vi.stubGlobal(
-      'Blob',
-      vi.fn(function (parts: BlobPart[], options?: BlobPropertyBag) {
-        csvContent = parts.map((part) => String(part)).join('')
-        return new OriginalBlob(parts, options)
-      }),
-    )
-    const originalCreateObjectURL = window.URL.createObjectURL
-    const originalRevokeObjectURL = window.URL.revokeObjectURL
-    window.URL.createObjectURL = vi.fn((blob: Blob | MediaSource) => {
-      exportedBlob = blob as Blob
-      return 'blob:usage-export'
-    }) as typeof window.URL.createObjectURL
-    window.URL.revokeObjectURL = vi.fn(() => {}) as typeof window.URL.revokeObjectURL
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-
-    await (wrapper.vm as any).exportToCSV()
-
-    expect(exportedBlob).not.toBeNull()
-    expect(query).toHaveBeenCalledWith(
-      expect.objectContaining({
-        page_size: 100,
-        sort_by: 'created_at',
-        sort_order: 'desc',
-      }),
-    )
-    expect(clickSpy).toHaveBeenCalled()
-    expect(showSuccess).toHaveBeenCalled()
-    expect(csvContent.startsWith('\uFEFF')).toBe(true)
-    expect(csvContent.slice(1)).toBe(
-      [
-        'Time,API Key,Model,Reasoning Effort,Inbound Endpoint,IP Address,Type,Billing mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Rate Multiplier,Billed Cost (Credits),Original Cost (USD),TTFT (ms),TTFT mode,Duration (ms),TPS (tok/s)',
-        '2026-03-08T00:00:00Z,demo-key,gpt-5.4,"\'-",,203.0.113.10,Sync,Token,4057,101,278272,4,1,0.09288300,0.09288300,12,First output,345,303.3',
-      ].join('\n'),
-    )
-    expect(csvContent).toContain('IP Address')
-    expect(csvContent).toContain('203.0.113.10')
-    expect(csvContent).toContain('Billed Cost')
-    expect(csvContent).toContain('Original Cost')
-    expect(csvContent).not.toContain('Upstream Endpoint')
-    expect(csvContent).not.toContain('provider_cost')
-    expect(csvContent).not.toContain('provider_rate_multiplier')
-
-    window.URL.createObjectURL = originalCreateObjectURL
-    window.URL.revokeObjectURL = originalRevokeObjectURL
-    vi.unstubAllGlobals()
-    clickSpy.mockRestore()
-  })
-
-  // CSV export spans multiple pages with numeric and unavailable TPS observations. The test
-  // protects shared formatting, consistent row width, and empty cells when the estimate is
-  // unavailable.
-  it('CSV 分页导出使用相同 TPS 公式，缺少首字耗时时留空', async () => {
-    query.mockResolvedValue({ items: [usageLog], total: 103, pages: 2 })
-    const wrapper = mountUsageView()
+    const vm = wrapper.vm as any
+    vm.startDate = '2026-03-01'
+    vm.endDate = '2026-03-08'
+    vm.filters.api_key_id = 1
+    vm.filters.group_id = 3
+    vm.filters.model = 'gpt-5.4'
+    vm.filters.billing_type = 0
+    vm.filters.native_compaction_v2 = false
     await flushPromises()
-    query
-      .mockReset()
-      .mockResolvedValueOnce({
-        items: Array.from({ length: 100 }, () => usageLog),
-        total: 103,
-        pages: 2,
-      })
-      .mockResolvedValueOnce({
-        items: [
-          { ...usageLog, output_tokens: 23, duration_ms: 21000, ttft_ms: 1000, tps: 1.2 },
-          { ...usageLog, output_tokens: 469, duration_ms: 21000, ttft_ms: 1000, tps: 23.5 },
-          { ...usageLog, ttft_ms: null, tps: null },
-        ],
-        total: 103,
-        pages: 2,
-      })
-    let csvContent = ''
-    const OriginalBlob = globalThis.Blob
-    vi.stubGlobal(
-      'Blob',
-      vi.fn(function (parts: BlobPart[], options?: BlobPropertyBag) {
-        csvContent = parts.map(String).join('')
-        return new OriginalBlob(parts, options)
-      }),
-    )
-    const originalCreateObjectURL = window.URL.createObjectURL
-    const originalRevokeObjectURL = window.URL.revokeObjectURL
-    window.URL.createObjectURL = vi.fn(() => 'blob:usage-tps')
-    window.URL.revokeObjectURL = vi.fn()
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    try {
-      await (wrapper.vm as any).exportToCSV()
-      expect(query.mock.calls.map((call) => call[0].page)).toEqual([1, 2])
-      const lines = csvContent
-        .slice(1)
-        .split('\n')
-        .map((line) => line.split(','))
-      const tpsIndex = lines[0].indexOf('TPS (tok/s)')
-      expect(tpsIndex).toBe(lines[0].indexOf('Duration (ms)') + 1)
-      expect(lines).toHaveLength(104)
-      expect(lines[1][tpsIndex]).toBe('303.3')
-      expect(lines[100][tpsIndex]).toBe('303.3')
-      expect(lines[101][tpsIndex]).toBe('1.2')
-      expect(lines[102][tpsIndex]).toBe('23.5')
-      expect(lines[103][tpsIndex]).toBe('')
-      expect(lines.every((line) => line.length === lines[0].length)).toBe(true)
-    } finally {
-      window.URL.createObjectURL = originalCreateObjectURL
-      window.URL.revokeObjectURL = originalRevokeObjectURL
-      vi.unstubAllGlobals()
-      clickSpy.mockRestore()
-    }
+
+    const dialog = wrapper.findComponent(UsageExportDialogStub)
+    expect(dialog.props('show')).toBe(false)
+
+    await wrapper.get('[data-testid="user-usage-export-btn"]').trigger('click')
+    expect(dialog.props('show')).toBe(true)
+    expect(dialog.props('mode')).toBe('user')
+    expect(dialog.props('startDate')).toBe('2026-03-01')
+    expect(dialog.props('endDate')).toBe('2026-03-08')
+    expect(dialog.props('filterLabels')).toEqual([
+      { key: 'api_key_id', label: 'API Key', value: 'demo-key' },
+      { key: 'model', label: 'Model', value: 'gpt-5.4' },
+      { key: 'group_id', label: 'Group', value: 'VIP Group' },
+      { key: 'billing_type', label: 'Billing type', value: 'Balance' },
+      { key: 'native_compaction_v2', label: 'Compaction', value: 'Legacy compaction' },
+    ])
   })
 
-  // A historical exported row has image count but no explicit billing mode. The test
-  // protects deriving image billing and retaining the final empty measurement cell in CSV.
-  it('exports historical image rows with image billing mode derived from image_count', async () => {
-    query.mockResolvedValue({
+  // Mounting the user Usage view with pending and running background exports populates the
+  // active count on the toolbar button. The button stays enabled so users can reopen
+  // UsageExportDialog to monitor progress or cancel tasks.
+  it('displays active background export count on the toolbar button without disabling it', async () => {
+    listExportTasks.mockResolvedValueOnce({
       items: [
-        {
-          ...usageLog,
-          request_id: 'req-user-export-legacy-image',
-          ttft_ms: null,
-          ttft_mode: null,
-          tps: null,
-          actual_cost: 0.2,
-          total_cost: 0.2,
-          input_cost: 0,
-          output_cost: 0,
-          cache_creation_cost: 0,
-          cache_read_cost: 0,
-          input_tokens: 0,
-          output_tokens: 0,
-          cache_creation_tokens: 0,
-          cache_read_tokens: 0,
-          image_count: 1,
-          model: 'gpt-image-2',
-          billing_mode: null,
-          ip_address: null,
-        },
+        { id: 21, status: 'running' },
+        { id: 20, status: 'pending' },
       ],
-      total: 1,
+      total: 2,
+      page: 1,
+      page_size: 10,
       pages: 1,
     })
 
     const wrapper = mountUsageView()
     await flushPromises()
 
-    let csvContent = ''
-    const OriginalBlob = globalThis.Blob
-    vi.stubGlobal(
-      'Blob',
-      vi.fn(function (parts: BlobPart[], options?: BlobPropertyBag) {
-        csvContent = parts.map((part) => String(part)).join('')
-        return new OriginalBlob(parts, options)
-      }),
+    const exportBtn = wrapper.get('[data-testid="user-usage-export-btn"]')
+    expect(exportBtn.attributes('disabled')).toBeUndefined()
+    expect(exportBtn.text()).toBe('Export (2)')
+
+    const dialog = wrapper.findComponent(UsageExportDialogStub)
+    dialog.vm.$emit('tasksChanged', 0)
+    await flushPromises()
+    expect(exportBtn.text()).toBe('Export')
+  })
+
+  // Regular users must never see upstream protocol routes, dialects, or conversion
+  // loss diagnostics on /usage. User UsageView must pass showProtocolConversion=false
+  // and showUpstreamEndpoint=false to the shared UsageTable component.
+  it('explicitly disables protocol conversion and upstream endpoint display on user UsageTable', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+
+    const table = wrapper.findComponent(UsageTableStub)
+    expect(table.exists()).toBe(true)
+    expect(table.props('showProtocolConversion')).toBe(false)
+    expect(table.props('showUpstreamEndpoint')).toBe(false)
+  })
+
+  // Mounting the usage view starts getCurrentTeam immediately alongside personal key and
+  // group requests instead of waiting for personal lookups to finish first, then chains
+  // team keys and owner members once team identity resolves.
+  it('starts team identity discovery in parallel with personal filter requests', async () => {
+    let resolvePersonalKeys!: (value: { items: Array<{ id: number; name: string }> }) => void
+    let resolveCurrentTeam!: (value: {
+      team: { id: number; name: string }
+      membership: { user_id: number; role: string }
+    }) => void
+    list.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePersonalKeys = resolve
+        }),
     )
-    const originalCreateObjectURL = window.URL.createObjectURL
-    const originalRevokeObjectURL = window.URL.revokeObjectURL
-    window.URL.createObjectURL = vi.fn(
-      () => 'blob:usage-export',
-    ) as typeof window.URL.createObjectURL
-    window.URL.revokeObjectURL = vi.fn(() => {}) as typeof window.URL.revokeObjectURL
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    getCurrentTeam.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCurrentTeam = resolve
+        }),
+    )
+    getTeamKeys.mockResolvedValueOnce([{ id: 12, name: 'team-key' }])
+    getTeamMembers.mockResolvedValueOnce([{ user_id: 1, username: 'Owner', role: 'owner' }])
 
-    await (wrapper.vm as any).exportToCSV()
+    mountUsageView()
 
-    expect(csvContent).toContain('Billing mode')
-    expect(csvContent).toContain('Image')
-    expect(csvContent).not.toContain(',Token,0,0,0,0,')
-    expect(csvContent.split('\n')[1].endsWith(',')).toBe(true)
+    expect(list).toHaveBeenCalledWith(1, 100, { scope: 'personal' })
+    expect(getAvailable).toHaveBeenCalledWith('personal', undefined, false)
+    expect(getCurrentTeam).toHaveBeenCalledOnce()
+    expect(getTeamKeys).not.toHaveBeenCalled()
+    expect(getTeamMembers).not.toHaveBeenCalled()
 
-    window.URL.createObjectURL = originalCreateObjectURL
-    window.URL.revokeObjectURL = originalRevokeObjectURL
-    vi.unstubAllGlobals()
-    clickSpy.mockRestore()
+    resolveCurrentTeam({
+      team: { id: 3, name: 'Core' },
+      membership: { user_id: 1, role: 'owner' },
+    })
+    await flushPromises()
+
+    expect(getTeamKeys).toHaveBeenCalledOnce()
+    expect(getTeamMembers).toHaveBeenCalledOnce()
+
+    resolvePersonalKeys({ items: [{ id: 1, name: 'personal-key' }] })
+    await flushPromises()
+    expect(getTeamMemberUsage).toHaveBeenCalledOnce()
+  })
+
+  // When a team owner is demoted to member or leaves the team (including flat status: 404
+  // errors from client.ts), UsageView clears owner charts, removes the member column, and
+  // invalidates in-flight memberUsage calls immediately even if teamAPI.keys subsequently fails.
+  it('clears owner charts and member columns immediately on demotion or flat 404 even when teamAPI.keys fails', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      getCurrentTeam.mockResolvedValueOnce({
+        team: { id: 7, name: 'Core' },
+        membership: { user_id: 1, role: 'owner' },
+        owner: { user_id: 1, role: 'owner' },
+      })
+      getTeamKeys.mockResolvedValueOnce([{ id: 12, name: 'team-key' }])
+      getTeamMembers.mockResolvedValueOnce([{ user_id: 1, username: 'Owner', role: 'owner' }])
+      getTeamMemberUsage.mockResolvedValueOnce([
+        {
+          actor_user_id: 1,
+          display_name: 'Owner',
+          status: 'active',
+          summary: {
+            actual_cost: 2,
+            request_count: 3,
+            input_tokens: 10,
+            output_tokens: 5,
+            daily: [],
+          },
+        },
+      ])
+
+      const wrapper = mountUsageView()
+      await flushPromises()
+      expect(wrapper.find('[data-tour="team-member-usage-charts"]').exists()).toBe(true)
+      expect(
+        (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+          (col) => col.key,
+        ),
+      ).toContain('user')
+
+      let resolveStaleMemberUsage!: (rows: unknown[]) => void
+      getTeamMemberUsage.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStaleMemberUsage = resolve
+          }),
+      )
+      ;(wrapper.vm as any).refreshData()
+
+      getCurrentTeam.mockResolvedValueOnce({
+        team: { id: 7, name: 'Core' },
+        membership: { user_id: 1, role: 'member' },
+        owner: { user_id: 2, role: 'owner' },
+      })
+      getTeamKeys.mockRejectedValueOnce({ status: 500, message: 'team keys failed' })
+
+      window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'en' }))
+      await flushPromises()
+
+      resolveStaleMemberUsage([
+        {
+          actor_user_id: 1,
+          display_name: 'Stale Owner',
+          status: 'active',
+          summary: {
+            actual_cost: 9,
+            request_count: 9,
+            input_tokens: 9,
+            output_tokens: 9,
+            daily: [],
+          },
+        },
+      ])
+      await flushPromises()
+
+      expect(wrapper.find('[data-tour="team-member-usage-charts"]').exists()).toBe(false)
+      expect(
+        (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+          (col) => col.key,
+        ),
+      ).not.toContain('user')
+      expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+      getCurrentTeam.mockRejectedValueOnce({ status: 404, message: 'Not Found' })
+      list.mockResolvedValueOnce({ items: [{ id: 55, name: 'flat-404-personal-key' }] })
+      window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'zh-Hans' }))
+      await flushPromises()
+
+      const keyOptions = wrapper
+        .findAllComponents({ name: 'FilterOptions' })
+        .flatMap((item) => item.props('options') || [])
+      expect(keyOptions).toContainEqual(
+        expect.objectContaining({ value: 55, label: 'flat-404-personal-key' }),
+      )
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  // Concurrent teamAPI.keys and teamAPI.members rejections prioritize unexpected server
+  // errors (such as 500) over TEAM_MEMBERSHIP_REQUIRED regardless of which promise settles first.
+  it.each(['members-first', 'keys-first'] as const)(
+    'prioritizes 500 errors over TEAM_MEMBERSHIP_REQUIRED when %s rejects first',
+    async (order) => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const wrapper = mountUsageView()
+        await flushPromises()
+        consoleErrorSpy.mockClear()
+
+        getCurrentTeam.mockResolvedValueOnce({
+          team: { id: 7, name: 'Core' },
+          membership: { user_id: 1, role: 'owner' },
+          owner: { user_id: 1, role: 'owner' },
+        })
+        list.mockResolvedValueOnce({ items: [{ id: 88, name: 'should-not-publish' }] })
+
+        let rejectKeys!: (reason: unknown) => void
+        let rejectMembers!: (reason: unknown) => void
+        getTeamKeys.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectKeys = reject
+            }),
+        )
+        getTeamMembers.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectMembers = reject
+            }),
+        )
+
+        window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'en' }))
+        await flushPromises()
+
+        const serverError = { status: 500, message: 'Internal Server Error' }
+        const membershipMissing = { status: 403, reason: 'TEAM_MEMBERSHIP_REQUIRED' }
+        if (order === 'members-first') {
+          rejectMembers(membershipMissing)
+          await Promise.resolve()
+          rejectKeys(serverError)
+        } else {
+          rejectKeys(membershipMissing)
+          await Promise.resolve()
+          rejectMembers(serverError)
+        }
+        await flushPromises()
+
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          'Failed to load usage filter options:',
+          serverError,
+        )
+        const keyOptions = wrapper
+          .findAllComponents({ name: 'FilterOptions' })
+          .flatMap((item) => item.props('options') || [])
+        expect(keyOptions).not.toContainEqual(
+          expect.objectContaining({ value: 88, label: 'should-not-publish' }),
+        )
+        wrapper.unmount()
+      } finally {
+        consoleErrorSpy.mockRestore()
+      }
+    },
+  )
+
+  // When an existing team owner refreshes options and members() rejects with
+  // TEAM_MEMBERSHIP_REQUIRED while keys() rejects with 500, owner columns, member series,
+  // and in-flight memberUsage calls are invalidated immediately before reporting the 500 error.
+  it.each(['members-first', 'keys-first'] as const)(
+    'clears stale owner charts on mixed 500 and TEAM_MEMBERSHIP_REQUIRED (%s) and on team or user switches',
+    async (order) => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        getCurrentTeam.mockResolvedValueOnce({
+          team: { id: 7, name: 'Team A' },
+          membership: { user_id: 1, role: 'owner' },
+          owner: { user_id: 1, role: 'owner' },
+        })
+        getTeamKeys.mockResolvedValueOnce([{ id: 12, name: 'team-a-key' }])
+        getTeamMembers.mockResolvedValueOnce([{ user_id: 1, username: 'Owner A', role: 'owner' }])
+        getTeamMemberUsage.mockResolvedValueOnce([
+          {
+            actor_user_id: 1,
+            display_name: 'Owner A',
+            status: 'active',
+            summary: {
+              actual_cost: 4,
+              request_count: 2,
+              input_tokens: 10,
+              output_tokens: 5,
+              daily: [],
+            },
+          },
+        ])
+
+        const wrapper = mountUsageView()
+        await flushPromises()
+        expect((wrapper.vm as any).teamMemberSeries).toHaveLength(1)
+        expect(
+          (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+            (col) => col.key,
+          ),
+        ).toContain('user')
+
+        let resolveStaleTeamAUsage!: (rows: unknown[]) => void
+        getTeamMemberUsage.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveStaleTeamAUsage = resolve
+            }),
+        )
+        ;(wrapper.vm as any).refreshData()
+
+        getCurrentTeam.mockResolvedValueOnce({
+          team: { id: 7, name: 'Team A' },
+          membership: { user_id: 1, role: 'owner' },
+          owner: { user_id: 1, role: 'owner' },
+        })
+        let rejectKeys!: (reason: unknown) => void
+        let rejectMembers!: (reason: unknown) => void
+        getTeamKeys.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectKeys = reject
+            }),
+        )
+        getTeamMembers.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              rejectMembers = reject
+            }),
+        )
+
+        consoleErrorSpy.mockClear()
+        window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'en' }))
+        await flushPromises()
+
+        const serverError = { status: 500, message: 'Keys Server Error' }
+        const membershipMissing = { status: 403, reason: 'TEAM_MEMBERSHIP_REQUIRED' }
+        if (order === 'members-first') {
+          rejectMembers(membershipMissing)
+          await flushPromises()
+
+          // Owner charts and columns must already be hidden while keys() is still pending,
+          // and a late memberUsage response arriving before keys() settles cannot backfill.
+          expect(wrapper.find('[data-tour="team-member-usage-charts"]').exists()).toBe(false)
+          expect(
+            (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+              (col) => col.key,
+            ),
+          ).not.toContain('user')
+          expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+          resolveStaleTeamAUsage([
+            {
+              actor_user_id: 1,
+              display_name: 'Late Team A Owner Before Keys 500',
+              status: 'active',
+              summary: {
+                actual_cost: 9,
+                request_count: 9,
+                input_tokens: 9,
+                output_tokens: 9,
+                daily: [],
+              },
+            },
+          ])
+          await flushPromises()
+          expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+          rejectKeys(serverError)
+        } else {
+          rejectKeys(membershipMissing)
+          await flushPromises()
+
+          expect(wrapper.find('[data-tour="team-member-usage-charts"]').exists()).toBe(false)
+          expect(
+            (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+              (col) => col.key,
+            ),
+          ).not.toContain('user')
+          expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+          rejectMembers(serverError)
+        }
+        await flushPromises()
+
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          'Failed to load usage filter options:',
+          serverError,
+        )
+        expect(wrapper.find('[data-tour="team-member-usage-charts"]').exists()).toBe(false)
+        expect(
+          (wrapper.findComponent(UsageTableStub).props('columns') as Array<{ key: string }>).map(
+            (col) => col.key,
+          ),
+        ).not.toContain('user')
+        expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+        resolveStaleTeamAUsage([
+          {
+            actor_user_id: 1,
+            display_name: 'Late Team A Owner',
+            status: 'active',
+            summary: {
+              actual_cost: 9,
+              request_count: 9,
+              input_tokens: 9,
+              output_tokens: 9,
+              daily: [],
+            },
+          },
+        ])
+        await flushPromises()
+        expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+
+        // Restore Team A owner state, then switch to Team B owner with a stale Team A
+        // memberUsage request in flight and Team B keys failing with 500.
+        getCurrentTeam.mockResolvedValueOnce({
+          team: { id: 7, name: 'Team A' },
+          membership: { user_id: 1, role: 'owner' },
+          owner: { user_id: 1, role: 'owner' },
+        })
+        getTeamKeys.mockResolvedValueOnce([{ id: 12, name: 'team-a-key' }])
+        getTeamMembers.mockResolvedValueOnce([{ user_id: 1, username: 'Owner A', role: 'owner' }])
+        getTeamMemberUsage.mockResolvedValueOnce([
+          {
+            actor_user_id: 1,
+            display_name: 'Owner A',
+            status: 'active',
+            summary: {
+              actual_cost: 3,
+              request_count: 1,
+              input_tokens: 10,
+              output_tokens: 5,
+              daily: [],
+            },
+          },
+        ])
+        window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'zh-Hans' }))
+        await flushPromises()
+        expect((wrapper.vm as any).teamMemberSeries).toHaveLength(1)
+
+        let resolveLateTeamAForTeamB!: (rows: unknown[]) => void
+        getTeamMemberUsage.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveLateTeamAForTeamB = resolve
+            }),
+        )
+        ;(wrapper.vm as any).refreshData()
+
+        getCurrentTeam.mockResolvedValueOnce({
+          team: { id: 8, name: 'Team B' },
+          membership: { user_id: 2, role: 'owner' },
+          owner: { user_id: 2, role: 'owner' },
+        })
+        getTeamKeys.mockRejectedValueOnce(serverError)
+        getTeamMembers.mockResolvedValueOnce([{ user_id: 2, username: 'Owner B', role: 'owner' }])
+
+        window.dispatchEvent(new CustomEvent('locale-changed', { detail: 'en' }))
+        await flushPromises()
+
+        expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+        expect((wrapper.vm as any).teamMembers).toEqual([])
+
+        resolveLateTeamAForTeamB([
+          {
+            actor_user_id: 1,
+            display_name: 'Team A Ghost',
+            status: 'active',
+            summary: {
+              actual_cost: 9,
+              request_count: 9,
+              input_tokens: 9,
+              output_tokens: 9,
+              daily: [],
+            },
+          },
+        ])
+        await flushPromises()
+        expect((wrapper.vm as any).teamMemberSeries).toEqual([])
+        wrapper.unmount()
+      } finally {
+        consoleErrorSpy.mockRestore()
+      }
+    },
+  )
+
+  // Selecting a sub-day rolling preset must keep hourly trend granularity, serialize
+  // team member usage timestamps as RFC3339, and resample the rolling window when the
+  // user clicks manual refresh.
+  it('keeps hourly granularity, sends RFC3339 team bounds, and resamples rolling presets on refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 3, 19, 30, 0))
+    getCurrentTeam.mockResolvedValue({
+      team: { id: 7, name: 'Team A' },
+      membership: { user_id: 1, role: 'owner' },
+      owner: { user_id: 1, role: 'owner' },
+    })
+    getTeamKeys.mockResolvedValue([])
+    getTeamMembers.mockResolvedValue([{ user_id: 1, username: 'Owner A', role: 'owner' }])
+    getTeamMemberUsage.mockResolvedValue([])
+
+    try {
+      const wrapper = mountUsageView()
+      await flushPromises()
+
+      const initialRange = resolveRollingRange('last15Minutes')
+      wrapper.findComponent(DateRangePicker).vm.$emit('change', {
+        startDate: initialRange.startDate,
+        endDate: initialRange.endDate,
+        preset: 'last15Minutes',
+      })
+      await flushPromises()
+
+      expect(getDashboardSnapshotV2).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          start_date: initialRange.startDate,
+          end_date: initialRange.endDate,
+          granularity: 'hour',
+        }),
+      )
+      expect(getTeamMemberUsage).toHaveBeenLastCalledWith({
+        from: new Date(initialRange.startDate).toISOString(),
+        to: new Date(initialRange.endDate).toISOString(),
+      })
+
+      vi.setSystemTime(new Date(2026, 11, 3, 19, 36, 0))
+      const refreshedRange = resolveRollingRange('last15Minutes')
+      ;(wrapper.vm as any).refreshData()
+      await flushPromises()
+
+      expect(query).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          start_date: refreshedRange.startDate,
+          end_date: refreshedRange.endDate,
+        }),
+        expect.anything(),
+      )
+      expect(getTeamMemberUsage).toHaveBeenLastCalledWith({
+        from: new Date(refreshedRange.startDate).toISOString(),
+        to: new Date(refreshedRange.endDate).toISOString(),
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

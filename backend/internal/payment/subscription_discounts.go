@@ -211,10 +211,17 @@ func (s *Checkout) QuoteSubscriptionDiscount(ctx context.Context, userID, planID
 	if err != nil {
 		return nil, err
 	}
-	original := CalculateSubscriptionGatewayBaseAmount(plan.Price, cfg.SubscriptionUSDToCNYRate, currency)
-	fee, reduction, err := SubscriptionDiscountPayment(original, discount.PayPercent, cfg.EffectiveMethodFee(method), currency)
+	pricingCurrency, err := ResolveOrderPricingCurrency(OrderTypeSubscription, plan, cfg)
+	if err != nil {
+		return nil, apperror.BadRequest("INVALID_AMOUNT", err.Error())
+	}
+	original, _, _, err := CalculateOrderSettlementAmounts(plan.Price, pricingCurrency, FeeConfig{}, currency, cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &SubscriptionDiscountQuote{Code: discount.Code, PayPercent: discount.PayPercent, OriginalAmount: original, DiscountAmount: reduction, FeeAmount: fee.FeeAmount, PayAmount: fee.PayAmount, Currency: currency}, nil
+	fee, reduction, err := SubscriptionDiscountPayment(original.BaseAmount, discount.PayPercent, cfg.EffectiveMethodFee(method), currency)
+	if err != nil {
+		return nil, err
+	}
+	return &SubscriptionDiscountQuote{Code: discount.Code, PayPercent: discount.PayPercent, OriginalAmount: original.BaseAmount, DiscountAmount: reduction, FeeAmount: fee.FeeAmount, PayAmount: fee.PayAmount, Currency: currency}, nil
 }

@@ -48,9 +48,10 @@ func CloneUsageInfo(value *UsageInfo) *UsageInfo {
 	if value.AntigravityQuota != nil {
 		out.AntigravityQuota = make(map[string]*AntigravityModelQuota, len(value.AntigravityQuota))
 		for k, v := range value.AntigravityQuota {
-			out.AntigravityQuota[k] = clonePointer(v)
+			out.AntigravityQuota[k] = cloneAntigravityModelQuota(v)
 		}
 	}
+	out.AntigravityQuotaSummary = cloneAntigravityQuotaSummary(value.AntigravityQuotaSummary)
 	if value.AntigravityQuotaDetails != nil {
 		out.AntigravityQuotaDetails = make(map[string]*AntigravityModelDetail, len(value.AntigravityQuotaDetails))
 		for k, v := range value.AntigravityQuotaDetails {
@@ -74,6 +75,40 @@ func cloneUsageProgress(value *UsageProgress) *UsageProgress {
 	return &out
 }
 
+// cloneAntigravityQuotaSummary copies grouped Antigravity weekly and 5-hour
+// quota windows so cached observations stay isolated from caller edits.
+func cloneAntigravityQuotaSummary(value *AntigravityQuotaSummary) *AntigravityQuotaSummary {
+	if value == nil {
+		return nil
+	}
+	return &AntigravityQuotaSummary{
+		Gemini:    cloneAntigravityQuotaGroup(value.Gemini),
+		ClaudeGPT: cloneAntigravityQuotaGroup(value.ClaudeGPT),
+	}
+}
+
+// cloneAntigravityModelQuota copies one model or family quota window and its
+// optional local WindowStats pointer.
+func cloneAntigravityModelQuota(value *AntigravityModelQuota) *AntigravityModelQuota {
+	if value == nil {
+		return nil
+	}
+	out := *value
+	out.WindowStats = clonePointer(value.WindowStats)
+	return &out
+}
+
+// cloneAntigravityQuotaGroup copies one family's weekly and 5-hour windows.
+func cloneAntigravityQuotaGroup(value *AntigravityQuotaGroup) *AntigravityQuotaGroup {
+	if value == nil {
+		return nil
+	}
+	return &AntigravityQuotaGroup{
+		Weekly:   cloneAntigravityModelQuota(value.Weekly),
+		FiveHour: cloneAntigravityModelQuota(value.FiveHour),
+	}
+}
+
 // cloneAntigravityModelDetail copies optional capability pointers and MIME
 // flags. Nil remains nil, and callers can independently change each copied
 // pointer or map while keeping the source stable during copying.
@@ -92,9 +127,9 @@ func cloneAntigravityModelDetail(value *AntigravityModelDetail) *AntigravityMode
 	return &out
 }
 
-// cloneQoderQuota copies account timestamps and all three optional quota
-// pools. Nil remains nil; each current pool contains scalar fields, so its
-// returned values can be edited independently.
+// cloneQoderQuota copies account timestamps, general pools, dedicated package
+// metadata, and the optional enterprise view. Nil remains nil. Returned labels
+// and expiry pointers can be edited without changing cached observations.
 func cloneQoderQuota(value *QoderQuotaInfo) *QoderQuotaInfo {
 	if value == nil {
 		return nil
@@ -105,5 +140,11 @@ func cloneQoderQuota(value *QoderQuotaInfo) *QoderQuotaInfo {
 	out.UserQuota = clonePointer(value.UserQuota)
 	out.AddOnQuota = clonePointer(value.AddOnQuota)
 	out.OrgResourcePackage = clonePointer(value.OrgResourcePackage)
+	out.Enterprise = clonePointer(value.Enterprise)
+	out.Dedicated = slices.Clone(value.Dedicated)
+	for index := range out.Dedicated {
+		out.Dedicated[index].ExpiresAt = clonePointer(value.Dedicated[index].ExpiresAt)
+		out.Dedicated[index].Labels = slices.Clone(value.Dedicated[index].Labels)
+	}
 	return &out
 }

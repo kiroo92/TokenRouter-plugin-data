@@ -1,6 +1,8 @@
 package upstream
 
 import (
+	"bytes"
+	"mime/multipart"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -64,5 +66,157 @@ func TestParseImageRequestNullableAnimationControls(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// TestParseImageRequestRejectsDuplicateAndCaseVariantControls verifies that
+// JSON and multipart image requests reject duplicate or case-ambiguous scalar
+// controls while still accepting multi-file image edit uploads.
+func TestParseImageRequestRejectsDuplicateAndCaseVariantControls(t *testing.T) {
+	for _, body := range []string{
+		`{"model":"gpt-image-1-mini","prompt":"cat","model":"gpt-image-2"}`,
+		`{"model":"gpt-image-1-mini","Model":"gpt-image-2","prompt":"cat"}`,
+		`{"model":"gpt-image-2","Prompt":"cat"}`,
+	} {
+		_, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", []byte(body))
+		require.Error(t, err, body)
+	}
+
+	buildEditMultipart := func(fields [][2]string, files [][2]string) ([]byte, string) {
+		var buf bytes.Buffer
+		writer := multipart.NewWriter(&buf)
+		for _, field := range fields {
+			require.NoError(t, writer.WriteField(field[0], field[1]))
+		}
+		for _, file := range files {
+			part, err := writer.CreateFormFile(file[0], file[1])
+			require.NoError(t, err)
+			_, err = part.Write([]byte("PNGDATA"))
+			require.NoError(t, err)
+		}
+		require.NoError(t, writer.Close())
+		return buf.Bytes(), writer.FormDataContentType()
+	}
+
+	validBody, validType := buildEditMultipart(
+		[][2]string{{"model", "gpt-image-2"}, {"prompt", "combine"}},
+		[][2]string{{"image", "a.png"}, {"image", "b.png"}},
+	)
+	parsed, err := ParseImageRequest(OpenAIImagesEditsEndpoint, validType, validBody)
+	require.NoError(t, err)
+	require.Len(t, parsed.Uploads, 2)
+
+	for _, fields := range [][][2]string{
+		{{"model", "gpt-image-1-mini"}, {"model", "gpt-image-2"}, {"prompt", "edit"}},
+		{{"model", "gpt-image-1-mini"}, {"Model", "gpt-image-2"}, {"prompt", "edit"}},
+		{{"model", "gpt-image-2"}, {"prompt", "safe"}, {"prompt", "blocked"}},
+	} {
+		badBody, badType := buildEditMultipart(fields, [][2]string{{"image", "a.png"}})
+		_, err := ParseImageRequest(OpenAIImagesEditsEndpoint, badType, badBody)
+		require.Error(t, err)
+	}
+}
+
+// TestValidateGIFJSONControls_EscapedNestedAndZeroAllocNonAnimated exercises
+// escaped animation control keys, nested hosted image_generation tools in
+// array, object, and missing-comma array forms, and non-animated duplicate
+// fields. Large non-animated Responses payloads must keep body inspection
+// zero-copy over borrowed ParseView slices.
+func TestValidateGIFJSONControls_EscapedNestedAndZeroAllocNonAnimated(t *testing.T) {
+	require.ErrorContains(
+		t,
+		ValidateGIFJSONControls([]byte(`{"output\u005fformat":"GIF","model":"gpt-image-2","model":"gpt-image-1"}`)),
+		"duplicate GIF control: model",
+	)
+	require.ErrorContains(
+		t,
+		ValidateGIFJSONControls([]byte(`{"model":"gpt-5","tools":[{"type":"image_generation","frame\u005fcount":4,"action":"generate","action":"edit"}]}`)),
+		"duplicate GIF control: action",
+	)
+	require.ErrorContains(
+		t,
+		ValidateGIFJSONControls([]byte(`{"model":"gpt-5","tools":{"type":"image_generation","output_format":"gif","n":1,"n":2}}`)),
+		"duplicate GIF control: n",
+	)
+	malformedTools := []byte(`{"tools":[{}{"output_format":"gif","n":1,"n":2}]}`)
+	require.ErrorContains(
+		t,
+		ValidateGIFJSONControls(malformedTools),
+		"duplicate GIF control: n",
+	)
+	require.ErrorContains(
+		t,
+		ParseOpenAIImagesJSONRequest(malformedTools, &ImageRequest{}),
+		"duplicate GIF control: n",
+	)
+	require.NoError(
+		t,
+		ValidateGIFJSONControls([]byte(`{"model":"gpt-5","model":"gpt-5","tools":[{"type":"image_generation","output_format":"png"}],"input":"static"}`)),
+	)
+
+	var noToolsBuf bytes.Buffer
+	_, _ = noToolsBuf.WriteString(`{"model":"gpt-5","input":[`)
+	msg := `{"type":"message","role":"user","content":[{"type":"input_text","text":"` + string(bytes.Repeat([]byte("z"), 8192)) + `"}]}`
+	for i := range 256 {
+		if i > 0 {
+			_ = noToolsBuf.WriteByte(',')
+		}
+		_, _ = noToolsBuf.WriteString(msg)
+	}
+	_, _ = noToolsBuf.WriteString(`]}`)
+	noToolsBody := noToolsBuf.Bytes()
+	noToolsAllocs := testing.AllocsPerRun(10, func() {
+		if err := ValidateGIFJSONControls(noToolsBody); err != nil {
+			t.Fatal(err)
+		}
+	})
+	require.Equal(t, 0.0, noToolsAllocs)
+
+	var buf bytes.Buffer
+	_, _ = buf.WriteString(`{"model":"gpt-5","tools":[{"type":"function","name":"ping"}],"input":[`)
+	for i := range 256 {
+		if i > 0 {
+			_ = buf.WriteByte(',')
+		}
+		_, _ = buf.WriteString(msg)
+	}
+	_, _ = buf.WriteString(`]}`)
+	largeBody := buf.Bytes()
+	snapshot := bytes.Clone(largeBody)
+
+	res := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if err := ValidateGIFJSONControls(largeBody); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	require.LessOrEqual(t, res.AllocedBytesPerOp(), int64(256))
+	require.Equal(t, snapshot, largeBody)
+}
+
+// BenchmarkValidateGIFJSONControls8MB measures borrowed ParseView GIF control
+// validation on an 8 MiB, 1,024-message Responses payload carrying an ordinary
+// function tool. It reports throughput and heap allocations on non-animated bodies.
+func BenchmarkValidateGIFJSONControls8MB(b *testing.B) {
+	msg := `{"type":"message","role":"user","content":[{"type":"input_text","text":"` + string(bytes.Repeat([]byte("a"), 8192)) + `"}]}`
+	var buf bytes.Buffer
+	_, _ = buf.WriteString(`{"model":"gpt-5","stream":false,"tools":[{"type":"function","name":"ping"}],"input":[`)
+	for i := range 1024 {
+		if i > 0 {
+			_ = buf.WriteByte(',')
+		}
+		_, _ = buf.WriteString(msg)
+	}
+	_, _ = buf.WriteString(`]}`)
+	body := buf.Bytes()
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if err := ValidateGIFJSONControls(body); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

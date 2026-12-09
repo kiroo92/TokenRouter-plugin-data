@@ -1,12 +1,16 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -184,17 +188,27 @@ func TestProviderAuthFilterIncludesLegacyRows(t *testing.T) {
 }
 
 // TestOpsInsertErrorLogArgsPreservesExplicitZeroUpstreamStatus prepares a
-// credential observation carrying upstream status zero. It protects a valid
-// zero SQL integer in the shared insert's twenty-eighth argument slot.
+// credential observation carrying upstream status zero and client wire status
+// 200. It protects valid SQL integers in the shared insert's upstream and
+// client wire status argument slots.
 func TestOpsInsertErrorLogArgsPreservesExplicitZeroUpstreamStatus(t *testing.T) {
 	zero := 0
-	args := opsInsertErrorLogArgs(&ops.OpsInsertErrorLogInput{UpstreamStatusCode: &zero})
+	wireOK := 200
+	args := opsInsertErrorLogArgs(&ops.OpsInsertErrorLogInput{
+		ClientStatusCode:   &wireOK,
+		UpstreamStatusCode: &zero,
+	})
 
-	require.Len(t, args, 37)
+	require.Len(t, args, 38)
 	encoded, ok := args[27].(sql.NullInt64)
 	require.True(t, ok)
 	require.True(t, encoded.Valid)
 	require.Zero(t, encoded.Int64)
+
+	wireEncoded, ok := args[37].(sql.NullInt64)
+	require.True(t, ok)
+	require.True(t, wireEncoded.Valid)
+	require.EqualValues(t, 200, wireEncoded.Int64)
 }
 
 // TestOpsNullableIntPointerDistinguishesNilZeroAndStatus supplies missing,
@@ -410,6 +424,82 @@ func TestBuildOpsSystemLogsWhere_WithClientRequestIDAndUserID(t *testing.T) {
 	if !contains(where, "l.api_key_id = $") {
 		t.Fatalf("where should include api_key_id condition: %s", where)
 	}
+	require.Contains(t, where, "l.component = $")
+	require.Contains(t, where, "l.platform = $")
+	require.Contains(t, where, "l.model = $")
+	require.NotContains(t, where, "COALESCE(l.component")
+	require.NotContains(t, where, "COALESCE(l.platform")
+	require.NotContains(t, where, "COALESCE(l.model")
+}
+
+// TestBatchInsertErrorLogs_MultiRowAndSingleRow exercises empty, single-row,
+// and multi-row error batches against SQL expectations. It protects zero-query
+// skips for nil inputs, single-row SQL preservation, and multi-row VALUES
+// parameter numbering with literal FALSE legacy_client_status.
+func TestBatchInsertErrorLogs_MultiRowAndSingleRow(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := NewOpsRepository(db)
+
+	inserted, err := repo.BatchInsertErrorLogs(context.Background(), []*ops.OpsInsertErrorLogInput{nil, nil})
+	require.NoError(t, err)
+	require.Zero(t, inserted)
+
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	first := &ops.OpsInsertErrorLogInput{
+		RequestID: "req-1",
+		Platform:  "openai",
+		Model:     "gpt-5",
+		CreatedAt: now,
+	}
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(insertOpsErrorLogSQL)).
+		WithArgs(toDriverValues(t, opsInsertErrorLogArgs(first))...).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	inserted, err = repo.BatchInsertErrorLogs(context.Background(), []*ops.OpsInsertErrorLogInput{nil, first})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), inserted)
+
+	second := &ops.OpsInsertErrorLogInput{
+		RequestID: "req-2",
+		Platform:  "anthropic",
+		Model:     "claude-sonnet-4-5",
+		CreatedAt: now.Add(time.Second),
+	}
+	wantQuery, wantArgs := buildBatchInsertOpsErrorLogsSQL([]*ops.OpsInsertErrorLogInput{first, second})
+	require.Contains(t, wantQuery, "$1,")
+	require.Contains(t, wantQuery, "$38,FALSE),($39,")
+	require.Contains(t, wantQuery, "$76,FALSE)")
+	require.Len(t, wantArgs, 76)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(wantQuery)).
+		WithArgs(toDriverValues(t, wantArgs)...).
+		WillReturnResult(sqlmock.NewResult(2, 2))
+	mock.ExpectCommit()
+
+	inserted, err = repo.BatchInsertErrorLogs(context.Background(), []*ops.OpsInsertErrorLogInput{first, nil, second})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), inserted)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// toDriverValues evaluates sql.Null* Valuer arguments into driver.Value slices
+// for sqlmock expectation matching.
+func toDriverValues(t *testing.T, args []any) []driver.Value {
+	t.Helper()
+	out := make([]driver.Value, len(args))
+	for i, arg := range args {
+		if valuer, ok := arg.(driver.Valuer); ok {
+			val, err := valuer.Value()
+			require.NoError(t, err)
+			out[i] = val
+			continue
+		}
+		out[i] = arg
+	}
+	return out
 }
 
 // TestBuildOpsSystemLogsCleanupWhere_RequireConstraint supplies an empty
@@ -460,6 +550,82 @@ func TestBuildOpsSystemLogsCleanupWhere_WithClientRequestIDAndUserID(t *testing.
 	if !contains(where, "l.api_key_id = $") {
 		t.Fatalf("where should include api_key_id condition: %s", where)
 	}
+}
+
+// TestBuildOpsErrorLogsWhere_ClientAndUpstreamStatusFilters exercises explicit
+// and Other-bucket selectors for client and upstream HTTP statuses. It protects
+// client_status_code precedence, cyber_policy upstream fallback, and separate
+// menu exclusion sets including client 200 and upstream 0.
+func TestBuildOpsErrorLogsWhere_ClientAndUpstreamStatusFilters(t *testing.T) {
+	clientExpr := opsEffectiveClientStatusSQL("e")
+	upstreamExpr := opsEffectiveUpstreamStatusSQL("e")
+
+	whereClient, argsClient := buildOpsErrorLogsWhere(&ops.OpsErrorLogFilter{
+		StatusCodes: []int{502},
+		View:        "all",
+	})
+	require.Contains(t, whereClient, clientExpr+" = ANY($1)")
+	require.NotContains(t, whereClient, "upstream_status_code")
+	require.Len(t, argsClient, 1)
+
+	whereClientOther, argsClientOther := buildOpsErrorLogsWhere(&ops.OpsErrorLogFilter{
+		StatusCodesOther: true,
+		View:             "all",
+	})
+	require.Contains(t, whereClientOther, "("+clientExpr+" > 0 AND NOT ("+clientExpr+" = ANY($1)))")
+	require.Len(t, argsClientOther, 1)
+	require.Contains(t, opsCommonClientStatusCodes, 200)
+
+	whereUpstream, argsUpstream := buildOpsErrorLogsWhere(&ops.OpsErrorLogFilter{
+		UpstreamStatusCodes: []int{0, 429},
+		View:                "all",
+	})
+	require.Contains(t, whereUpstream, upstreamExpr+" = ANY($1)")
+	require.Len(t, argsUpstream, 1)
+
+	whereUpstreamOther, argsUpstreamOther := buildOpsErrorLogsWhere(&ops.OpsErrorLogFilter{
+		UpstreamStatusCodesOther: true,
+		View:                     "all",
+	})
+	require.Contains(
+		t,
+		whereUpstreamOther,
+		"("+upstreamExpr+" IS NOT NULL AND NOT ("+upstreamExpr+" = ANY($1)))",
+	)
+	require.Len(t, argsUpstreamOther, 1)
+	require.Contains(t, opsCommonUpstreamStatusCodes, 0)
+
+	whereCombined, argsCombined := buildOpsErrorLogsWhere(&ops.OpsErrorLogFilter{
+		Phase:                    "upstream",
+		IncludeRecoveredUpstream: true,
+		StatusCodes:              []int{200},
+		UpstreamStatusCodes:      []int{429},
+		View:                     "all",
+	})
+	require.Contains(t, whereCombined, clientExpr+" = ANY($2)")
+	require.Contains(t, whereCombined, upstreamExpr+" = ANY($3)")
+	require.Len(t, argsCombined, 3)
+}
+
+// TestOpsErrorLogsOrderBy_StatusAndUpstreamStatus checks order-by clauses for
+// client status_code and nullable upstream_status_code in both directions. It
+// protects effective client status ordering and NULLS LAST placement on
+// effective upstream status sorts with matching ID tie-breakers.
+func TestOpsErrorLogsOrderBy_StatusAndUpstreamStatus(t *testing.T) {
+	clientExpr := opsEffectiveClientStatusSQL("e")
+	upstreamExpr := opsEffectiveUpstreamStatusSQL("e")
+
+	clientAsc := &ops.OpsErrorLogFilter{SortBy: "status_code", SortOrder: "asc"}
+	require.Equal(t, clientExpr+" ASC, e.id ASC", opsErrorLogsOrderBy(clientAsc))
+
+	clientDesc := &ops.OpsErrorLogFilter{SortBy: "status_code", SortOrder: "desc"}
+	require.Equal(t, clientExpr+" DESC, e.id DESC", opsErrorLogsOrderBy(clientDesc))
+
+	upstreamAsc := &ops.OpsErrorLogFilter{SortBy: "upstream_status_code", SortOrder: "asc"}
+	require.Equal(t, upstreamExpr+" ASC NULLS LAST, e.id ASC", opsErrorLogsOrderBy(upstreamAsc))
+
+	upstreamDesc := &ops.OpsErrorLogFilter{SortBy: "upstream_status_code", SortOrder: "desc"}
+	require.Equal(t, upstreamExpr+" DESC NULLS LAST, e.id DESC", opsErrorLogsOrderBy(upstreamDesc))
 }
 
 // contains reports whether expected SQL text occurs within a supplied

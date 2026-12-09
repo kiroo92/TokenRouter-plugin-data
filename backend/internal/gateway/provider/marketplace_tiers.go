@@ -1,0 +1,127 @@
+package provider
+
+import (
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+)
+
+// marketplace_tiers.go determines which non-standard token rates a public
+// listing can quote for a resolved provider route. A provider may serve
+// several protocols with different completion data. Embeddings and standalone
+// searches can use the same provider as Chat while supplying no service tier
+// to the token calculator. Both the client entry and the upstream route matter.
+//
+// OpenAI-compatible text execution selects an outbound tier after group
+// policy. Direct Anthropic Messages instead uses the Fast beta header and
+// speed, subject to group Anthropic policy and provider header overrides.
+// Marketplace quotes describe the shared group configuration, before any
+// individual payer or API key selects its own overrides.
+
+// MarketplaceTierPolicy returns the route tier evaluator for marketplace
+// listings. The caller supplies the actual upstream model, resolved protocols,
+// and the group's OpenAI and Anthropic request policies.
+//
+// A Messages client can express Fast through speed. Chat and Responses clients
+// can request Fast (priority) or Ultrafast. Media and auxiliary entries
+// contribute no accelerated token pricing even when their transport uses
+// Responses.
+func MarketplaceTierPolicy() routing.MarketplaceTierPolicy {
+	return func(target modelrules.Target, openAISettings routing.GroupOpenAIFastSettings, anthropicSettings routing.GroupAnthropicPolicySettings) pricing.ServiceTierSupport {
+		source := capability.ProtocolID(target.ClientProtocol)
+		wire := capability.ProtocolID(target.UpstreamProtocol)
+		if source == "" {
+			// A caller describing only a wire protocol supplies a native route.
+			// Production catalogue targets retain both ends of each protocol conversion.
+			source = wire
+		}
+		switch source {
+		case capability.ProtocolAnthropicMessages, capability.ProtocolOpenAIResponses, capability.ProtocolOpenAIChatCompletions,
+			capability.ProtocolResponsesCompact, capability.ProtocolResponsesWebSocket:
+		default:
+			return pricing.ServiceTierSupport{}
+		}
+		switch target.Platform {
+		case capability.PlatformAnthropic:
+			return pricing.ServiceTierSupport{Fast: wire == capability.ProtocolAnthropicMessages && marketplaceMessagesFast(target, anthropicSettings)}
+		case capability.PlatformOpenCode:
+			if wire == capability.ProtocolAnthropicMessages {
+				// OpenCode's native Messages builder sanitizes speed against its final
+				// header and does not run the direct Anthropic provider's beta policy.
+				return pricing.ServiceTierSupport{Fast: !target.FastBetaHeaderSet || target.FastBetaHeaderEnabled}
+			}
+		case capability.PlatformOpenAI, capability.PlatformGrok:
+		default:
+			return pricing.ServiceTierSupport{}
+		}
+		switch wire {
+		case capability.ProtocolOpenAIResponses, capability.ProtocolOpenAIChatCompletions, capability.ProtocolResponsesWebSocket, capability.ProtocolResponsesCompact:
+			return marketplaceOpenAITiers(target, openAISettings, source)
+		default:
+			return pricing.ServiceTierSupport{}
+		}
+	}
+}
+
+// marketplaceMessagesFast checks whether the group's Anthropic policy and
+// provider header override permit Fast Mode on a direct Messages route.
+//
+// Bedrock and Vertex use separate transports. On direct Anthropic routes,
+// group block or filter disables Fast Mode; follow_request and force_fast
+// permit Fast Mode unless a provider header override explicitly disables the
+// Fast beta token.
+func marketplaceMessagesFast(target modelrules.Target, anthropicSettings routing.GroupAnthropicPolicySettings) bool {
+	switch target.ProviderType {
+	case capability.ProviderTypeAPIKey, capability.ProviderTypeOAuth, capability.ProviderTypeSetupToken:
+	default:
+		return false
+	}
+	switch anthropicSettings.FastPolicy {
+	case routing.GroupAnthropicFastPolicyFollowRequest, routing.GroupAnthropicFastPolicyForceFast:
+	default:
+		return false
+	}
+	if target.FastBetaHeaderSet {
+		return target.FastBetaHeaderEnabled
+	}
+	return true
+}
+
+// marketplaceOpenAITiers evaluates the tiers a client can request through the
+// public group, using the same decision as the HTTP and WebSocket entrypoints.
+// Non-OpenAI compatible targets do not apply group OpenAI acceleration rules.
+//
+// Keep each accepted output because group forcing or downgrade rules can
+// rewrite one requested tier into another. A blocked or removed field
+// contributes no non-standard rate.
+func marketplaceOpenAITiers(target modelrules.Target, groupSettings routing.GroupOpenAIFastSettings, source capability.ProtocolID) pricing.ServiceTierSupport {
+	openAI := target.Platform == capability.PlatformOpenAI
+	if !openAI {
+		// Group OpenAI acceleration settings apply only to OpenAI providers.
+		groupSettings = routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest}
+	}
+	input := tierpolicy.DecisionInput{
+		Model:     target.Model,
+		Group:     groupSettings,
+		OpenAI:    openAI,
+		KeyPolicy: func() string { return apikey.APIKeyFastModePolicyFollowRequest },
+	}
+	tiers := []string{"", tierpolicy.OpenAIFastTierPriority}
+	if source != capability.ProtocolAnthropicMessages {
+		tiers = append(tiers, "default", tierpolicy.OpenAIFastTierUltrafast)
+	}
+	var allowed pricing.ServiceTierSupport
+	for _, tier := range tiers {
+		decision := tierpolicy.Resolve(input, tier, tier != "")
+		switch decision.Tier {
+		case tierpolicy.OpenAIFastTierPriority:
+			allowed.Fast = true
+		case tierpolicy.OpenAIFastTierUltrafast:
+			allowed.Ultrafast = true
+		}
+	}
+	return allowed
+}

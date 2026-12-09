@@ -1,7 +1,7 @@
 <template>
   <!-- Reveal the card before field validation requests focus so the targeted price input and its error can be displayed. -->
   <div
-    class="rounded-surface border border-gray-200 bg-gray-50 p-3 dark:border-dark-600 dark:bg-dark-800"
+    class="rounded-surface border border-gray-200 bg-surface-subtle p-3 dark:border-dark-600"
     @form-field-reveal="collapsed = false"
   >
     <!-- Collapsed summary header (clickable) -->
@@ -47,7 +47,7 @@
         <template v-else>
           <!-- Billing mode badge -->
           <span
-            class="flex-shrink-0 rounded-full bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+            class="flex-shrink-0 rounded-full border border-black/6 bg-surface px-2 py-0.5 text-xs font-medium text-gray-700 dark:border-dark-700 dark:text-dark-200"
           >
             {{ billingModeLabel }}
           </span>
@@ -57,7 +57,7 @@
               entry.price_multiplier !== undefined &&
               entry.price_multiplier !== ''
             "
-            class="flex-shrink-0 rounded-compact bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-dark-600 dark:text-gray-300"
+            class="flex-shrink-0 rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300"
           >
             {{ entry.price_multiplier }}x
           </span>
@@ -89,13 +89,13 @@
             v-if="
               props.enableTierMultipliers &&
               entry.billing_mode === 'token' &&
-              entry.flex_multiplier !== null &&
-              entry.flex_multiplier !== undefined &&
-              entry.flex_multiplier !== ''
+              entry.ultrafast_multiplier !== null &&
+              entry.ultrafast_multiplier !== undefined &&
+              entry.ultrafast_multiplier !== ''
             "
             class="flex-shrink-0 rounded-compact bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
           >
-            Flex {{ entry.flex_multiplier }}x
+            Ultrafast {{ entry.ultrafast_multiplier }}x
           </span>
           <span
             v-if="
@@ -172,7 +172,7 @@
             "
           >
             <div>
-              <label class="text-xs font-medium text-gray-500 dark:text-gray-400">
+              <label class="block text-xs font-medium leading-4 text-gray-500 dark:text-gray-400">
                 {{ t('admin.pricing.form.models', '模型列表') }} <span class="text-red-500">*</span>
               </label>
               <ModelTagInput
@@ -187,7 +187,7 @@
               />
             </div>
             <div>
-              <label class="text-xs font-medium text-gray-500 dark:text-gray-400">
+              <label class="block text-xs font-medium leading-4 text-gray-500 dark:text-gray-400">
                 {{ t('admin.pricing.form.billingMode', '计费模式') }}
               </label>
               <Select
@@ -198,7 +198,7 @@
               />
             </div>
             <div>
-              <label class="text-xs font-medium text-gray-500 dark:text-gray-400">
+              <label class="block text-xs font-medium leading-4 text-gray-500 dark:text-gray-400">
                 {{ t('admin.pricing.form.priceMultiplier', '定价倍率') }}
               </label>
               <input
@@ -212,7 +212,7 @@
               />
             </div>
             <div v-if="props.showFastModeMultiplier && entry.billing_mode === 'token'">
-              <label class="text-xs font-medium text-gray-500 dark:text-gray-400">
+              <label class="block text-xs font-medium leading-4 text-gray-500 dark:text-gray-400">
                 {{ t('admin.pricing.form.fastModeMultiplier', 'Fast 模式倍率') }}
               </label>
               <input
@@ -233,10 +233,30 @@
           <!-- Token mode -->
           <div v-if="entry.billing_mode === 'token'">
             <!-- Default prices (fallback when no interval matches) -->
-            <label class="mt-3 block text-xs font-medium text-gray-500 dark:text-gray-400">
-              {{ t('admin.pricing.form.defaultPrices', '默认价格（未命中区间时使用）') }}
-              <span class="ml-1 font-normal text-gray-400">$/MTok</span>
-            </label>
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <label class="block text-xs font-medium text-gray-500 dark:text-gray-400">
+                {{ t('admin.pricing.form.defaultPrices', '默认价格（未命中区间时使用）') }}
+                <span class="ml-1 font-normal text-gray-400">$/MTok</span>
+              </label>
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs text-gray-400">{{
+                  t('admin.pricing.form.cacheWriteModeLabel', '缓存写入档位')
+                }}</span>
+                <div v-segmented class="segmented" data-testid="cache-write-mode-switch">
+                  <button
+                    v-for="opt in cacheWriteModeOptions"
+                    :key="opt.value"
+                    type="button"
+                    :data-cache-write-mode="opt.value"
+                    class="segmented-item px-2 py-0.5 text-xs font-medium"
+                    :class="{ 'segmented-item-active': cacheWriteMode === opt.value }"
+                    @click="onCacheWriteModeChange(opt.value)"
+                  >
+                    {{ opt.label }}
+                  </button>
+                </div>
+              </div>
+            </div>
             <div class="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
               <div>
                 <label class="text-xs text-gray-400">{{
@@ -266,9 +286,9 @@
                   :placeholder="t('admin.pricing.form.pricePlaceholder', '默认')"
                 />
               </div>
-              <div>
+              <div v-if="cacheWriteMode === 'uniform'">
                 <label class="text-xs text-gray-400">{{
-                  t('admin.pricing.form.cacheWrite5mPrice', '缓存写入（5m）')
+                  t('admin.pricing.form.cacheWritePrice', '缓存写入')
                 }}</label>
                 <input
                   :value="entry.cache_write_price"
@@ -276,26 +296,67 @@
                   type="number"
                   step="any"
                   min="0"
+                  data-testid="cache-write-uniform-input"
                   class="input mt-0.5 text-sm"
                   :placeholder="t('admin.pricing.form.pricePlaceholder', '默认')"
                 />
               </div>
-              <div>
-                <label class="text-xs text-gray-400">{{
-                  t('admin.pricing.form.cacheWrite1hPrice', '缓存写入（1h）')
-                }}</label>
-                <input
-                  :value="entry.cache_write_1h_price"
-                  @input="
-                    emitField('cache_write_1h_price', ($event.target as HTMLInputElement).value)
-                  "
-                  type="number"
-                  step="any"
-                  min="0"
-                  class="input mt-0.5 text-sm"
-                  :placeholder="t('admin.pricing.form.pricePlaceholder', '默认')"
-                />
-              </div>
+              <template v-else-if="cacheWriteMode === '5m_1h'">
+                <div>
+                  <label class="text-xs text-gray-400">{{
+                    t('admin.pricing.form.cacheWrite5mPrice', '缓存写入（5m）')
+                  }}</label>
+                  <input
+                    :value="effectiveCacheWrite5mPrice"
+                    @input="emitCacheWrite5mPrice(($event.target as HTMLInputElement).value)"
+                    type="number"
+                    step="any"
+                    min="0"
+                    data-testid="cache-write-5m-input"
+                    class="input mt-0.5 text-sm"
+                    :placeholder="t('admin.pricing.form.pricePlaceholder', '默认')"
+                  />
+                </div>
+                <div>
+                  <label class="text-xs text-gray-400">{{
+                    t('admin.pricing.form.cacheWrite1hPrice', '缓存写入（1h）')
+                  }}</label>
+                  <input
+                    :value="entry.cache_write_1h_price"
+                    @input="
+                      emitField('cache_write_1h_price', ($event.target as HTMLInputElement).value)
+                    "
+                    type="number"
+                    step="any"
+                    min="0"
+                    data-testid="cache-write-1h-input"
+                    class="input mt-0.5 text-sm"
+                    :placeholder="t('admin.pricing.form.pricePlaceholder', '默认')"
+                  />
+                </div>
+              </template>
+              <template v-else>
+                <div v-for="ttl in ['30m', '12h'] as const" :key="ttl">
+                  <label class="text-xs text-gray-400">{{
+                    t('admin.pricing.form.cacheWriteLifetime', { ttl })
+                  }}</label>
+                  <input
+                    :value="entry[`cache_write_${ttl}_price`]"
+                    @input="
+                      emitField(
+                        `cache_write_${ttl}_price`,
+                        ($event.target as HTMLInputElement).value,
+                      )
+                    "
+                    type="number"
+                    step="any"
+                    min="0"
+                    :data-testid="`cache-write-${ttl}-input`"
+                    class="input mt-0.5 text-sm"
+                    :placeholder="t('admin.pricing.form.pricePlaceholder', '默认')"
+                  />
+                </div>
+              </template>
               <div>
                 <label class="text-xs text-gray-400">{{
                   t('admin.pricing.form.cacheReadPrice', '缓存读取')
@@ -363,16 +424,18 @@
               </div>
               <div>
                 <label class="text-xs text-gray-400">
-                  {{ t('admin.pricing.form.flexMultiplier', 'Flex 倍率') }}
+                  {{ t('admin.pricing.form.ultrafastMultiplier', 'Ultrafast 倍率') }}
                 </label>
                 <input
-                  :value="entry.flex_multiplier"
-                  @input="emitField('flex_multiplier', ($event.target as HTMLInputElement).value)"
+                  :value="entry.ultrafast_multiplier"
+                  @input="
+                    emitField('ultrafast_multiplier', ($event.target as HTMLInputElement).value)
+                  "
                   type="number"
                   step="any"
                   min="0.000001"
                   class="input mt-0.5 text-sm"
-                  data-testid="flex-multiplier"
+                  data-testid="ultrafast-multiplier"
                   :placeholder="t('admin.pricing.form.multiplierPlaceholder', '沿用默认')"
                 />
               </div>
@@ -414,6 +477,7 @@
                 <IntervalRow
                   :interval="iv"
                   :mode="entry.billing_mode"
+                  :cache-write-mode="cacheWriteMode"
                   @update="updateInterval(idx, $event)"
                 />
               </template>
@@ -462,6 +526,7 @@
                 <IntervalRow
                   :interval="iv"
                   :mode="entry.billing_mode"
+                  :cache-write-mode="cacheWriteMode"
                   @update="updateInterval(idx, $event)"
                 />
               </template>
@@ -511,6 +576,7 @@
                 <IntervalRow
                   :interval="iv"
                   :mode="entry.billing_mode"
+                  :cache-write-mode="cacheWriteMode"
                   @update="updateInterval(idx, $event)"
                 />
               </template>
@@ -525,7 +591,8 @@
 <script setup lang="ts">
 import ModelReferenceInput from '@/components/admin/model-attributes/ModelReferenceInput.vue'
 import Collapse from '@/components/common/Collapse.vue'
-import { ref, computed } from 'vue'
+import { vSegmented } from '@/directives/segmented'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import RuleListEditor from '@/components/common/RuleListEditor.vue'
 import Select from '@/components/common/Select.vue'
@@ -533,8 +600,8 @@ import Icon from '@/components/icons/Icon.vue'
 import IntervalRow from './IntervalRow.vue'
 import ModelTagInput from './ModelTagInput.vue'
 import TimePricingSection from './TimePricingSection.vue'
-import type { PricingFormEntry, IntervalFormEntry } from './types'
-import { perTokenToMTok, getPlatformTagClass } from './types'
+import type { PricingFormEntry, IntervalFormEntry, CacheWritePricingMode } from './types'
+import { perTokenToMTok, getPlatformTagClass, resolveCacheWritePricingMode } from './types'
 import type { BillingMode } from '@/api/admin/pricing'
 import pricingAPI from '@/api/admin/pricing'
 
@@ -622,6 +689,57 @@ const preservingLegacyFreeFast = computed(
   () => props.entry.fast_multiplier == null && props.entry.fast_mode_multiplier === 0,
 )
 
+// cacheWriteMode and cacheWriteModeOptions control whether the card edits a single uniform
+// cache-write amount or a two-tier 5m/1h or 30m/12h pair, while manualCacheWriteMode keeps an
+// administrator-selected tab active while its fields are still empty.
+const cacheWriteMode = ref<CacheWritePricingMode>(
+  resolveCacheWritePricingMode(props.entry, props.platform),
+)
+const manualCacheWriteMode = ref(false)
+const cacheWriteModeOptions = computed((): { value: CacheWritePricingMode; label: string }[] => [
+  { value: 'uniform', label: t('admin.pricing.form.cacheWriteModeUniform', '统一') },
+  { value: '5m_1h', label: '5m / 1h' },
+  { value: '30m_12h', label: '30m / 12h' },
+])
+
+// effectiveCacheWrite5mPrice falls back to legacy cache_write_price when an existing Claude
+// card configured cache_write_1h_price alongside cache_write_price before migration 316.
+const effectiveCacheWrite5mPrice = computed(
+  () => props.entry.cache_write_5m_price ?? props.entry.cache_write_price,
+)
+
+watch(
+  () => [
+    props.entry.cache_write_price,
+    props.entry.cache_write_5m_price,
+    props.entry.cache_write_1h_price,
+    props.entry.cache_write_30m_price,
+    props.entry.cache_write_12h_price,
+    props.entry.models,
+    props.platform,
+  ],
+  () => {
+    const explicitMode: CacheWritePricingMode | null =
+      props.entry.cache_write_30m_price != null || props.entry.cache_write_12h_price != null
+        ? '30m_12h'
+        : props.entry.cache_write_5m_price != null || props.entry.cache_write_1h_price != null
+          ? '5m_1h'
+          : props.entry.cache_write_price != null
+            ? 'uniform'
+            : null
+    if (explicitMode !== null) {
+      if (explicitMode !== cacheWriteMode.value) {
+        manualCacheWriteMode.value = false
+        cacheWriteMode.value = explicitMode
+      }
+      return
+    }
+    if (!manualCacheWriteMode.value) {
+      cacheWriteMode.value = resolveCacheWritePricingMode(props.entry, props.platform)
+    }
+  },
+)
+
 // emitField updates one price input in a copied entry. Empty input becomes null, and editing
 // the current Fast multiplier clears the legacy Fast field so the new field takes precedence.
 function emitField(field: keyof PricingFormEntry, value: string) {
@@ -629,6 +747,90 @@ function emitField(field: keyof PricingFormEntry, value: string) {
     ...props.entry,
     ...(field === 'fast_multiplier' ? { fast_mode_multiplier: null } : {}),
     [field]: value === '' ? null : value,
+  })
+}
+
+// emitCacheWrite5mPrice updates cache_write_5m_price and clears any legacy uniform
+// cache_write_price so editing 5m never overwrites inherited 1h catalog pricing.
+function emitCacheWrite5mPrice(value: string) {
+  emit('update', {
+    ...props.entry,
+    cache_write_price: null,
+    cache_write_5m_price: value === '' ? null : value,
+  })
+}
+
+// clearInactiveIntervalCacheWrite clears cache-write fields outside nextMode on an interval
+// draft while preserving existing row identity through Object.assign in update callers.
+function clearInactiveIntervalCacheWrite(
+  iv: IntervalFormEntry,
+  nextMode: CacheWritePricingMode,
+): IntervalFormEntry {
+  if (nextMode === 'uniform') {
+    return {
+      ...iv,
+      cache_write_5m_price: null,
+      cache_write_1h_price: null,
+      cache_write_30m_price: null,
+      cache_write_12h_price: null,
+    }
+  }
+  if (nextMode === '5m_1h') {
+    return {
+      ...iv,
+      cache_write_5m_price: iv.cache_write_5m_price ?? iv.cache_write_price ?? null,
+      cache_write_price: null,
+      cache_write_30m_price: null,
+      cache_write_12h_price: null,
+    }
+  }
+  return {
+    ...iv,
+    cache_write_price: null,
+    cache_write_5m_price: null,
+    cache_write_1h_price: null,
+  }
+}
+
+// onCacheWriteModeChange switches the active cache-write input group and clears inactive
+// cache-write fields on both the default card and its token intervals.
+function onCacheWriteModeChange(nextMode: CacheWritePricingMode) {
+  if (cacheWriteMode.value === nextMode) return
+  manualCacheWriteMode.value = true
+  cacheWriteMode.value = nextMode
+  const intervals = (props.entry.intervals || []).map((iv) => {
+    Object.assign(iv, clearInactiveIntervalCacheWrite(iv, nextMode))
+    return iv
+  })
+  if (nextMode === 'uniform') {
+    emit('update', {
+      ...props.entry,
+      cache_write_5m_price: null,
+      cache_write_1h_price: null,
+      cache_write_30m_price: null,
+      cache_write_12h_price: null,
+      intervals,
+    })
+    return
+  }
+  if (nextMode === '5m_1h') {
+    emit('update', {
+      ...props.entry,
+      cache_write_5m_price:
+        props.entry.cache_write_5m_price ?? props.entry.cache_write_price ?? null,
+      cache_write_price: null,
+      cache_write_30m_price: null,
+      cache_write_12h_price: null,
+      intervals,
+    })
+    return
+  }
+  emit('update', {
+    ...props.entry,
+    cache_write_price: null,
+    cache_write_5m_price: null,
+    cache_write_1h_price: null,
+    intervals,
   })
 }
 
@@ -641,7 +843,7 @@ function onBillingModeUpdate(billingMode: BillingMode) {
     billing_mode: billingMode,
     fast_mode_multiplier: billingMode === 'token' ? props.entry.fast_mode_multiplier : null,
     fast_multiplier: billingMode === 'token' ? props.entry.fast_multiplier : null,
-    flex_multiplier: billingMode === 'token' ? props.entry.flex_multiplier : null,
+    ultrafast_multiplier: billingMode === 'token' ? props.entry.ultrafast_multiplier : null,
     max_reasoning_effort_multiplier:
       billingMode === 'token' ? props.entry.max_reasoning_effort_multiplier : null,
     intervals: [],
@@ -662,7 +864,10 @@ function addInterval() {
     input_price: null,
     output_price: null,
     cache_write_price: null,
+    cache_write_5m_price: null,
     cache_write_1h_price: null,
+    cache_write_30m_price: null,
+    cache_write_12h_price: null,
     cache_read_price: null,
     per_request_price: null,
     input_multiplier: null,
@@ -688,7 +893,10 @@ function addMediaTier() {
     input_price: null,
     output_price: null,
     cache_write_price: null,
+    cache_write_5m_price: null,
     cache_write_1h_price: null,
+    cache_write_30m_price: null,
+    cache_write_12h_price: null,
     cache_read_price: null,
     per_request_price: null,
     input_multiplier: null,
@@ -722,7 +930,7 @@ function removeInterval(idx: number) {
 }
 
 // onModelsUpdate publishes model tags and optionally fills their first added model's default
-// token prices. Existing values in the five inspected token-price fields suppress lookup, and a
+// token prices. Existing values in the eight inspected token-price fields suppress lookup, and a
 // missing quote leaves the current entry available for manual editing. Quote amounts are
 // converted to the form's million-token units.
 //
@@ -738,14 +946,17 @@ async function onModelsUpdate(newModels: string[]) {
   const addedModels = newModels.filter((m) => !oldModels.includes(m))
   if (addedModels.length === 0) return
 
-  // Inspect the five token amount fields that guard automatic catalog price filling for this
+  // Inspect the eight token amount fields that guard automatic catalog price filling for this
   // card.
   const e = props.entry
   const hasPrice =
     e.input_price != null ||
     e.output_price != null ||
     e.cache_write_price != null ||
+    e.cache_write_5m_price != null ||
     e.cache_write_1h_price != null ||
+    e.cache_write_30m_price != null ||
+    e.cache_write_12h_price != null ||
     e.cache_read_price != null
   if (hasPrice) return
 
@@ -754,13 +965,28 @@ async function onModelsUpdate(newModels: string[]) {
   try {
     const result = await pricingAPI.getModelDefaultPricing(addedModels[0])
     if (result.found && !props.entry.reference_mode) {
+      const has30m12h = result.cache_write_30m_price != null || result.cache_write_12h_price != null
+      const has5m1h =
+        !has30m12h && (result.cache_write_5m_price != null || result.cache_write_1h_price != null)
+      manualCacheWriteMode.value = false
+      cacheWriteMode.value = has30m12h ? '30m_12h' : has5m1h ? '5m_1h' : 'uniform'
       emit('update', {
         ...props.entry,
         models: newModels,
         input_price: perTokenToMTok(result.input_price ?? null),
         output_price: perTokenToMTok(result.output_price ?? null),
-        cache_write_price: perTokenToMTok(result.cache_write_price ?? null),
-        cache_write_1h_price: perTokenToMTok(result.cache_write_1h_price ?? null),
+        cache_write_price:
+          !has30m12h && !has5m1h ? perTokenToMTok(result.cache_write_price ?? null) : null,
+        cache_write_5m_price: has5m1h
+          ? perTokenToMTok(result.cache_write_5m_price ?? result.cache_write_price ?? null)
+          : null,
+        cache_write_1h_price: has5m1h ? perTokenToMTok(result.cache_write_1h_price ?? null) : null,
+        cache_write_30m_price: has30m12h
+          ? perTokenToMTok(result.cache_write_30m_price ?? null)
+          : null,
+        cache_write_12h_price: has30m12h
+          ? perTokenToMTok(result.cache_write_12h_price ?? null)
+          : null,
         cache_read_price: perTokenToMTok(result.cache_read_price ?? null),
         image_output_price: perTokenToMTok(result.image_output_price ?? null),
       })

@@ -11,12 +11,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
-// types.go defines user and administrator usage-response fields and
-// cleanup-task DTOs.
+// types.go defines user and administrator usage-response fields, cleanup-task
+// DTOs, and background export-task DTOs.
 // User usage responses display client model names and charged amounts
 // alongside measured token and image details. AdminUsageLog embeds that
 // response and adds outbound model observations, provider cost inputs and
-// performance observations read from the same persisted usage row.
+// performance observations read from the same persisted usage row. Export-task
+// responses expose validated half-open time bounds, explicit IANA timezone,
+// progress counters, and committed download metadata without leaking local disk keys.
 
 type (
 	// User names the account response used for loaded usage display relations.
@@ -63,8 +65,10 @@ type UsageLog struct {
 	CacheCreationTokens int `json:"cache_creation_tokens"` // cache creation token count
 	CacheReadTokens     int `json:"cache_read_tokens"`     // cache read token count
 
-	CacheCreation5mTokens int `json:"cache_creation_5m_tokens"` // five minute cache creation tokens
-	CacheCreation1hTokens int `json:"cache_creation_1h_tokens"` // one hour cache creation tokens
+	CacheCreation5mTokens  int  `json:"cache_creation_5m_tokens"`            // five minute cache creation tokens
+	CacheCreation1hTokens  int  `json:"cache_creation_1h_tokens"`            // one hour cache creation tokens
+	CacheCreation30mTokens *int `json:"cache_creation_30m_tokens,omitempty"` // reported thirty-minute writes
+	CacheCreation12hTokens *int `json:"cache_creation_12h_tokens,omitempty"` // reported twelve-hour writes
 
 	InputCost             float64 `json:"input_cost"`              // standard input cost USD
 	OutputCost            float64 `json:"output_cost"`             // standard output cost USD
@@ -145,12 +149,14 @@ type AdminUsageLog struct {
 	// UpstreamResponseModel and UpstreamModelMismatch retain raw response
 	// declaration and comparison observations. Missing historical or upstream
 	// declarations leave these pointers nil and their JSON fields omitted.
-	UpstreamResponseModel *string `json:"upstream_response_model,omitempty"` // optional upstream response model
-	UpstreamModelMismatch *bool   `json:"upstream_model_mismatch,omitempty"` // optional response model difference flag
-	PricingConfigID       *int64  `json:"pricing_config_id,omitempty"`       // optional selected pricing configuration
-	ModelMappingChain     *string `json:"model_mapping_chain,omitempty"`     // optional recorded model mapping chain
-	UpstreamRequestID     *string `json:"upstream_request_id,omitempty"`     // optional immediate upstream request identifier
-	BillingTier           *string `json:"billing_tier,omitempty"`            // optional selected price tier
+	UpstreamResponseModel *string                    `json:"upstream_response_model,omitempty"` // optional upstream response model
+	UpstreamModelMismatch *bool                      `json:"upstream_model_mismatch,omitempty"` // optional response model difference flag
+	CacheWriteAnomaly     *billing.CacheWriteAnomaly `json:"cache_write_anomaly,omitempty"`     // optional cache-write discrepancy diagnostics
+	ProtocolConversion    *usage.ProtocolConversion  `json:"protocol_conversion,omitempty"`     // optional protocol conversion diagnostics
+	PricingConfigID       *int64                     `json:"pricing_config_id,omitempty"`       // optional selected pricing configuration
+	ModelMappingChain     *string                    `json:"model_mapping_chain,omitempty"`     // optional recorded model mapping chain
+	UpstreamRequestID     *string                    `json:"upstream_request_id,omitempty"`     // optional immediate upstream request identifier
+	BillingTier           *string                    `json:"billing_tier,omitempty"`            // optional selected price tier
 
 	// ProviderRateMultiplier carries the recorded provider multiplier and
 	// remains JSON null when absent. Cost readers use one for absent historical
@@ -180,9 +186,14 @@ type UsageLogTiming struct {
 	UpstreamFinishedMs    *int64 `json:"upstream_finished_ms,omitempty"`     // milliseconds from request ingress
 	AttemptNumber         *int64 `json:"attempt_number,omitempty"`           // usage-producing exchange ordinal
 
-	// RequestContentLength records the observed body length in bytes. Missing,
-	// unsupported, or rejected numeric observations remain nil, while zero is retained.
-	RequestContentLength *int64 `json:"request_content_length,omitempty"` // bytes
+	// RequestContentLength, RequestRawBytes, RequestDecodedBytes, RequestCompressed,
+	// and UpstreamRequestBytes record wire and normalized payload sizes alongside
+	// compression state. Unrecorded observations remain nil, while zero is retained.
+	RequestContentLength *int64 `json:"request_content_length,omitempty"` // declared ingress bytes
+	RequestRawBytes      *int64 `json:"request_raw_bytes,omitempty"`      // wire ingress bytes read
+	RequestDecodedBytes  *int64 `json:"request_decoded_bytes,omitempty"`  // normalized JSON bytes
+	RequestCompressed    *int64 `json:"request_compressed,omitempty"`     // transport compression flag
+	UpstreamRequestBytes *int64 `json:"upstream_request_bytes,omitempty"` // serialized upstream request bytes
 	// TimingStream and TimingAdmitted use zero or one for known streaming and
 	// initial admission state. Their nil values preserve unknown historical metadata.
 	TimingStream   *int64 `json:"timing_stream,omitempty"`   // client streaming flag
@@ -195,6 +206,18 @@ type UsageLogTiming struct {
 	PreprocessMs       *int64 `json:"preprocess_ms,omitempty"`         // milliseconds
 	UserSlotWaitMs     *int64 `json:"user_slot_wait_ms,omitempty"`     // milliseconds
 	ProviderSlotWaitMs *int64 `json:"provider_slot_wait_ms,omitempty"` // milliseconds
+	// RequestBodyDecodeMs, IngressValidateMs, BootstrapMs, ModerationExtractMs,
+	// ModerationExternalMs, SessionMs, SchedulerSelectMs, and ProviderPrepareMs
+	// break down gateway preparation and post-slot attempt setup without altering
+	// the four-part initial admission sum; unrecorded sub-stages remain nil.
+	RequestBodyDecodeMs  *int64 `json:"request_body_decode_ms,omitempty"` // milliseconds
+	IngressValidateMs    *int64 `json:"ingress_validate_ms,omitempty"`    // milliseconds
+	BootstrapMs          *int64 `json:"bootstrap_ms,omitempty"`           // milliseconds
+	ModerationExtractMs  *int64 `json:"moderation_extract_ms,omitempty"`  // milliseconds
+	ModerationExternalMs *int64 `json:"moderation_external_ms,omitempty"` // milliseconds
+	SessionMs            *int64 `json:"session_ms,omitempty"`             // milliseconds
+	SchedulerSelectMs    *int64 `json:"scheduler_select_ms,omitempty"`    // milliseconds
+	ProviderPrepareMs    *int64 `json:"provider_prepare_ms,omitempty"`    // milliseconds
 	// RetryProviderSlotWaitMs counts later provider waits separately, leaving the
 	// four initial admission durations unchanged when another attempt queues.
 	RetryProviderSlotWaitMs *int64 `json:"retry_provider_slot_wait_ms,omitempty"` // milliseconds
@@ -240,6 +263,7 @@ type UsageCleanupFilters struct {
 	APIKeyID    *int64    `json:"api_key_id,omitempty"`   // optional key equality selector
 	ProviderID  *int64    `json:"provider_id,omitempty"`  // optional provider equality selector
 	GroupID     *int64    `json:"group_id,omitempty"`     // optional group equality selector
+	TeamID      *int64    `json:"team_id,omitempty"`      // optional team equality selector
 	Model       *string   `json:"model,omitempty"`        // optional stored model selector
 	RequestType *string   `json:"request_type,omitempty"` // optional normalized category label
 	Stream      *bool     `json:"stream,omitempty"`       // optional legacy stream selector
@@ -271,4 +295,79 @@ type UsageCleanupTask struct {
 type ProviderSummary struct {
 	ID   int64  `json:"id"`   // loaded provider identifier
 	Name string `json:"name"` // loaded provider display name
+}
+
+// UsageExportFilters carries the half-open time bounds, explicit IANA timezone,
+// locale snapshot, and optional query selectors exposed in export-task HTTP responses.
+type UsageExportFilters struct {
+	// StartTime and EndTime define the persisted half-open [StartTime, EndTime)
+	// query window matched against usage_logs.created_at.
+	StartTime       time.Time `json:"start_time"`                  // inclusive export start instant
+	EndTime         time.Time `json:"end_time"`                    // exclusive export end instant
+	Timezone        string    `json:"timezone"`                    // validated IANA timezone identifier
+	Locale          string    `json:"locale,omitempty"`            // normalized zh or en CSV locale
+	BalanceUnitName string    `json:"balance_unit_name,omitempty"` // snapshotted user charge unit label
+	// RequestSource, UserID, and ProviderID are populated only for administrator
+	// export tasks; user-scope mappers omit them so internal actor pinning is not
+	// presented as an explicit user-selected filter.
+	RequestSource      string  `json:"request_source,omitempty"`       // optional administrator source selector
+	UserID             *int64  `json:"user_id,omitempty"`              // optional administrator user selector
+	APIKeyID           *int64  `json:"api_key_id,omitempty"`           // optional API key selector
+	ProviderID         *int64  `json:"provider_id,omitempty"`          // optional administrator provider selector
+	GroupID            *int64  `json:"group_id,omitempty"`             // optional routed group selector
+	TeamID             *int64  `json:"team_id,omitempty"`              // optional team selector
+	PersonalOnly       bool    `json:"personal_only,omitempty"`        // restrict to personal non-team usage
+	RequestID          string  `json:"request_id,omitempty"`           // optional local or upstream request ID
+	Model              *string `json:"model,omitempty"`                // optional model selector
+	ModelFilterSource  string  `json:"model_filter_source,omitempty"`  // requested, upstream, or mapping model dimension
+	RequestType        *string `json:"request_type,omitempty"`         // optional normalized category label
+	Stream             *bool   `json:"stream,omitempty"`               // optional legacy stream selector
+	NativeCompactionV2 *bool   `json:"native_compaction_v2,omitempty"` // optional remote compaction v2 flag
+	BillingType        *int8   `json:"billing_type,omitempty"`         // optional funding category selector
+	BillingMode        *string `json:"billing_mode,omitempty"`         // optional pricing mode selector
+}
+
+// UsageExportTask carries persisted export status, filter snapshot, row progress,
+// and committed attachment metadata without exposing internal filesystem paths.
+type UsageExportTask struct {
+	ID           int64              `json:"id"`            // persisted export task identifier
+	Scope        string             `json:"scope"`         // user or admin authorization scope
+	Status       string             `json:"status"`        // persisted export state label
+	Filters      UsageExportFilters `json:"filters"`       // exposed export filter and locale snapshot
+	CreatedBy    int64              `json:"created_by"`    // creator user identifier
+	TotalRows    int64              `json:"total_rows"`    // initial matching row count snapshot
+	ExportedRows int64              `json:"exported_rows"` // cumulative rows written to CSV
+	// FileName and FileSizeBytes describe the committed CSV artifact once Status
+	// reaches succeeded; internal store-relative keys remain hidden from clients.
+	FileName      *string    `json:"file_name,omitempty"`     // optional committed download filename
+	FileSizeBytes int64      `json:"file_size_bytes"`         // committed CSV byte size
+	ErrorMessage  *string    `json:"error_message,omitempty"` // optional recorded failure diagnostic
+	CanceledBy    *int64     `json:"canceled_by,omitempty"`   // optional canceling actor identifier
+	CanceledAt    *time.Time `json:"canceled_at,omitempty"`   // optional cancellation recording instant
+	StartedAt     *time.Time `json:"started_at,omitempty"`    // optional latest worker claim instant
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`   // optional terminal completion instant
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`    // optional artifact expiration instant
+	CreatedAt     time.Time  `json:"created_at"`              // task creation recording instant
+	UpdatedAt     time.Time  `json:"updated_at"`              // latest task update instant
+}
+
+// UsageExportTaskPage extends the paginated task list response with scope-wide
+// active task identifiers and optional watched task records for off-page tracking.
+type UsageExportTaskPage struct {
+	Items        []UsageExportTask `json:"items"`                   // requested page of export tasks
+	Total        int64             `json:"total"`                   // total matching export tasks
+	Page         int               `json:"page"`                    // 1-based page number
+	PageSize     int               `json:"page_size"`               // requested page size
+	Pages        int               `json:"pages"`                   // total page count (at least 1)
+	ActiveCount  int64             `json:"active_count"`            // pending plus running tasks across all pages
+	ActiveIDs    []int64           `json:"active_ids"`              // all pending or running task IDs across pages
+	WatchedItems []UsageExportTask `json:"watched_items,omitempty"` // latest records for requested off-page watch_ids
+}
+
+// UsageExportDownloadTicket carries a short-lived signed download token and its
+// streaming browser URL.
+type UsageExportDownloadTicket struct {
+	Ticket      string    `json:"ticket"`       // short-lived signed download token
+	DownloadURL string    `json:"download_url"` // relative streaming download path
+	ExpiresAt   time.Time `json:"expires_at"`   // UTC ticket expiration instant
 }

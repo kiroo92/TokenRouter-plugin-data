@@ -432,14 +432,14 @@ func TestAPIContracts(t *testing.T) {
 			}`,
 		},
 		{
-			name: "POST /api/v1/keys",
+			name: "POST /api/v1/keys with Ultrafast policy",
 			setup: func(t *testing.T, deps *contractDeps) {
 				t.Helper()
 				deps.groupRepo.SetActive([]routing.Group{{ID: 10, Status: "active"}})
 			},
 			method: http.MethodPost,
 			path:   "/api/v1/keys",
-			body:   `{"name":"Key One","custom_key":"sk_custom_1234567890","group_id":10}`,
+			body:   `{"name":"Key One","custom_key":"sk_custom_1234567890","group_id":10,"fast_mode_policy":"force_ultrafast"}`,
 			headers: map[string]string{
 				"Content-Type": "application/json",
 			},
@@ -459,7 +459,8 @@ func TestAPIContracts(t *testing.T) {
 					"is_composite": false,
 					"composite_groups": [],
 					"status": "active",
-					"fast_mode_policy": "follow_request",
+					"fast_mode_policy": "force_ultrafast",
+					"force_claude_1h_cache": false,
 					"billing_mode": "auto",
 					"preferred_subscription_id": null,
 					"model_mapping": {},
@@ -549,6 +550,7 @@ func TestAPIContracts(t *testing.T) {
 							"composite_groups": [],
 							"status": "active",
 							"fast_mode_policy": "follow_request",
+							"force_claude_1h_cache": false,
 							"billing_mode": "auto",
 							"preferred_subscription_id": null,
 							"model_mapping": {},
@@ -1051,7 +1053,7 @@ func TestAPIContracts(t *testing.T) {
 							"output_tokens": 20,
 							"cache_creation_tokens": 1,
 							"cache_read_tokens": 2,
-							"cache_creation_5m_tokens": 0,
+							"cache_creation_5m_tokens": 1,
 							"cache_creation_1h_tokens": 0,
 							"input_cost": 0,
 							"output_cost": 0,
@@ -1367,8 +1369,6 @@ func TestAPIContracts(t *testing.T) {
 					"enable_claude_oauth_system_prompt_injection": true,
 					"claude_oauth_system_prompt": "",
 					"claude_oauth_system_prompt_blocks": "",
-					"enable_anthropic_cache_ttl_1h_injection": false,
-					"rewrite_message_cache_control": false,
 					"enable_client_dateline_normalization": true,
 					"antigravity_user_agent_version": "",
 					"openai_codex_user_agent": "",
@@ -1379,6 +1379,7 @@ func TestAPIContracts(t *testing.T) {
 					"payment_visible_method_wxpay_source": "official_wxpay",
 							"payment_visible_method_alipay_enabled": true,
 							"payment_visible_method_wxpay_enabled": false,
+							"advanced_scheduler_priority_mode":           "",
 							"advanced_scheduler_sticky_weighted_enabled": false,
 							"advanced_scheduler_subscription_priority_enabled": false,
 							"advanced_scheduler_ewma_error_rate_alpha": "",
@@ -1416,9 +1417,6 @@ func TestAPIContracts(t *testing.T) {
 								"default_threshold_7d": 0
 							},
 								"openai_allow_claude_code_codex_plugin": false,
-								"openai_fast_policy_settings": {
-									"rules": []
-								},
 								"ttft_mode": "first_output",
 								"responses_ws": {},
 								"responses_ws_effective": {
@@ -1486,6 +1484,8 @@ func TestAPIContracts(t *testing.T) {
 					"payment_recharge_bonus_mode": "",
 					"payment_recharge_bonus_notice": "",
 					"payment_recharge_bonus_ends_at": "",
+					"payment_base_currency": "CNY",
+					"payment_exchange_rates": {},
 					"payment_subscription_usd_to_cny_rate": 0,
 					"payment_recharge_fee_rate": 0,
 					"payment_method_fees": {},
@@ -1510,6 +1510,10 @@ func TestAPIContracts(t *testing.T) {
 					"bstats_log_errors": true,
 					"bstats_log_sent_data": true,
 					"bstats_log_response_status_text": true,
+					"chat_cost_guard_enabled": true,
+					"chat_cost_guard_max_request_cost": 0,
+					"chat_cost_guard_overdraft_tolerance": 10,
+					"chat_cost_guard_estimate_multiplier": 1,
 					"team_enabled": true,
 					"risk_control_enabled": false,
 					"balance_unit_name": "USD",
@@ -1749,8 +1753,6 @@ func TestAPIContracts(t *testing.T) {
 					"enable_claude_oauth_system_prompt_injection": true,
 					"claude_oauth_system_prompt": "",
 					"claude_oauth_system_prompt_blocks": "",
-					"enable_anthropic_cache_ttl_1h_injection": false,
-					"rewrite_message_cache_control": false,
 					"enable_client_dateline_normalization": true,
 					"antigravity_user_agent_version": "",
 					"openai_codex_user_agent": "",
@@ -1759,6 +1761,7 @@ func TestAPIContracts(t *testing.T) {
 					"payment_visible_method_wxpay_source": "",
 							"payment_visible_method_alipay_enabled": false,
 							"payment_visible_method_wxpay_enabled": false,
+							"advanced_scheduler_priority_mode":           "",
 							"advanced_scheduler_sticky_weighted_enabled": false,
 							"advanced_scheduler_subscription_priority_enabled": false,
 							"advanced_scheduler_ewma_error_rate_alpha": "",
@@ -1796,9 +1799,6 @@ func TestAPIContracts(t *testing.T) {
 								"default_threshold_7d": 0
 							},
 								"openai_allow_claude_code_codex_plugin": false,
-								"openai_fast_policy_settings": {
-									"rules": []
-								},
 								"ttft_mode": "first_output",
 								"responses_ws": {},
 								"responses_ws_effective": {
@@ -1863,6 +1863,8 @@ func TestAPIContracts(t *testing.T) {
 					"payment_recharge_bonus_mode": "",
 					"payment_recharge_bonus_notice": "",
 					"payment_recharge_bonus_ends_at": "",
+					"payment_base_currency": "CNY",
+					"payment_exchange_rates": {},
 					"payment_subscription_usd_to_cny_rate": 0,
 					"payment_recharge_fee_rate": 0,
 					"payment_method_fees": {},
@@ -1886,6 +1888,10 @@ func TestAPIContracts(t *testing.T) {
 					"bstats_log_errors": false,
 					"bstats_log_sent_data": false,
 					"bstats_log_response_status_text": false,
+					"chat_cost_guard_enabled": true,
+					"chat_cost_guard_max_request_cost": 0,
+					"chat_cost_guard_overdraft_tolerance": 10,
+					"chat_cost_guard_estimate_multiplier": 1,
 					"team_enabled": true,
 					"risk_control_enabled": false,
 					"balance_unit_name": "USD",
@@ -3581,12 +3587,6 @@ func (r *stubApiKeyRepo) ListKeysByGroupID(ctx context.Context, groupID int64) (
 	return nil, errors.New("not implemented")
 }
 
-// IncrementQuotaUsed rejects key quota writes with the fixture's
-// unimplemented-operation error.
-func (r *stubApiKeyRepo) IncrementQuotaUsed(ctx context.Context, id int64, amount float64) (float64, error) {
-	return 0, errors.New("not implemented")
-}
-
 // UpdateLastUsed records usedAt as LastUsedAt and UpdatedAt for an existing ID,
 // then republishes an outer key copy in its current lookup views. Missing IDs
 // return ErrAPIKeyNotFound; nested key references remain shared and callers
@@ -3606,25 +3606,6 @@ func (r *stubApiKeyRepo) UpdateLastUsed(ctx context.Context, id int64, usedAt ti
 	r.byID[id] = &clone
 	r.byKey[clone.Key] = &clone
 	return nil
-}
-
-// IncrementRateLimitUsage accepts spending updates and leaves seeded key
-// counters unchanged.
-func (r *stubApiKeyRepo) IncrementRateLimitUsage(ctx context.Context, id int64, cost float64) error {
-	return nil
-}
-
-// ResetRateLimitWindows accepts window resets and leaves seeded key counters
-// unchanged.
-func (r *stubApiKeyRepo) ResetRateLimitWindows(ctx context.Context, id int64) error {
-	return nil
-}
-
-// GetRateLimitData reports successful absence of repository rate observations
-// for every key ID. This response fixture stores no separate rate data, so
-// callers receive nil rather than synthesized counters.
-func (r *stubApiKeyRepo) GetRateLimitData(ctx context.Context, id int64) (*apikey.APIKeyRateLimitData, error) {
-	return nil, nil
 }
 
 // newStubUsageLogRepo initializes an empty user-indexed usage map for one
@@ -4046,6 +4027,48 @@ func (r *stubUsageLogRepo) GetStatsWithFilters(ctx context.Context, filters usag
 // unimplemented-operation error.
 func (r *stubUsageLogRepo) GetAllGroupUsageSummary(ctx context.Context, todayStart time.Time) ([]usagecore.GroupUsageSummary, error) {
 	return nil, errors.New("not implemented")
+}
+
+// GetDashboardStatsWithRange rejects range dashboard aggregation with the
+// fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetDashboardStatsWithRange(ctx context.Context, start, end time.Time) (*usagecore.DashboardStats, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetDashboardPublicStats rejects public dashboard aggregation with the
+// fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetDashboardPublicStats(ctx context.Context, start, end time.Time, useAggregates bool) (*usagecore.DashboardPublicStats, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetUsageTrendWithUsageFilters rejects unified trend aggregation with the
+// fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters usagecore.UsageLogFilters) ([]usagecore.TrendDataPoint, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetModelStatsWithFiltersBySource rejects source-aware model aggregation with
+// the fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetModelStatsWithFiltersBySource(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8, source string) ([]usagecore.ModelStat, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetModelStatsWithUsageFiltersBySource rejects unified model aggregation with
+// the fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetModelStatsWithUsageFiltersBySource(ctx context.Context, startTime, endTime time.Time, filters usagecore.UsageLogFilters, source string) ([]usagecore.ModelStat, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetGroupStatsWithUsageFilters rejects unified group aggregation with the
+// fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetGroupStatsWithUsageFilters(ctx context.Context, startTime, endTime time.Time, filters usagecore.UsageLogFilters) ([]usagecore.GroupStat, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetUserStatsWithFilters delegates user summary totals to GetStatsWithFilters
+// for the contract fixture's usage-statistics endpoint.
+func (r *stubUsageLogRepo) GetUserStatsWithFilters(ctx context.Context, filters usagecore.UsageLogFilters) (*usagecore.UsageStats, error) {
+	return r.GetStatsWithFilters(ctx, filters)
 }
 
 // newStubSettingRepo constructs one serial raw-settings fixture with an

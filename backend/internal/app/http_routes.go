@@ -90,29 +90,28 @@ func provideAuthRouteMount(eModelMarketplace *routinghttp.MarketplaceHandler,
 	ePublicSettings *sitehttp.PublicHandler,
 	eNotification *notificationhttp.Handler,
 	ePasskey *identityhttp.PasskeyHandler,
-	eAuth *identityHTTP,
+	eAuth *identityhttp.AuthenticationHandler,
+	eWeChatPayment *paymenthttp.WeChatPaymentHandler,
 ) authRouteMount {
 	return func(v1 *gin.RouterGroup, security httpRouteSecurity) {
 		guards := identityhttp.AuthRouteMiddleware{JWT: security.JWT, Audit: security.Audit, BackendAuth: security.BackendAuth, BackendUser: security.BackendUser, Panel: security.Panel.Global(), Limit: func(key string, n int, window time.Duration) gin.HandlerFunc {
 			return security.AuthLimiter.LimitWithOptions(key, n, window, servermiddleware.RateLimitOptions{FailureMode: servermiddleware.RateLimitFailClose})
 		}}
-		identityhttp.RegisterAuthenticationRoutes(v1, eAuth, ePasskey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, eAuth) })
+		identityhttp.RegisterAuthenticationRoutes(v1, eAuth, ePasskey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, eWeChatPayment) })
 		public := v1.Group("/settings")
 		public.Use(security.Panel.PublicIP())
 		sitehttp.RegisterPublicSettingsRoutes(public, ePublicSettings)
 		notificationhttp.RegisterUnsubscribeRoute(public, eNotification)
-		routinghttp.RegisterPublicMarketplaceRoutes(v1, eModelMarketplace)
+		routinghttp.RegisterPublicMarketplaceRoutes(v1, eModelMarketplace, security.Panel.PublicIP())
 		identityhttp.RegisterSessionRoutes(v1, eAuth, guards)
 	}
 }
 
 // provideGatewayRouteMount returns gateway registration with the assembled
-// protocol handlers and middleware. Responses WS, usage, and Qoder Chat method
+// protocol handlers and middleware. Responses WS and public usage method
 // callbacks are captured, and batch-image routes are added through the gateway
 // registrar callback.
 func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
-	eQoderCompatibleHTTP *gatewayhttp.QoderCompatibleHandler,
-	eCompatibleTextHTTP *gatewayhttp.CompatibleTextHandler,
 	eGeminiNativeHTTP *gatewayhttp.GeminiNativeHandler,
 	eOpenAITextHTTP *gatewayhttp.OpenAITextHandler,
 	eOpenAITokensHTTP *gatewayhttp.OpenAITokensHandler,
@@ -124,12 +123,11 @@ func provideGatewayRouteMount(eCountTokensHTTP *gatewayhttp.CountTokensHandler,
 	eLiveHTTP *gatewayhttp.LiveHandler,
 	eSearchHTTP *gatewayhttp.SearchHandler,
 	ePublicUsage *usagehttp.PublicUsageHandler,
-	eQoderChat *gatewayhttp.QoderChatHandler,
 	batch *batchhttp.BatchImageHandler,
 	options gatewayhttp.RouteMiddleware,
 ) gatewayRouteMount {
 	return func(r *gin.Engine) {
-		gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: eCountTokensHTTP, QoderCompatible: eQoderCompatibleHTTP, CompatibleText: eCompatibleTextHTTP, GeminiNative: eGeminiNativeHTTP, OpenAIText: eOpenAITextHTTP, OpenAITokens: eOpenAITokensHTTP, ResponsesWS: eResponsesWSHTTP.ResponsesWebSocket, Models: eModelsHTTP, Messages: eMessagesHTTP, Media: eMediaHTTP, Auxiliary: eAuxiliaryHTTP, Live: eLiveHTTP, Search: eSearchHTTP, PublicUsage: ePublicUsage.Usage, QoderChat: eQoderChat.ChatCompletions}, options, func(group *gin.RouterGroup) { batchhttp.RegisterGatewayRoutes(group, batch) })
+		gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: eCountTokensHTTP, GeminiNative: eGeminiNativeHTTP, OpenAIText: eOpenAITextHTTP, OpenAITokens: eOpenAITokensHTTP, ResponsesWS: eResponsesWSHTTP.ResponsesWebSocket, Models: eModelsHTTP, Messages: eMessagesHTTP, Media: eMediaHTTP, Auxiliary: eAuxiliaryHTTP, Live: eLiveHTTP, Search: eSearchHTTP, PublicUsage: ePublicUsage.Usage}, options, func(group *gin.RouterGroup) { batchhttp.RegisterGatewayRoutes(group, batch) })
 	}
 }
 
@@ -144,9 +142,9 @@ func providePaymentRouteMount(user *paymenthttp.PaymentHandler, webhook *payment
 }
 
 // provideUserRouteMount mounts user resources after JWT, backend-mode, panel,
-// and audit middleware. Team routes receive step-up protection, and usage plus
-// creative registrars receive the heavy-query limiter in addition to those
-// group guards.
+// and audit middleware. Team routes receive step-up protection, usage plus
+// creative registrars receive the heavy-query limiter, and signed usage-export
+// downloads mount on /api/v1 under the public-IP limiter.
 func provideUserRouteMount(
 	eModelMarketplace *routinghttp.MarketplaceHandler,
 	eChannelMonitor *opshttp.ChannelMonitorV2Handler,
@@ -176,6 +174,7 @@ func provideUserRouteMount(
 		routinghttp.RegisterUserMarketplaceRoutes(authenticated, eModelMarketplace)
 		teamhttp.RegisterUserRoutes(authenticated, eTeam, security.StepUp)
 		usagehttp.RegisterUserRoutes(authenticated, eUsage, security.Panel.Heavy())
+		usagehttp.RegisterPublicExportDownloadRoutes(v1, eUsage, security.Panel.PublicIP())
 		creativehttp.RegisterUserRoutes(authenticated, eCreative, security.Panel.Heavy())
 		sitehttp.RegisterUserRoutes(authenticated, eAnnouncement)
 		opshttp.RegisterChannelMonitorUserRoutes(authenticated, eChannelMonitor)

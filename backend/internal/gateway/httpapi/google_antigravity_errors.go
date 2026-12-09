@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
@@ -43,16 +44,14 @@ type AntigravityOutput struct {
 }
 
 // ClaudeError marks final presentation committed and writes an Anthropic error
-// envelope. It returns the supplied message as an error so request
+// envelope, or an Anthropic SSE error frame when event-stream framing is
+// already committed. It returns the supplied message as an error so request
 // orchestration can still report failure after synchronous client output.
 func (s *AntigravityOutput) ClaudeError(status int, errType, message string) error {
 	c := s.Context
 
 	MarkResponseCommitted(c)
-	c.JSON(status, gin.H{
-		"type":  "error",
-		"error": gin.H{"type": errType, "message": message},
-	})
+	WriteAnthropicStreamError(c, status, errType, "", message, CommittedSSE(c), MarkOpsStreamError)
 	return fmt.Errorf("%s", message)
 }
 
@@ -64,33 +63,43 @@ func (s *AntigravityOutput) ClaudeError(status int, errType, message string) err
 // A matching response rule determines status, type and message. Otherwise HTTP
 // status selects platform defaults; bad requests use Antigravity's safe
 // passthrough selector, while authentication, permission and other failures
-// use their respective messages. The returned error keeps the upstream status
-// and sanitized diagnostic message after presentation for the request owner.
+// use their respective messages. Committed event streams emit a terminal
+// Anthropic SSE error frame instead of JSON, and the returned error keeps the
+// upstream status and sanitized diagnostic message for the request owner.
 func (s *AntigravityOutput) MappedClaudeError(provider *gatewayprovider.ExecutionProvider, upstreamStatus int, upstreamRequestID string, body []byte) error {
 	c := s.Context
 
 	MarkResponseCommitted(c)
+	statusCode, errType, errMsg, retErr := s.resolveMappedClaudeError(provider, upstreamStatus, upstreamRequestID, body)
+	WriteAnthropicStreamError(c, statusCode, errType, "", errMsg, CommittedSSE(c), MarkOpsStreamError)
+	return retErr
+}
+
+// resolveMappedClaudeError records sanitized Antigravity Ops diagnostics and
+// optional error-body logs, evaluates administrator passthrough rules, and
+// resolves client status, type, message, and diagnostic error without writing
+// HTTP output. Callers supply the active provider and response metadata.
+func (s *AntigravityOutput) resolveMappedClaudeError(
+	provider *gatewayprovider.ExecutionProvider,
+	upstreamStatus int,
+	upstreamRequestID string,
+	body []byte,
+) (int, string, string, error) {
+	c := s.Context
 	upstreamMsg := strings.TrimSpace(upstream.ExtractErrorMessage(body))
 	upstreamMsg = logredact.SanitizeUpstreamQueries(upstreamMsg)
 	logBody, maxBytes := s.Options.LogConfig()
 	upstreamDetail := s.Options.ErrorDetail(body)
 	SetOpsUpstreamError(c, upstreamStatus, upstreamMsg, upstreamDetail)
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
-		Platform: provider.Record.Platform,
-
-		ProviderID: provider.Record.ID,
-
-		ProviderName: provider.Record.Name,
-
+		Platform:           provider.Record.Platform,
+		ProviderID:         provider.Record.ID,
+		ProviderName:       provider.Record.Name,
 		UpstreamStatusCode: upstreamStatus,
-
-		UpstreamRequestID: upstreamRequestID,
-
-		Kind: "http_error",
-
-		Message: upstreamMsg,
-
-		Detail: upstreamDetail,
+		UpstreamRequestID:  upstreamRequestID,
+		Kind:               "http_error",
+		Message:            upstreamMsg,
+		Detail:             upstreamDetail,
 	})
 
 	// Enabled diagnostic logging keeps the bounded upstream body separate from
@@ -99,18 +108,18 @@ func (s *AntigravityOutput) MappedClaudeError(provider *gatewayprovider.Executio
 		logging.LegacyPrintf("service.antigravity_gateway", "[antigravity-Forward] upstream_error status=%d body=%s", upstreamStatus, logredact.TruncateLine(body, maxBytes))
 	}
 
+	var retErr error
+	if upstreamMsg == "" {
+		retErr = fmt.Errorf("upstream error: %d", upstreamStatus)
+	} else {
+		retErr = fmt.Errorf("upstream error: %d message=%s", upstreamStatus, upstreamMsg)
+	}
+
 	if ptStatus, ptErrType, ptErrMsg, matched := ApplyErrorPassthroughRule(
 		c, provider.Record.Platform, upstreamStatus, body,
 		0, "", "",
 	); matched {
-		c.JSON(ptStatus, gin.H{
-			"type":  "error",
-			"error": gin.H{"type": ptErrType, "message": ptErrMsg},
-		})
-		if upstreamMsg == "" {
-			return fmt.Errorf("upstream error: %d", upstreamStatus)
-		}
-		return fmt.Errorf("upstream error: %d message=%s", upstreamStatus, upstreamMsg)
+		return ptStatus, ptErrType, ptErrMsg, retErr
 	}
 
 	var statusCode int
@@ -143,14 +152,7 @@ func (s *AntigravityOutput) MappedClaudeError(provider *gatewayprovider.Executio
 		errMsg = "Upstream request failed"
 	}
 
-	c.JSON(statusCode, gin.H{
-		"type":  "error",
-		"error": gin.H{"type": errType, "message": errMsg},
-	})
-	if upstreamMsg == "" {
-		return fmt.Errorf("upstream error: %d", upstreamStatus)
-	}
-	return fmt.Errorf("upstream error: %d message=%s", upstreamStatus, upstreamMsg)
+	return statusCode, errType, errMsg, retErr
 }
 
 // GoogleError commits and writes Antigravity's native Google error envelope.
@@ -186,8 +188,10 @@ func (s *AntigravityOutput) GoogleError(status int, message string) error {
 }
 
 // AntigravityCompatError commits and writes an OpenAI-compatible error with
-// nil param and code fields. The returned ordinary error contains the message,
-// so final presentation and execution failure remain visible independently.
+// nil param and code fields, or emits a terminal SSE error when event-stream
+// framing is already committed. The returned ordinary error contains the
+// message, so final presentation and execution failure remain visible
+// independently.
 func (s *AntigravityOutput) AntigravityCompatError(
 	status int,
 	errType string,
@@ -196,6 +200,10 @@ func (s *AntigravityOutput) AntigravityCompatError(
 	c := s.Context
 
 	MarkResponseCommitted(c)
+	if CommittedSSE(c) {
+		DefaultOpenAIErrorOutput().StreamError(c, status, errType, message, true)
+		return errors.New(message)
+	}
 	c.JSON(status, gin.H{
 		"error": gin.H{
 			"message": message,
@@ -209,8 +217,9 @@ func (s *AntigravityOutput) AntigravityCompatError(
 
 // MappedAntigravityCompatError records the sanitized Google-platform message
 // and provider identity before compatible error output. It applies MapStatus
-// and Antigravity's safe passthrough selector, marks the response committed
-// and returns the diagnostic failure.
+// and Antigravity's safe passthrough selector, marks the response committed,
+// emits SSE when event-stream framing is already committed, and returns the
+// diagnostic failure.
 func (s *AntigravityOutput) MappedAntigravityCompatError(
 	provider *gatewayprovider.ExecutionProvider,
 	upstreamStatus int,
@@ -220,35 +229,71 @@ func (s *AntigravityOutput) MappedAntigravityCompatError(
 	c := s.Context
 
 	MarkResponseCommitted(c)
+	mappedStatus, errType, clientMessage, retErr := s.resolveMappedCompatError(provider, upstreamStatus, upstreamRequestID, body)
+	if CommittedSSE(c) {
+		DefaultOpenAIErrorOutput().StreamError(c, mappedStatus, errType, clientMessage, true)
+		return retErr
+	}
+	c.JSON(mappedStatus, gin.H{
+		"error": gin.H{
+			"message": clientMessage,
+			"type":    errType,
+			"param":   nil,
+			"code":    nil,
+		},
+	})
+	return retErr
+}
+
+// resolveMappedCompatError records sanitized Google-platform diagnostics on
+// s.Context and resolves the OpenAI-compatible HTTP status, error type, safe
+// client message, and returned diagnostic error without writing HTTP output.
+// Callers supply the active provider and upstream response metadata.
+func (s *AntigravityOutput) resolveMappedCompatError(
+	provider *gatewayprovider.ExecutionProvider,
+	upstreamStatus int,
+	upstreamRequestID string,
+	body []byte,
+) (int, string, string, error) {
+	c := s.Context
 	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(google.ExtractPlatformMessage(body)))
 	SetOpsUpstreamError(c, upstreamStatus, message, s.Options.ErrorDetail(body))
 	AppendOpsUpstreamError(c, ops.OpsUpstreamErrorEvent{
-		Platform: provider.Record.Platform,
-
-		ProviderID: provider.Record.ID,
-
-		ProviderName: provider.Record.Name,
-
+		Platform:           provider.Record.Platform,
+		ProviderID:         provider.Record.ID,
+		ProviderName:       provider.Record.Name,
 		UpstreamStatusCode: upstreamStatus,
-
-		UpstreamRequestID: upstreamRequestID,
-
-		Kind: "http_error",
-
-		Message: message,
+		UpstreamRequestID:  upstreamRequestID,
+		Kind:               "http_error",
+		Message:            message,
 	})
-	c.JSON(protocolforward.MapStatus(upstreamStatus), gin.H{
-		"error": gin.H{
-			"message": antigravity.GetPassthroughOrDefault(message, "Upstream request failed"),
+	mappedStatus := protocolforward.MapStatus(upstreamStatus)
+	clientMessage := antigravity.GetPassthroughOrDefault(message, "Upstream request failed")
+	return mappedStatus, "upstream_error", clientMessage, fmt.Errorf("upstream error: %d %s", upstreamStatus, message)
+}
 
-			"type": "upstream_error",
-
-			"param": nil,
-
-			"code": nil,
-		},
-	})
-	return fmt.Errorf("upstream error: %d %s", upstreamStatus, message)
+// MapAntigravityFailure records Antigravity upstream diagnostics and optional
+// error-body logs once on s.Context, evaluates administrator passthrough rules
+// on Messages routes, and resolves client status, type, code, message, and
+// diagnostic error without writing HTTP output. Callers deliver the resolved
+// fields through WriteLocalTerminalError or uncommitted JSON writers.
+func (s *AntigravityOutput) MapAntigravityFailure(
+	provider *gatewayprovider.ExecutionProvider,
+	source protocol.ProtocolID,
+	upstreamStatus int,
+	upstreamRequestID string,
+	body []byte,
+) (int, string, string, string, error) {
+	if source == protocol.ProtocolAnthropicMessages {
+		st, tp, msg, retErr := s.resolveMappedClaudeError(provider, upstreamStatus, upstreamRequestID, body)
+		return st, tp, "", msg, retErr
+	}
+	st, tp, msg, retErr := s.resolveMappedCompatError(provider, upstreamStatus, upstreamRequestID, body)
+	code := ""
+	if source == protocol.ProtocolOpenAIResponses {
+		code = tp
+	}
+	return st, tp, code, msg, retErr
 }
 
 // MapAntigravityCollectionError maps a nonnil collected-stream failure to

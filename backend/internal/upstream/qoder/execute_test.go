@@ -109,7 +109,8 @@ func (s *modelTestSink) Emit(e upstream.OutputEvent) error { _, err := s.Write(e
 func TestQoderDoesNotReportSynthesizedModel(t *testing.T) {
 	for _, wire := range []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolAnthropicMessages} {
 		for _, stream := range []bool{false, true} {
-			t.Run(string(wire)+map[bool]string{false: "/json", true: "/stream"}[stream], func(t *testing.T) {
+			mode := map[bool]string{false: "/json", true: "/stream"}[stream]
+			t.Run(string(wire)+mode, func(t *testing.T) {
 				executor := NewExecutor(ExecuteOptions{})
 				target := &Target{ProviderID: 1, Session: func(context.Context) (*SessionContext, error) { return &SessionContext{}, nil }, Client: func() (StreamClient, error) { return modelTestClient{}, nil }}
 				sink := &modelTestSink{}
@@ -118,6 +119,31 @@ func TestQoderDoesNotReportSynthesizedModel(t *testing.T) {
 				require.Contains(t, sink.String(), "client-alias")
 				require.Empty(t, result.UpstreamResponseModel)
 			})
+		}
+	}
+}
+
+// TestStatelessResponsesRequests rejects storage and continuation before dispatch.
+// Both output modes accept omitted storage and explicit false for independent
+// requests whose complete conversation is present in the submitted input.
+func TestStatelessResponsesRequests(t *testing.T) {
+	executor := NewExecutor(ExecuteOptions{})
+	for _, stream := range []bool{true, false} {
+		target := &Target{ProviderID: 1, Session: func(context.Context) (*SessionContext, error) { return &SessionContext{}, nil }, Client: func() (StreamClient, error) { return modelTestClient{}, nil }}
+		for _, field := range []string{"", `,"store":false`, `,"store":true`, `,"previous_response_id":"resp_test"`, `,"conversation":"conv_test"`} {
+			body := []byte(`{"model":"auto","input":"hello"` + field + "}")
+			sink := &modelTestSink{}
+			result, err := executor.Execute(t.Context(), upstream.AttemptInput{Protocol: protocol.ProtocolOpenAIResponses, Target: target, Body: body, Stream: stream}, sink)
+			if field == "" || field == `,"store":false` {
+				require.NoError(t, err)
+				require.NotEmpty(t, result.RequestID)
+				require.Contains(t, sink.String(), `"store":false`)
+				require.Empty(t, executor.conversations.Items)
+			} else {
+				var invalid *RequestError
+				require.ErrorAs(t, err, &invalid)
+				require.False(t, result.Served)
+			}
 		}
 	}
 }

@@ -1,6 +1,6 @@
 # 模型目录与官方补充
 
-默认价格与展示属性来自 models.dev 的 `https://models.dev/catalog.json?type=all`。`catalog.json.gz` 保存经过校验的离线快照，`model_supplements.json` 按型号保存价格、展示属性及其官方来源；两者通过 `go:embed` 编入二进制。启动时加载磁盘缓存或离线目录，后台使用 ETag 同步，完整验证成功后才一起发布价格、操作价格和属性。更新失败保留最近有效版本。
+默认价格与展示属性来自 models.dev 的 `https://models.dev/experimental/v2.0/api.json`。`catalog.json.gz` 保存经过校验的 v2 离线快照，`model_supplements.json` 按型号保存价格、展示属性及其官方来源；两者通过 `go:embed` 编入二进制。启动时加载磁盘缓存或离线目录，后台使用 ETag 同步，完整验证成功后才一起发布价格、操作价格和属性。更新失败保留最近有效版本。
 
 目录解析保留公共模型资料、识别出的原厂记录和运行时需要的服务记录。`origins.go` 将区域、套餐和独立品牌入口映射到模型作者，识别范围独立于当前网关支持的平台。原厂归属优先读取 `canonical_model_id`，缺失时查公共资料，再按原厂专用入口或混合目录中的自研家族、命名空间识别。未接入的视频、语音、图片等型号也会保留；厂商归属和依据见[原厂归属](../../../docs/interfaces/model_catalog_and_marketplace.md#model_catalog_origins)。
 
@@ -31,9 +31,9 @@ Jev 的三个官方请求型号在同一条目里声明价格和属性。models.
 
 价格统一使用美元。旧 token 字段单位为美元/token；`image_prices` 的 1K/2K/4K 键为美元/张，`video_prices` 的 480p/720p/1080p 键为美元/秒。不同单位不能替代；缺失尺寸不按固定倍率补价。旧 `output_cost_per_image` 表示不分尺寸的单张价，仍可读取。
 
-`fast_multiplier`、`flex_multiplier`、`max_reasoning_effort_multiplier` 描述明确倍率；`cache_write_multiplier` 和 `cache_write_1h_multiplier` 仅在对应缓存单价缺失时由输入价派生，显式零价优先。`time_pricing` 使用现有价格配置的时区、每日时段和倍率结构。未声明规则时不根据型号产生加价或折扣。
+`fast_multiplier`、`ultrafast_multiplier`、`max_reasoning_effort_multiplier` 描述明确倍率；`cache_write_multiplier` 和 `cache_write_1h_multiplier` 仅在对应缓存单价缺失时由输入价派生，显式零价优先。`time_pricing` 使用现有价格配置的时区、每日时段和倍率结构。未声明规则时不根据型号产生加价或折扣。
 
-`_billing_defaults` 是操作价格保留节点，不是模型。可用字段为 `web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`。单位分别是美元/次、美元/千次、美元/分钟、美元/百万字符、美元/小时。管理员价格配置优先；`sources` 逐字段记录依据，`verified_at` 记录核验日期。
+`_billing_defaults` 是操作价格保留节点，不是模型。可用字段为 `web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`、`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`、`deepseek_ocr_price_per_1k_pages`、`deepseek_tts_price_per_10k_chars`、`deepseek_asr_price_per_hour`。单位分别是美元/次、美元/千次、美元/分钟、美元/百万字符、美元/小时、美元/千次、美元/千次、美元/千页、美元/万字符、美元/小时。管理员价格配置优先；`sources` 逐字段记录依据，`verified_at` 记录核验日期。
 
 当前分发数据保留 OpenAI Web Search、xAI TTS 和 REST STT 的操作价。统一搜索次数无法表达 X Search 按帖子和档案的收费方式，通用实时音频时长也不足以覆盖不同语音型号，因此这两类操作不提供统一默认金额。部署者可以明确配置自己的售价。
 

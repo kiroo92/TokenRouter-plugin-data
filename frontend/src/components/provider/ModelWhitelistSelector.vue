@@ -5,7 +5,7 @@
       <div
         data-icon-trigger
         @click="toggleDropdown"
-        class="cursor-pointer rounded-control border border-gray-300 bg-white px-3 py-2 dark:border-dark-500 dark:bg-dark-700"
+        class="cursor-pointer rounded-control border border-gray-300 bg-surface px-3 py-2 dark:border-dark-500"
       >
         <TransitionGroup
           name="motion-list"
@@ -17,7 +17,7 @@
           <span
             v-for="model in modelValue"
             :key="model"
-            class="inline-flex items-center justify-between gap-1 rounded-compact bg-gray-100 px-2 py-1 text-xs text-gray-700 dark:bg-dark-600 dark:text-gray-300"
+            class="inline-flex items-center justify-between gap-1 rounded-compact bg-surface-subtle px-2 py-1 text-xs text-gray-700 dark:text-gray-300"
           >
             <span class="flex items-center gap-1 truncate">
               <ModelIcon :model="model" size="14px" />
@@ -26,7 +26,7 @@
             <button
               type="button"
               @click.stop="removeModel(model)"
-              class="shrink-0 rounded-full hover:bg-gray-200 dark:hover:bg-dark-700"
+              class="shrink-0 rounded-full hover:bg-surface-strong"
             >
               <Icon name="x" size="xs" class="h-3.5 w-3.5" :stroke-width="2" />
             </button>
@@ -51,11 +51,9 @@
         <div
           v-if="showDropdown"
           :inert="!showDropdown || undefined"
-          class="dropdown left-0 right-0 top-full z-50 mt-1 py-0"
+          class="dropdown left-0 right-0 top-full z-50 mt-1 p-0"
         >
-          <div
-            class="sticky top-0 border-b border-gray-200 bg-white p-2 dark:border-dark-600 dark:bg-dark-900"
-          >
+          <div class="sticky top-0 border-b border-gray-200 bg-surface p-2 dark:border-dark-600">
             <input
               v-model="searchQuery"
               type="text"
@@ -64,17 +62,17 @@
               @click.stop
             />
           </div>
-          <div class="max-h-52 overflow-auto">
+          <div class="max-h-52 overflow-auto p-1.5">
             <div
               v-for="model in filteredModels"
               :key="model.value"
               data-testid="model-option"
-              class="group flex items-center hover:bg-gray-100 dark:hover:bg-dark-800"
+              class="group flex items-center rounded-compact transition-colors hover:bg-surface-hover"
             >
               <button
                 type="button"
                 data-testid="select-model"
-                class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm"
+                class="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-sm"
                 @click="toggleModel(model.value)"
               >
                 <span
@@ -99,7 +97,7 @@
               <button
                 type="button"
                 data-testid="copy-model-id"
-                class="mr-2 shrink-0 rounded-compact p-1.5 text-gray-400 opacity-70 transition-colors hover:bg-gray-200 hover:text-primary-600 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 group-hover:opacity-100 dark:text-gray-500 dark:hover:bg-dark-700 dark:hover:text-primary-400 dark:focus-visible:ring-primary-500"
+                class="mr-1.5 shrink-0 rounded-compact p-1.5 text-gray-400 opacity-70 transition-colors hover:bg-surface-strong hover:text-gray-900 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 group-hover:opacity-100 dark:text-gray-500 dark:hover:text-white dark:focus-visible:ring-primary-500"
                 :title="`${t('common.copy')} ${model.value}`"
                 :aria-label="`${t('common.copy')} ${model.value}`"
                 @click="copyModelId(model.value)"
@@ -133,9 +131,10 @@
             </button>
             <div
               v-if="!loadingCatalog && !catalogFailed && filteredModels.length === 0"
-              class="px-3 py-4 text-center text-sm text-gray-500"
+              class="flex flex-col items-center justify-center gap-2 px-3 py-6 text-center text-sm text-gray-500 dark:text-dark-400"
             >
-              {{ t('admin.providers.noMatchingModels') }}
+              <Icon name="search" size="lg" class="text-gray-300 dark:text-dark-600" />
+              <span>{{ t('admin.providers.noMatchingModels') }}</span>
             </div>
           </div>
         </div>
@@ -167,6 +166,16 @@
     </div>
 
     <!-- Custom Model Input -->
+    <p
+      v-if="unobservedQoderSelections.length"
+      class="mb-3 text-xs text-amber-600 dark:text-amber-400"
+    >
+      {{
+        t('admin.providers.qoder.modelsNotObserved', {
+          models: unobservedQoderSelections.join(', '),
+        })
+      }}
+    </p>
     <div class="mb-3">
       <label class="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">{{
         t('admin.providers.customModelName')
@@ -184,7 +193,7 @@
         <button
           type="button"
           @click="addCustom"
-          class="rounded-control bg-primary-50 px-4 py-2 text-sm font-medium text-primary-600 hover:bg-primary-100 dark:bg-primary-900/30 dark:text-primary-400 dark:hover:bg-primary-900/50"
+          class="rounded-control border border-black/8 bg-surface px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-dark-200"
         >
           {{ t('admin.providers.addModel') }}
         </button>
@@ -218,8 +227,9 @@ import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
 // query. Only the current generation may publish its results or loading state, and
 // unmount invalidates pending catalog work. Upstream synchronization follows a separate
 // request path: a changed provider identity or preview credential cancels it, and a
-// current completion merges returned IDs into the selection and reports the full
-// result through the synced event.
+// current completion reports the full result through the synced event. All platforms
+// merge supported IDs into the current selection. Qoder also uses that account’s
+// latest candidates for local suggestions and missing-name feedback.
 
 // t resolves interface labels from the active component locale while reactive consumers
 // update their displayed text.
@@ -238,6 +248,8 @@ const props = defineProps<{
   // Explicit candidates override catalog lookup, including an empty array that
   // intentionally supplies no suggestions.
   models?: string[]
+  // Previously saved raw IDs can identify current routes without being offered as suggestions.
+  knownRouteKeys?: string[]
   // Saved provider identifier; when present, upstream synchronization uses it before any
   // preview credentials.
   providerId?: number
@@ -279,6 +291,20 @@ const isSyncingUpstream = ref(false)
 // syncRequest identifies the synchronization allowed to publish. Replacing or clearing
 // it invalidates older responses even when the inputs later return to their old values.
 let syncRequest: AbortController | undefined
+// syncedQoderModels keeps account suggestions separate from the editable whitelist.
+// Undefined means the current form has not completed a manual sync for this identity.
+const syncedQoderModels = ref<string[]>()
+// unobservedQoderSelections identifies saved names missing from the latest account
+// response; explicit custom routes remain editable and are not silently removed.
+const unobservedQoderSelections = computed(() => {
+  if (!props.providerId || !normalizedPlatforms.value.includes('qoder')) return []
+  const models = syncedQoderModels.value ?? props.models
+  if (!models) return []
+  const known = new Set(
+    [...models, ...(props.knownRouteKeys ?? [])].map((model) => model.toLowerCase()),
+  )
+  return props.modelValue.filter((model) => !model.includes('*') && !known.has(model.toLowerCase()))
+})
 // normalizedPlatforms trims and deduplicates the preferred platform list for determining
 // whether the upstream synchronization action is available.
 const normalizedPlatforms = computed(() => {
@@ -309,8 +335,10 @@ const upstreamSyncPlatforms = new Set([
   'kimi',
   'zhipu',
   'deepseek',
+  'minimax',
   'jev',
   'opencode',
+  'qoder',
 ])
 // canSyncUpstream selects saved-provider or preview-credential eligibility from the
 // normalized platforms before the template shows its synchronization action.
@@ -322,6 +350,7 @@ const canSyncUpstream = computed(() => {
     )
   }
   if (props.syncCredentials) {
+    if (props.syncCredentials.platform === 'qoder') return false
     return upstreamSyncPlatforms.has(props.syncCredentials.platform.toLowerCase())
   }
   return false
@@ -408,6 +437,7 @@ watch([showDropdown, searchQuery, () => props.models], () => {
 // cancelUpstreamSync aborts the active synchronization request and releases its busy
 // state so another target can be synchronized immediately.
 const cancelUpstreamSync = () => {
+  syncedQoderModels.value = undefined
   syncRequest?.abort()
   syncRequest = undefined
   isSyncingUpstream.value = false
@@ -434,9 +464,11 @@ onBeforeUnmount(() => {
 const filteredModels = computed(() => {
   const query = searchQuery.value.toLowerCase().trim()
   const ids =
-    props.models === undefined
-      ? catalogModels.value
-      : props.models.filter((id) => id.toLowerCase().includes(query))
+    syncedQoderModels.value !== undefined
+      ? syncedQoderModels.value.filter((id) => id.toLowerCase().includes(query))
+      : props.models === undefined
+        ? catalogModels.value
+        : props.models.filter((id) => id.toLowerCase().includes(query))
   return [...new Set(ids)].map((id) => ({ value: id, label: id }))
 })
 
@@ -529,12 +561,25 @@ const syncUpstreamModels = async () => {
     emit('synced', result)
 
     const upstreamModels = result.models.map((model) => model.trim()).filter(Boolean)
+    let newModels = [...props.modelValue]
+    if (normalizedPlatforms.value.includes('qoder')) {
+      // Older drafts can contain both representations of the same route. Normalize
+      // the current account's enabled keys on manual sync and preserve custom entries.
+      syncedQoderModels.value = upstreamModels
+      const displayIds = new Map<string, string>()
+      for (const model of result.sync_status?.model_details ?? []) {
+        if (model.enabled && model.alias) {
+          displayIds.set(model.key.toLowerCase(), model.alias)
+          displayIds.set(model.alias.toLowerCase(), model.alias)
+        }
+      }
+      newModels = [...new Set(newModels.map((id) => displayIds.get(id.trim().toLowerCase()) ?? id))]
+    }
     if (upstreamModels.length === 0) {
       appStore.showInfo(t('admin.providers.syncUpstreamModelsEmpty'))
       return
     }
 
-    const newModels = [...props.modelValue]
     let addedCount = 0
     for (const model of upstreamModels) {
       if (!newModels.includes(model)) {

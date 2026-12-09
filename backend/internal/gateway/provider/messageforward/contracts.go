@@ -53,6 +53,9 @@ type Options struct {
 
 // AttemptState keeps beta policy and response restoration data for one attempt.
 type AttemptState struct {
+	// APIKeyID identifies the authenticated caller API Key from parsed session
+	// context so rejected-signature caching scopes entries per provider and key.
+	APIKeyID int64 // authenticated caller API Key identifier
 	// BetaEvaluated records successful evaluation even when BetaFilters is
 	// empty. Builders reuse BetaFilters after that flag is set, retaining
 	// one attempt policy decision during request construction.
@@ -67,6 +70,19 @@ type AttemptState struct {
 	// it when the upstream error contains both recognized Claude Code
 	// authorization phrases.
 	MimicDebug string // OAuth mimic diagnostic text
+	// CachePolicyApplied records that outer preparation already applied group
+	// prompt-cache breakpoint and TTL rules so buildRequest and
+	// buildPassthroughRequest skip duplicate rewrites.
+	CachePolicyApplied bool // prompt-cache policy already applied
+	// MimicApplied and ClientHadCacheControl capture pre-mimic cache marker
+	// presence whenever OAuth mimicry runs so inject_if_missing and top_level
+	// rewrite preserve OAuth mimicry semantics accurately.
+	MimicApplied          bool  // OAuth mimicry applied on this attempt
+	ClientHadCacheControl *bool // inbound cache_control presence before OAuth mimicry
+	// PrepareStartedAt and PrepareRecorded measure post-slot provider preparation
+	// once before the attempt's first transport exchange begins.
+	PrepareStartedAt time.Time // attempt preparation start timestamp
+	PrepareRecorded  bool      // attempt preparation duration already emitted
 }
 
 // BodyKind selects the response-body size failure presentation for an entry.
@@ -94,10 +110,6 @@ type HTTPBoundary interface {
 	// SearchOutput returns search-emulation presentation backed by the
 	// current HTTP request.
 	SearchOutput() searchtools.Output
-	// ConversionOutput binds Chat or Responses presentation to the supplied
-	// attempt state. Its reverse callback reads ToolNames during output, so
-	// callers retain that state until conversion finishes.
-	ConversionOutput(responses bool, state *AttemptState) forward.Output
 	// ReadResponseBody reads bounded upstream bytes and presents oversize
 	// errors in the selected BodyKind format. The reader remains
 	// caller-owned, and callers inspect the returned error before further
@@ -154,9 +166,9 @@ type HTTPBoundary interface {
 	// status, and body. An unavailable rule service or unmatched input
 	// returns nil so the caller continues default error presentation.
 	MatchRule(string, int, []byte) *errorpolicy.ErrorPassthroughRule
-	// SkipMonitoring records the request flag suppressing configured
-	// passthrough error monitoring.
-	SkipMonitoring()
+	// ApplyRuleObservation records the matched rule's monitoring suppression and
+	// SLA exclusion flags on the active request context.
+	ApplyRuleObservation(*errorpolicy.ErrorPassthroughRule)
 	// WriteHeaders copies upstream response headers according to
 	// passthrough mode and the adapter filter. Nil filtering uses different
 	// native and converted defaults, so callers supply the actual output

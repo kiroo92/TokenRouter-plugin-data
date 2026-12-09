@@ -32,8 +32,8 @@
           'input w-full transition duration-normal',
           $slots.prefix ? 'input-has-icon' : '',
           $slots.suffix ? 'input-has-icon-right' : '',
-          error ? 'input-error ring-2 ring-red-500/20' : '',
-          disabled ? 'cursor-not-allowed bg-gray-100 opacity-60 dark:bg-dark-900' : '',
+          error ? 'input-error' : '',
+          disabled ? 'cursor-not-allowed bg-surface-subtle opacity-60' : '',
         ]"
         @input="onInput"
         @change="$emit('change', ($event.target as HTMLInputElement).value)"

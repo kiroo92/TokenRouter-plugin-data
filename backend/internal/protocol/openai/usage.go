@@ -5,6 +5,9 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // usage.go normalizes compatible token counters and accumulates sparse usage
@@ -21,6 +24,11 @@ import (
 // usage value cannot decode; client readers still validate their own events.
 // Snapshots returned to callers own their nested detail values so later events
 // cannot change an earlier response retained by a converter or accumulator.
+
+const (
+	// cacheWriteDetailsPath names the native Responses TTL usage object.
+	cacheWriteDetailsPath = "input_tokens_details.cache_write_tokens_details"
+)
 
 var (
 	// Cache path lists define the shared precedence and presence checks used by
@@ -43,12 +51,19 @@ type UsageAccumulator struct {
 	usage ResponsesUsage // accumulated inclusive token counters
 	seen  bool           // object-shaped usage observed
 
-	// imageInputTokens, imageOutputTokens, and imageCacheReadTokens retain categories absent
-	// from the typed client model. Sparse observations preserve each bucket until
-	// an explicit replacement or complete zero snapshot arrives.
-	imageCacheReadTokens int // explicit cached image token subset
-	imageInputTokens     int // observed image-input subset
-	imageOutputTokens    int // observed image-output subset
+	// rawCacheWriteTotal and rawCacheWriteDetails retain the upstream outer
+	// write count and nested TTL split for ForwardUsage accounting even when
+	// Snapshot suppresses nonmatching wire details or backfills missing totals.
+	rawCacheWriteTotal   int                      // raw outer cache-write token observation
+	rawCacheWriteDetails *CacheWriteTokensDetails // raw nested TTL write observation
+
+	// imageInputTokens, imageOutputTokens, imageCacheReadTokens, and serverToolUse
+	// retain categories absent from the typed client model. Sparse observations
+	// preserve each bucket until an explicit replacement or complete zero snapshot arrives.
+	imageCacheReadTokens int                    // explicit cached image token subset
+	imageInputTokens     int                    // observed image-input subset
+	imageOutputTokens    int                    // observed image-output subset
+	serverToolUse        protocol.ServerToolUse // observed server-side web tool calls
 }
 
 // UnmarshalJSON decodes Chat usage through the shared Responses compatibility
@@ -134,13 +149,16 @@ func (a *UsageAccumulator) Observe(raw []byte) *ResponsesUsage {
 // observation, before category presence selects replacements. A complete zero
 // snapshot clears every bucket, while sparse updates preserve omitted categories.
 func (a *UsageAccumulator) observe(raw []byte, imageGen gjson.Result) *ResponsesUsage {
-	value := gjson.ParseBytes(raw)
-	if !gjson.ValidBytes(raw) || !value.IsObject() {
-		// An unusable update supplies no replacement evidence; retain the previous
-		// valid observation so malformed tails cannot erase already reported cache work.
+	if wirejson.ValidateUsageObject(raw) != nil {
+		// Ambiguous duplicate or non-canonical usage keys and malformed objects
+		// preserve the previous valid observation so accounting and typed snapshots stay aligned.
 		return a.Snapshot()
 	}
-	counters, _ := OpenAIUsageFromGJSON(value)
+	value := gjson.ParseBytes(raw)
+	counters, ok := OpenAIUsageFromGJSON(value)
+	if !ok {
+		return a.Snapshot()
+	}
 	MergeHostedImageGenToolUsage(imageGen, &counters)
 	var current ResponsesUsage
 	typedDetailsValid := json.Unmarshal(raw, &current) == nil
@@ -161,17 +179,25 @@ func (a *UsageAccumulator) observe(raw []byte, imageGen gjson.Result) *Responses
 	hasTotal := value.Get("total_tokens").Exists()
 	hasRead := usageHasAny(value, cacheReadDetailPaths...) || usageHasAny(value, cacheReadAliasPaths...)
 	hasWrite := usageHasAny(value, cacheWriteDetailPaths...) || usageHasAny(value, cacheWriteAliasPaths...)
+	hasWriteDetails := value.Get(cacheWriteDetailsPath).Exists()
 	if hasInput && hasOutput && current.InputTokens == 0 && current.OutputTokens == 0 &&
-		current.TotalTokens == 0 && current.CacheCreationInputTokens == 0 &&
+		current.TotalTokens == 0 && current.CacheCreationInputTokens == 0 && !counters.CacheWriteDetails.HasTokens() &&
 		counters.ImageInputTokens == 0 && counters.ImageOutputTokens == 0 &&
+		!counters.ServerToolUse.HasCalls() &&
 		(current.InputTokensDetails == nil || current.InputTokensDetails.CachedTokens == 0) {
 		// A complete explicit zero snapshot represents a reset rather than a sparse
 		// tail; retaining earlier cache buckets would contradict its zero prompt total.
 		a.usage = current
+		a.rawCacheWriteTotal = 0
+		a.rawCacheWriteDetails = nil
 		a.imageInputTokens = 0
 		a.imageCacheReadTokens = 0
 		a.imageOutputTokens = 0
+		a.serverToolUse = protocol.ServerToolUse{}
 		return a.Snapshot()
+	}
+	if value.Get("server_tool_use").IsObject() {
+		a.serverToolUse = counters.ServerToolUse
 	}
 	if counters.ImageInputTokens != 0 || usageHasAny(value, "input_tokens_details.image_tokens", "prompt_tokens_details.image_tokens") {
 		a.imageInputTokens = counters.ImageInputTokens
@@ -188,20 +214,30 @@ func (a *UsageAccumulator) observe(raw []byte, imageGen gjson.Result) *Responses
 	if hasOutput {
 		a.usage.OutputTokens = current.OutputTokens
 	}
-	if hasRead || hasWrite || current.InputTokensDetails != nil {
+	if hasRead || hasWrite || hasWriteDetails || current.InputTokensDetails != nil {
 		if a.usage.InputTokensDetails == nil {
 			a.usage.InputTokensDetails = &ResponsesInputTokensDetails{}
 		}
 		if hasRead {
 			a.usage.InputTokensDetails.CachedTokens = OpenAICacheReadTokensFromUsage(value)
 		}
-		if hasWrite {
-			a.usage.CacheCreationInputTokens = current.CacheCreationInputTokens
-			a.usage.InputTokensDetails.CacheCreationTokens = current.CacheCreationInputTokens
+		if hasWrite || hasWriteDetails || a.rawCacheWriteDetails != nil {
+			a.rawCacheWriteTotal, a.rawCacheWriteDetails = ObserveCacheWriteDetails(value, a.rawCacheWriteTotal, a.rawCacheWriteDetails)
+		}
+		effectiveWrite := EffectiveCacheWriteTokens(a.rawCacheWriteTotal, a.rawCacheWriteDetails)
+		if hasWrite || (a.rawCacheWriteTotal == 0 && effectiveWrite > 0) {
+			a.usage.CacheCreationInputTokens = effectiveWrite
+			a.usage.InputTokensDetails.CacheCreationTokens = effectiveWrite
 			a.usage.InputTokensDetails.CacheWriteTokens = 0
-			if current.InputTokensDetails != nil && current.InputTokensDetails.CacheWriteTokens != 0 {
-				a.usage.InputTokensDetails.CacheWriteTokens = current.CacheCreationInputTokens
+			if (current.InputTokensDetails != nil && current.InputTokensDetails.CacheWriteTokens != 0) ||
+				(a.rawCacheWriteTotal == 0 && effectiveWrite > 0) {
+				a.usage.InputTokensDetails.CacheWriteTokens = effectiveWrite
 			}
+		}
+		if a.rawCacheWriteDetails.Matches(a.usage.CacheCreationInputTokens) {
+			a.usage.InputTokensDetails.CacheWriteDetails = new(*a.rawCacheWriteDetails)
+		} else {
+			a.usage.InputTokensDetails.CacheWriteDetails = nil
 		}
 		if typedDetailsValid && usageHasAny(value, "input_tokens_details.audio_tokens", "prompt_tokens_details.audio_tokens") {
 			a.usage.InputTokensDetails.AudioTokens = current.InputTokensDetails.AudioTokens
@@ -230,8 +266,19 @@ func (a *UsageAccumulator) observe(raw []byte, imageGen gjson.Result) *Responses
 // Hosted-image details belong to the same envelope as their usage object;
 // ForwardUsage retains those image buckets without extending the client model.
 func (a *UsageAccumulator) ObserveResponsesEvent(raw []byte, event *ResponsesStreamEvent) *ResponsesUsage {
-	if !gjson.ValidBytes(raw) {
-		return a.Snapshot()
+	if wirejson.ValidateUsageEnvelope(raw) != nil {
+		// Replace any unmarshaled usage on an ambiguous envelope with the last
+		// validated snapshot so client events cannot carry uncounted token values.
+		snapshot := a.Snapshot()
+		if event != nil {
+			if event.Usage != nil {
+				event.Usage = a.Snapshot()
+			}
+			if event.Response != nil && event.Response.Usage != nil {
+				event.Response.Usage = a.Snapshot()
+			}
+		}
+		return snapshot
 	}
 	value := gjson.ParseBytes(raw)
 	for _, prefix := range []string{"", "response."} {
@@ -254,14 +301,22 @@ func (a *UsageAccumulator) ObserveResponsesEvent(raw []byte, event *ResponsesStr
 	return snapshot
 }
 
-// ForwardUsage returns accumulated accounting, including the image buckets
-// omitted from typed client snapshots. Before any observation it returns zero
-// counters; the returned value owns its fields and cannot mutate this accumulator.
+// ForwardUsage returns accumulated accounting, including raw cache-write
+// observations and image buckets omitted from typed client snapshots. Before
+// any observation it returns zero counters; the returned value owns its fields
+// and cannot mutate this accumulator.
 func (a *UsageAccumulator) ForwardUsage() ForwardUsage {
 	usage := CopyForwardUsage(&a.usage)
+	usage.CacheCreationInputTokens = a.rawCacheWriteTotal
+	if a.rawCacheWriteDetails != nil {
+		usage.CacheWriteDetails = new(*a.rawCacheWriteDetails)
+	} else {
+		usage.CacheWriteDetails = nil
+	}
 	usage.ImageInputTokens = a.imageInputTokens
 	usage.ImageCacheReadTokens = a.imageCacheReadTokens
 	usage.ImageOutputTokens = a.imageOutputTokens
+	usage.ServerToolUse = a.serverToolUse
 	return usage
 }
 
@@ -275,6 +330,9 @@ func (a *UsageAccumulator) Snapshot() *ResponsesUsage {
 	value := a.usage
 	if value.InputTokensDetails != nil {
 		details := *value.InputTokensDetails
+		if details.CacheWriteDetails != nil {
+			details.CacheWriteDetails = new(*details.CacheWriteDetails)
+		}
 		value.InputTokensDetails = &details
 	}
 	if value.OutputTokensDetails != nil {
@@ -300,7 +358,8 @@ func PatchResponseUsage(body []byte, usage *ResponsesUsage) ([]byte, error) {
 	current, present := OpenAIUsageFromGJSON(gjson.GetBytes(body, "usage"))
 	selected := CopyForwardUsage(usage)
 	if (present && current.InputTokens == selected.InputTokens && current.OutputTokens == selected.OutputTokens &&
-		current.CacheReadInputTokens == selected.CacheReadInputTokens && current.CacheCreationInputTokens == selected.CacheCreationInputTokens) ||
+		current.CacheReadInputTokens == selected.CacheReadInputTokens && current.CacheCreationInputTokens == selected.CacheCreationInputTokens &&
+		equalCacheWriteDetails(current.CacheWriteDetails, selected.CacheWriteDetails)) ||
 		(!present && !OpenAIUsageHasTokens(&selected)) {
 		// Complete native usage requires no repair. Preserve its original byte
 		// spelling and optional-field choices when accumulation contributes no missing counts.
@@ -321,6 +380,20 @@ func PatchResponseUsage(body []byte, usage *ResponsesUsage) ([]byte, error) {
 		if gjson.GetBytes(body, "usage."+path).Exists() {
 			values["usage."+path] = usage.CacheCreationInputTokens
 		}
+	}
+	if selected.CacheWriteDetails != nil {
+		values["usage.input_tokens_details.cache_write_tokens"] = usage.CacheCreationInputTokens
+		values["usage."+cacheWriteDetailsPath+".ttl_30m_tokens"] = selected.CacheWriteDetails.Tokens30m
+		values["usage."+cacheWriteDetailsPath+".ttl_12h_tokens"] = selected.CacheWriteDetails.Tokens12h
+	}
+	if selected.CacheWriteDetails == nil && current.CacheWriteDetails != nil {
+		// The current aggregate cleared an earlier split. Remove only the old
+		// breakdown so patched JSON cannot imply those counts apply to the new total.
+		updated, err := sjson.DeleteBytes(body, "usage."+cacheWriteDetailsPath)
+		if err != nil {
+			return nil, err
+		}
+		body = updated
 	}
 	for path, value := range values {
 		updated, err := sjson.SetBytes(body, path, value)
@@ -344,19 +417,26 @@ func PatchResponseUsage(body []byte, usage *ResponsesUsage) ([]byte, error) {
 func normalizeResponsesCacheUsage(value gjson.Result, usage *ResponsesUsage) {
 	hasRead := usageHasAny(value, cacheReadDetailPaths...) || usageHasAny(value, cacheReadAliasPaths...)
 	hasWrite := usageHasAny(value, cacheWriteDetailPaths...) || usageHasAny(value, cacheWriteAliasPaths...)
-	if hasRead || hasWrite {
+	if hasRead || hasWrite || value.Get(cacheWriteDetailsPath).Exists() {
 		if usage.InputTokensDetails == nil {
 			usage.InputTokensDetails = &ResponsesInputTokensDetails{}
 		}
 		if hasRead {
 			usage.InputTokensDetails.CachedTokens = OpenAICacheReadTokensFromUsage(value)
 		}
-		if hasWrite {
-			usage.CacheCreationInputTokens = OpenAICacheCreationTokensFromUsage(value)
-			usage.InputTokensDetails.CacheCreationTokens = usage.CacheCreationInputTokens
-			if usage.InputTokensDetails.CacheWriteTokens != 0 {
-				usage.InputTokensDetails.CacheWriteTokens = usage.CacheCreationInputTokens
+		rawTotal, rawDetails := ObserveCacheWriteDetails(value, 0, nil)
+		effectiveWrite := EffectiveCacheWriteTokens(rawTotal, rawDetails)
+		if hasWrite || effectiveWrite > 0 {
+			usage.CacheCreationInputTokens = effectiveWrite
+			usage.InputTokensDetails.CacheCreationTokens = effectiveWrite
+			if usage.InputTokensDetails.CacheWriteTokens != 0 || (!hasWrite && effectiveWrite > 0) {
+				usage.InputTokensDetails.CacheWriteTokens = effectiveWrite
 			}
+		}
+		if rawDetails.Matches(usage.CacheCreationInputTokens) {
+			usage.InputTokensDetails.CacheWriteDetails = rawDetails
+		} else {
+			usage.InputTokensDetails.CacheWriteDetails = nil
 		}
 	}
 	if !usageHasAny(value, "input_tokens", "prompt_tokens") && value.Get("prompt_cache_miss_tokens").Exists() {

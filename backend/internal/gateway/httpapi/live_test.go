@@ -25,7 +25,6 @@ import (
 	moderationadapter "github.com/TokenFlux/TokenRouter/internal/moderation/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -69,10 +68,9 @@ func newLiveModerationRuntime(t *testing.T, settings moderation.SettingRepositor
 	core := moderation.NewContentModerationService(settings, repo, nil, nil, nil, nil, nil, moderation.Runtime{
 		Audit:         moderationadapter.NewAuditClient(),
 		SnapshotMedia: moderationadapter.SnapshotMedia,
-		Background:    func(_ string, fn func()) { background.Go(fn) },
+		Background:    func(_ string, fn func()) bool { background.Go(fn); return true },
 		CyberText:     openai.IsOpenAICyberWarningText,
 		CyberPolicy:   openai.DetectOpenAICyberPolicy,
-		ErrorMessage:  upstream.ExtractErrorMessage,
 		MissingRow:    func(err error) bool { return errors.Is(err, sql.ErrNoRows) },
 		MissingUser:   func(err error) bool { return errors.Is(err, identity.ErrUserNotFound) },
 	})
@@ -293,6 +291,39 @@ func TestLiveAttestationErrorIsExplicit(t *testing.T) {
 
 	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 	require.Contains(t, recorder.Body.String(), "TokenRouter runs on macOS")
+}
+
+// TestParseLiveCallRequestRejectsDuplicateAndCaseVariantFields submits
+// duplicate outer JSON keys, duplicate session.model keys, and duplicate
+// multipart session fields. Parsing must reject every ambiguous Live offer
+// before group model redirection or upstream call creation begins.
+func TestParseLiveCallRequestRejectsDuplicateAndCaseVariantFields(t *testing.T) {
+	for _, body := range []string{
+		`{"sdp":"v=0\r\n","session":{"model":"cheap","model":"expensive"}}`,
+		`{"sdp":"v=0\r\n","session":{"model":"cheap","Model":"expensive"}}`,
+		`{"sdp":"v=0\r\n","Session":{"model":"gpt-live-test"}}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/live", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = req
+		_, err := ParseLiveCallRequest(ctx)
+		require.Error(t, err, body)
+	}
+
+	var multipartBuf bytes.Buffer
+	writer := multipart.NewWriter(&multipartBuf)
+	require.NoError(t, writer.WriteField("sdp", "v=0\r\n"))
+	require.NoError(t, writer.WriteField("session", `{"model":"cheap"}`))
+	require.NoError(t, writer.WriteField("session", `{"model":"expensive"}`))
+	require.NoError(t, writer.Close())
+
+	mpReq := httptest.NewRequest(http.MethodPost, "/v1/live", &multipartBuf)
+	mpReq.Header.Set("Content-Type", writer.FormDataContentType())
+	mpCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	mpCtx.Request = mpReq
+	_, err := ParseLiveCallRequest(mpCtx)
+	require.Error(t, err)
 }
 
 // jsonPathString extracts a string by traversing JSON object keys in fixture

@@ -132,6 +132,8 @@ scripts
 !backend/scripts/
 !backend/scripts/resolve-version.sh
 !frontend/scripts/
+!tools/clientlab/scripts/
+!tools/clientlab/scripts/**
 # SDK consumer fixtures and release-tool regressions are maintained source.
 !plugin-sdk/web/tests/
 !plugin-sdk/web/tests/**
@@ -162,3 +164,6 @@ output/
 
 # Python 字节码缓存。
 __pycache__/
+
+# 协议实验室未脱敏的原始录制目录。
+backend/internal/protocol/testkit/testdata/corpus/_incoming/

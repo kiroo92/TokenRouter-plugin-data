@@ -16,6 +16,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
 // passthrough_relay.go relays WebSocket frames bidirectionally and settles
@@ -61,11 +62,12 @@ type FrameConn interface {
 
 // Usage holds the token counters accumulated from observed upstream snapshots.
 type Usage struct {
-	InputTokens              int // upstream input tokens
-	OutputTokens             int // upstream output tokens
-	CacheCreationInputTokens int // reported cache creation tokens
-	CacheReadInputTokens     int // reported cache read tokens
-	ImageOutputTokens        int // reported image output tokens
+	CacheWriteDetails        *openai.CacheWriteTokensDetails // validated lifetime details
+	InputTokens              int                             // upstream input tokens
+	OutputTokens             int                             // upstream output tokens
+	CacheCreationInputTokens int                             // reported cache creation tokens
+	CacheReadInputTokens     int                             // reported cache read tokens
+	ImageOutputTokens        int                             // reported image output tokens
 }
 
 // RelayResult combines settled session usage with the latest retained upstream
@@ -437,13 +439,12 @@ func Relay(
 	relayCtx, relayCancel := context.WithCancel(ctx)
 	defer relayCancel()
 
-	// Both forwarding directions publish activity through this timestamp while the
-	// watchdog samples it independently; the clock callback must tolerate those
-	// concurrent calls.
+	// Both forwarding directions publish elapsed nanoseconds from startAt while
+	// the watchdog samples it independently; storing elapsed offsets from startAt
+	// preserves Go's monotonic clock readings across Time.Sub calls.
 	lastActivity := atomic.Int64{}
-	lastActivity.Store(nowFn().UnixNano())
 	markActivity := func() {
-		lastActivity.Store(nowFn().UnixNano())
+		lastActivity.Store(int64(nowFn().Sub(startAt)))
 	}
 
 	writeUpstream := func(msgType coderws.MessageType, payload []byte) error {
@@ -574,7 +575,7 @@ func Relay(
 	// The optional watchdog shares the workers' exit channel and cancellation
 	// context, allowing inactivity to select shutdown while either frame reader
 	// remains blocked.
-	go runIdleWatchdog(relayCtx, nowFn, options.IdleTimeout, &lastActivity, onTrace, exitCh)
+	go runIdleWatchdog(relayCtx, startAt, nowFn, options.IdleTimeout, &lastActivity, onTrace, exitCh)
 
 	// The first signal selects drain or cancellation while other workers can still
 	// progress; close preparation runs before internal cancellation affects
@@ -980,16 +981,18 @@ func runUpstreamToClient(
 	}
 }
 
-// runIdleWatchdog sends an idle-timeout exit when its sampled activity
-// timestamp has aged past the configured budget. Nonpositive budgets disable
-// the worker. Checks run at one quarter of the budget, bounded between one and
-// five seconds, so short budgets can be detected after their nominal deadline.
+// runIdleWatchdog sends an idle-timeout exit when elapsed duration since its
+// sampled activity offset exceeds the configured budget. Nonpositive budgets
+// disable the worker. Checks run at one quarter of the budget, bounded between
+// one and five seconds, so short budgets can be detected after their nominal
+// deadline.
 //
 // Selecting ctx.Done ends the worker without a signal. A selected tick can race
-// with new activity or cancellation, and the caller supplies a concurrency-safe
-// clock and enough exit-channel capacity for that decision.
+// with new activity or cancellation, and the caller supplies startAt, a
+// concurrency-safe clock, and enough exit-channel capacity for that decision.
 func runIdleWatchdog(
 	ctx context.Context,
+	startAt time.Time,
 	nowFn func() time.Time,
 	idleTimeout time.Duration,
 	lastActivity *atomic.Int64,
@@ -1013,10 +1016,10 @@ func runIdleWatchdog(
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			// The shared Unix-nanosecond timestamp has lost monotonic clock metadata, so
-			// wall-clock movement can change these idle elapsed comparisons.
-			last := time.Unix(0, lastActivity.Load())
-			if nowFn().Sub(last) < idleTimeout {
+			// Compare elapsed offsets relative to startAt so Time.Sub retains monotonic
+			// clock readings instead of converting through wall-clock Unix nanoseconds.
+			elapsedSinceActivity := nowFn().Sub(startAt) - time.Duration(lastActivity.Load())
+			if elapsedSinceActivity < idleTimeout {
 				continue
 			}
 			emitRelayTrace(onTrace, RelayTraceEvent{
@@ -1602,7 +1605,7 @@ func parseUsageAndAccumulate(
 		imageTokens = usageResult.Get("completion_tokens_details.image_tokens").Int()
 	}
 
-	requireTotals := isTerminalEvent(strings.TrimSpace(eventType))
+	requireTotals := isTerminalEvent(strings.TrimSpace(eventType)) && state.turnUsage.CacheWriteDetails == nil
 	inputTokens, inputOK := parseUsageIntField(inputResult, requireTotals)
 	outputTokens, outputOK := parseUsageIntField(outputResult, requireTotals)
 	cachedTokens, cachedOK := parseUsageIntField(cachedResult, false)
@@ -1616,6 +1619,28 @@ func parseUsageAndAccumulate(
 		}
 		return Usage{}
 	}
+	// Classify complete zero observations before filling omitted counters. The
+	// WebSocket relay keeps its positive prior usage intact for terminal placeholders.
+	previousDetails := state.turnUsage.CacheWriteDetails
+	if previousDetails != nil && inputTokens == 0 && outputTokens == 0 {
+		rawUsage, _ := openai.OpenAIUsageFromGJSON(usageResult)
+		if openai.IsExplicitZeroOpenAIUsage(usageResult, rawUsage) {
+			previousDetails = nil
+		}
+	}
+	// A timed cache split can precede the terminal usage frame. Keep the earlier
+	// same-turn totals where the terminal frame only supplies a subset of counters.
+	if previousDetails != nil {
+		if !inputResult.Exists() {
+			inputTokens = state.turnUsage.InputTokens
+		}
+		if !outputResult.Exists() {
+			outputTokens = state.turnUsage.OutputTokens
+		}
+		if !cachedResult.Exists() {
+			cachedTokens = state.turnUsage.CacheReadInputTokens
+		}
+	}
 	// Select reasoning through the zero-valued details alias rule, then let the
 	// shared total-gap helper cap its addition so inclusive output does not receive
 	// those tokens again.
@@ -1628,10 +1653,12 @@ func parseUsageAndAccumulate(
 			int64(inputTokens), int64(outputTokens), usageResult.Get("total_tokens").Int(), reasoningTokens,
 		))
 	}
+	cacheWrites, cacheWriteDetails := openai.ObserveCacheWriteDetails(usageResult, state.turnUsage.CacheCreationInputTokens, previousDetails)
 	parsedUsage := Usage{
+		CacheWriteDetails:        cacheWriteDetails,
 		InputTokens:              inputTokens,
 		OutputTokens:             outputTokens,
-		CacheCreationInputTokens: openAICacheCreationTokensFromUsage(usageResult),
+		CacheCreationInputTokens: cacheWrites,
 		CacheReadInputTokens:     cachedTokens,
 		ImageOutputTokens:        int(imageTokens),
 	}
@@ -1644,18 +1671,24 @@ func parseUsageAndAccumulate(
 			state.turnUsage = parsedUsage
 		}
 	} else {
+		if previousDetails != nil && cacheWrites == 0 && cacheWriteDetails == nil {
+			// An explicit zero aggregate invalidates an earlier classified write
+			// even though the ordinary progress merge only accepts positive counts.
+			state.turnUsage.CacheCreationInputTokens = 0
+			state.turnUsage.CacheWriteDetails = nil
+		}
 		mergeRelayUsageNonZero(&state.turnUsage, parsedUsage)
 		return Usage{}
 	}
 	return parsedUsage
 }
 
-// relayUsageHasTokens reports whether any of the five usage counters is
-// positive.
+// relayUsageHasTokens reports whether any of the five usage counters or nested
+// cache-write lifetime details is positive.
 func relayUsageHasTokens(usage Usage) bool {
 	return usage.InputTokens > 0 || usage.OutputTokens > 0 ||
-		usage.CacheCreationInputTokens > 0 || usage.CacheReadInputTokens > 0 ||
-		usage.ImageOutputTokens > 0
+		usage.CacheCreationInputTokens > 0 || usage.CacheWriteDetails.HasTokens() ||
+		usage.CacheReadInputTokens > 0 || usage.ImageOutputTokens > 0
 }
 
 // mergeRelayUsageNonZero merges positive source counters into the destination
@@ -1680,8 +1713,9 @@ func mergeRelayUsageNonZero(dst *Usage, src Usage) {
 	if src.OutputTokens > 0 {
 		dst.OutputTokens = src.OutputTokens
 	}
-	if src.CacheCreationInputTokens > 0 {
+	if src.CacheCreationInputTokens > 0 || src.CacheWriteDetails != nil {
 		dst.CacheCreationInputTokens = src.CacheCreationInputTokens
+		dst.CacheWriteDetails = src.CacheWriteDetails
 	}
 	if src.CacheReadInputTokens > 0 {
 		dst.CacheReadInputTokens = src.CacheReadInputTokens
@@ -1709,7 +1743,15 @@ func finalizeRelayTurnUsage(state *relayState) Usage {
 	turnUsage := state.turnUsage
 	state.usage.InputTokens += turnUsage.InputTokens
 	state.usage.OutputTokens += turnUsage.OutputTokens
-	state.usage.CacheCreationInputTokens += turnUsage.CacheCreationInputTokens
+	priorTotal := state.usage.CacheCreationInputTokens
+	priorDetails := state.usage.CacheWriteDetails
+	state.usage.CacheWriteDetails = openai.AddCacheWriteDetails(priorTotal, priorDetails, turnUsage.CacheCreationInputTokens, turnUsage.CacheWriteDetails)
+	if (priorTotal != 0 || priorDetails != nil) && (turnUsage.CacheCreationInputTokens != 0 || turnUsage.CacheWriteDetails != nil) {
+		state.usage.CacheCreationInputTokens = openai.EffectiveCacheWriteTokens(priorTotal, priorDetails) +
+			openai.EffectiveCacheWriteTokens(turnUsage.CacheCreationInputTokens, turnUsage.CacheWriteDetails)
+	} else {
+		state.usage.CacheCreationInputTokens += turnUsage.CacheCreationInputTokens
+	}
 	state.usage.CacheReadInputTokens += turnUsage.CacheReadInputTokens
 	state.usage.ImageOutputTokens += turnUsage.ImageOutputTokens
 	state.turnUsage = Usage{}
@@ -1731,45 +1773,6 @@ func parseUsageIntField(value gjson.Result, required bool) (int, bool) {
 	// large integer parsing and the following Go-int conversion have their own
 	// range behavior.
 	return int(value.Int()), true
-}
-
-// openAICacheCreationTokensFromUsage selects a cache-creation count using
-// ordered nested fields, then top-level aliases. The first present nested
-// cache-write or cache-creation field wins, with its integer conversion clamped
-// at zero. Thus a present nested zero prevents a positive top-level counter
-// from replacing that observation.
-//
-// When no nested candidate is present, the first positive top-level alias wins;
-// otherwise the result is zero. Selection uses field presence for nested
-// counters and positivity for top-level counters, matching the different
-// evidence rules applied to one usage snapshot.
-func openAICacheCreationTokensFromUsage(value gjson.Result) int {
-	// Nested field presence takes precedence even for zero or nonnumeric
-	// conversion; positive top-level aliases are considered only when every nested
-	// candidate is absent.
-	for _, field := range []string{
-		"input_tokens_details.cache_write_tokens",
-		"prompt_tokens_details.cache_write_tokens",
-		"input_tokens_details.cache_creation_tokens",
-		"prompt_tokens_details.cache_creation_tokens",
-	} {
-		result := value.Get(field)
-		if result.Exists() {
-			// Clamp the selected nested counter after Go-int conversion.
-			return max(int(result.Int()), 0)
-		}
-	}
-	for _, field := range []string{
-		"cache_write_tokens",
-		"cache_creation_input_tokens",
-		"cache_write_input_tokens",
-		"cache_creation_tokens",
-	} {
-		if tokens := int(value.Get(field).Int()); tokens > 0 {
-			return tokens
-		}
-	}
-	return 0
 }
 
 // enrichResult fills aggregate duration and the state values retained after

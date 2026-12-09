@@ -7,7 +7,10 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -102,18 +105,19 @@ type Prelude struct {
 	// view.
 	View  requeststate.OpenAIRequestView
 	Route Dispatch // selected provider-attempt executor
+	// SanitizedToolSchemasPlatform, SanitizedReasoningReplay, and SanitizedInputItemIDs
+	// record compatibility passes already completed on Body so HTTP passthrough
+	// skips duplicate multi-megabyte scans when those sections stay unchanged.
+	SanitizedToolSchemasPlatform string // platform whose tool schemas were sanitized
+	SanitizedReasoningReplay     bool   // reasoning.content replay already sanitized
+	SanitizedInputItemIDs        bool   // input item IDs already sanitized
 }
 
-// PreludePorts supplies policy reads, body conversions, and observations during request preparation.
+// PreludePorts supplies stateful policy reads, identity setup, and attempt observations during request preparation.
 type PreludePorts interface {
 	// BlockGroupImages reports whether the admitted Responses group blocks image
 	// generation.
 	BlockGroupImages() bool
-	// StripImages removes image-generation declarations from the supplied
-	// Responses bytes. Its change result identifies adopted bytes; parsing or
-	// patch errors stop preparation before another compatibility step uses the
-	// body.
-	StripImages([]byte) ([]byte, bool, error)
 	// Begin resets model and endpoint observations for the selected provider
 	// attempt.
 	Begin()
@@ -131,10 +135,6 @@ type PreludePorts interface {
 	// Reject publishes requested diagnostics and writes the local protocol error
 	// response.
 	Reject(Rejection)
-	// ToolSchemas returns platform-compatible tool declarations and reports
-	// whether bytes changed. PreparePrelude adopts changed output, and any parsing
-	// or patch error stops the request before transport selection.
-	ToolSchemas([]byte) ([]byte, bool, error)
 	// LiteHeader reports whether the incoming header requests Responses Lite
 	// execution.
 	LiteHeader() bool
@@ -148,21 +148,13 @@ type PreludePorts interface {
 	// CompactPath reports whether the incoming request targets legacy Responses
 	// Compact.
 	CompactPath() bool
-	// CompactBody applies the Compact field whitelist and compatibility
-	// normalization. Changed bytes replace the current body before API Key replay
-	// preparation; errors stop preparation before namespace policy is evaluated.
-	CompactBody([]byte) ([]byte, bool, error)
-	// CompactAPIKeyReplay repairs API Key reasoning replay for an active Compact
-	// request. The changed result identifies the bytes to adopt, and errors stop
-	// preparation before tool namespace handling.
-	CompactAPIKeyReplay([]byte) ([]byte, bool, error)
 	// FlattenRequired reports whether declarations need lowering for the resolved
 	// transport policy.
 	FlattenRequired(TransportDecision, bool, bool) bool
-	// Flatten lowers namespace declarations and binds their response restoration
-	// names. Call it after ClearMappings so another provider's names are absent;
-	// errors produce the tools rejection before forwarding.
-	Flatten([]byte) ([]byte, error)
+	// Flatten lowers namespace declarations, stages conversion diagnostics on ctx,
+	// and binds response restoration names. Call it after ClearMappings so
+	// names from an earlier provider cannot affect the current response.
+	Flatten(context.Context, []byte) ([]byte, error)
 	// StripNamespacesRequired reports whether historical calls need namespace
 	// cleanup for this route.
 	StripNamespacesRequired(TransportDecision, bool) bool
@@ -170,31 +162,15 @@ type PreludePorts interface {
 	// Compact and explicitly flattened routes use their endpoint rules; ordinary
 	// Responses retains historical tool identities across earlier turns.
 	KeepNamespaces(TransportDecision, bool, bool) bool
-	// StripNamespaces cleans historical call namespaces according to the supplied
-	// retention decision. It returns prepared bytes or a parsing error, which the
-	// prelude presents as an input rejection before dispatch.
-	StripNamespaces([]byte, bool) ([]byte, error)
-	// NeedsClientTools reports whether the request declares client tool
-	// representations needing conversion.
-	NeedsClientTools([]byte) bool
-	// AdaptClientTools lowers client tools and installs their response restoration
-	// mapping on success. Call after clearing attempt mappings; an error stops
-	// preparation before the body and view are published.
-	AdaptClientTools([]byte) ([]byte, error)
-	// ValidateEffort checks reasoning effort against the supplied request model
-	// identity.
-	ValidateEffort([]byte, string) error
-	// ReasoningReplay normalizes reasoning history for the selected OpenAI API Key
-	// or OAuth-like request. A changed result rebuilds the prepared view, and
-	// errors stop transport observation before execution.
-	ReasoningReplay([]byte) ([]byte, bool, error)
-	// InputItemIDs sanitizes item identifiers in prepared OpenAI input bytes.
-	// Changed bytes rebuild the cached view before bridge and client detection;
-	// failures stop dispatch with the repair error.
-	InputItemIDs([]byte) ([]byte, bool, error)
-	// MessagesBridge reports whether the request body represents converted
-	// Anthropic Messages input.
-	MessagesBridge([]byte) bool
+	// NeedsClientToolAdaptation evaluates body against the resolved upstream
+	// model Dialect without allocating an IR tree on unsupported frames. It
+	// reports whether declarations, tool_choice, or history items require lowering.
+	NeedsClientToolAdaptation(ctx context.Context, model string, body []byte) bool
+	// AdaptClientTools lowers unsupported client tools via AdaptResponsesTools
+	// and stores the resulting ToolMap on request state for response restoration.
+	// Call after clearing attempt mappings; validation or collision failures write
+	// a local HTTP 400 rejection on tools before returning the error.
+	AdaptClientTools(ctx context.Context, model string, body []byte) ([]byte, error)
 	// BindMessagesBridge records the attempt's bridge classification for later
 	// request construction.
 	BindMessagesBridge(bool)
@@ -209,12 +185,6 @@ type PreludePorts interface {
 	// MappedModel resolves the selected provider's upstream identity for a caller
 	// model.
 	MappedModel(string) string
-	// PassthroughEffort resolves effective effort from prepared bytes and the
-	// mapped model.
-	PassthroughEffort([]byte, string) *string
-	// Log writes the preparation diagnostic message with its supplied formatting
-	// arguments.
-	Log(string, ...any)
 }
 
 // PreparePrelude applies admission and compatibility preparation before
@@ -236,7 +206,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 	// later provider transforms cannot reintroduce declarations the group policy
 	// removed.
 	if p.BlockGroupImages() {
-		body, _, err = p.StripImages(body)
+		body, _, err = gatewayprovider.StripOpenAIImageGenerationToolsFromRawPayload(body)
 		if err != nil {
 			return nil, err
 		}
@@ -259,11 +229,12 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 	// Adopt platform-compatible tool schemas before route selection; later tool
 	// adaptation and namespace policy must inspect the same declarations being
 	// forwarded.
-	if updated, changed, err := p.ToolSchemas(body); err != nil {
+	if updated, changed, err := gatewayprovider.SanitizeOpenAIResponsesToolSchemasForPlatform(body, profile.Platform); err != nil {
 		return nil, err
 	} else if changed {
 		body = updated
 	}
+	value.SanitizedToolSchemasPlatform = profile.Platform
 	// OAuth Responses accepts the platform reasoning-mode normalization here
 	// before Lite and Compact policy inspect the body for their own compatibility
 	// requirements.
@@ -292,13 +263,13 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 	// Compact preparation applies its field whitelist first, then repairs API Key
 	// replay state; namespace handling uses the adopted result of both steps.
 	if value.Compact {
-		if updated, changed, err := p.CompactBody(body); err != nil {
+		if updated, changed, err := openai.NormalizeOpenAICompactRequestBody(body); err != nil {
 			return nil, err
 		} else if changed {
 			body = updated
 		}
 		if profile.OpenAI && profile.APIKey {
-			if updated, changed, err := p.CompactAPIKeyReplay(body); err != nil {
+			if updated, changed, err := openai.NormalizeOpenAIAPIKeyStoreFalseReasoningReplay(body, true); err != nil {
 				return nil, err
 			} else if changed {
 				body = updated
@@ -309,18 +280,19 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 	// restoration state before historical tool calls are cleaned for that same
 	// route.
 	if p.FlattenRequired(value.Transport, profile.Passthrough, value.Compact) {
-		body, err = p.Flatten(body)
+		body, err = p.Flatten(ctx, body)
 		if err != nil {
 			p.Reject(Rejection{Status: 400, Type: "invalid_request_error", Message: err.Error(), Param: "tools", ObserveUpstream: true})
 			return nil, err
 		}
+		value.SanitizedToolSchemasPlatform = ""
 	}
 	// Retention follows the selected protocol policy. Earlier turns may own the
 	// declaration, so the current body cannot establish that a call namespace is
 	// disposable.
 	if p.StripNamespacesRequired(value.Transport, profile.Passthrough) {
 		keep := p.KeepNamespaces(value.Transport, profile.Passthrough, value.Compact)
-		body, err = p.StripNamespaces(body, keep)
+		body, err = protocolopenai.StripOpenAIResponsesInputNamespaces(body, keep)
 		if err != nil {
 			p.Reject(Rejection{Status: 400, Type: "invalid_request_error", Message: err.Error(), Param: "input", ObserveUpstream: true})
 			return nil, err
@@ -329,10 +301,18 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 	// Native DeepSeek API Key Responses lowers client-tool shapes after namespace
 	// preparation, allowing the response adapter to restore those tools for the
 	// caller.
-	if profile.EncodeResponsesClientTools && profile.APIKey && !value.Compact && p.NeedsClientTools(body) {
-		body, err = p.AdaptClientTools(body)
-		if err != nil {
-			return nil, fmt.Errorf("adapt DeepSeek Responses client tools: %w", err)
+	if profile.EncodeResponsesClientTools && profile.APIKey && !value.Compact {
+		rawModel := requeststate.NewOpenAIRequestView(body).Model
+		adaptModel := p.MappedModel(rawModel)
+		if adaptModel == "" {
+			adaptModel = rawModel
+		}
+		if p.NeedsClientToolAdaptation(ctx, adaptModel, body) {
+			body, err = p.AdaptClientTools(ctx, adaptModel, body)
+			if err != nil {
+				return nil, err
+			}
+			value.SanitizedToolSchemasPlatform = ""
 		}
 	}
 	value.Body = body
@@ -345,7 +325,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 		}
 		return value, nil
 	}
-	if err := p.ValidateEffort(body, value.View.Model); err != nil {
+	if err := requeststate.ValidateOpenAIReasoningEffort(body, value.View.Model); err != nil {
 		p.Reject(Rejection{Status: 400, Type: "invalid_request_error", Message: err.Error(), Param: "reasoning.effort"})
 		return nil, err
 	}
@@ -361,7 +341,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 	// credentials; every adopted repair refreshes both byte snapshots and the
 	// decoded request view.
 	if profile.OpenAI && (profile.APIKey || profile.OAuthLike) {
-		if updated, changed, err := p.ReasoningReplay(body); err != nil {
+		if updated, changed, err := openai.NormalizeOpenAIResponsesReasoningContentReplay(body); err != nil {
 			return nil, fmt.Errorf("normalize OpenAI Responses reasoning content replay: %w", err)
 		} else if changed {
 			body = updated
@@ -369,7 +349,8 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 			value.OriginalBody = body
 			value.View = requeststate.NewOpenAIRequestView(body)
 		}
-		if updated, changed, err := p.InputItemIDs(body); err != nil {
+		value.SanitizedReasoningReplay = true
+		if updated, changed, err := gatewayprovider.SanitizeOpenAIResponsesInputItemIDs(body); err != nil {
 			return nil, fmt.Errorf("sanitize OpenAI Responses input item IDs: %w", err)
 		} else if changed {
 			body = updated
@@ -377,8 +358,9 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 			value.OriginalBody = body
 			value.View = requeststate.NewOpenAIRequestView(body)
 		}
+		value.SanitizedInputItemIDs = true
 	}
-	value.MessagesBridge = p.MessagesBridge(body)
+	value.MessagesBridge = gatewayprovider.IsOpenAICompatMessagesBridgeBody(body)
 	p.BindMessagesBridge(value.MessagesBridge)
 	value.CodexCLI = p.CodexClient()
 	if value.CodexCLI {
@@ -394,17 +376,18 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 		// capture; mark that invalidation so later image policy reevaluates the
 		// appropriate request evidence.
 		if value.ImageToolPolicy == "strip" {
-			if updated, changed, err := p.StripImages(body); err != nil {
+			if updated, changed, err := gatewayprovider.StripOpenAIImageGenerationToolsFromRawPayload(body); err != nil {
 				return nil, err
 			} else if changed {
 				body = updated
 				value.Body = body
 				value.OriginalBody = body
 				value.ImageIntentInvalidated = true
-				p.Log("[OpenAI] Stripped /responses image_generation tool for Codex client by provider policy")
+				logging.LegacyPrintf("service.openai_gateway", "[OpenAI] Stripped /responses image_generation tool for Codex client by provider policy")
 			}
 		}
-		value.ReasoningEffort = p.PassthroughEffort(body, p.MappedModel(value.View.Model))
+		mappedModel := p.MappedModel(value.View.Model)
+		value.ReasoningEffort = gatewayprovider.ApplyThinkingEnabledFallback(requeststate.ExtractOpenAIReasoningEffortFromBody(body), body, mappedModel)
 		value.Route = DispatchPassthrough
 	}
 	return value, nil

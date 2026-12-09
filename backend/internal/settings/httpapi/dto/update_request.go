@@ -5,7 +5,6 @@ import (
 
 	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	gatewaydto "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	identitydto "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -37,11 +36,12 @@ type UpdateSettingsRequest struct {
 	// ResponsesWS retains submitted JSON bytes, including null, while omission
 	// leaves a nil value. The registered WebSocket participant validates supplied
 	// objects and combines them with its deployment defaults.
-	ResponsesWS                      json.RawMessage `json:"responses_ws,omitempty"`              // raw Responses WebSocket override JSON
-	RegistrationEnabled              bool            `json:"registration_enabled"`                // new account registration switch
-	EmailVerifyEnabled               bool            `json:"email_verify_enabled"`                // registration email verification switch
-	RegistrationEmailSuffixWhitelist []string        `json:"registration_email_suffix_whitelist"` // allowed registration email domain suffixes
-	RegistrationEmailNormalization   bool            `json:"registration_email_normalization"`    // registration mailbox normalization switch
+	ResponsesWS json.RawMessage `json:"responses_ws,omitempty" jsonschema:"Optional Responses WebSocket runtime parameter overrides JSON object (merged with deployment defaults; pass null to reset)."` // raw Responses WebSocket override JSON
+
+	RegistrationEnabled              bool     `json:"registration_enabled"`                // new account registration switch
+	EmailVerifyEnabled               bool     `json:"email_verify_enabled"`                // registration email verification switch
+	RegistrationEmailSuffixWhitelist []string `json:"registration_email_suffix_whitelist"` // allowed registration email domain suffixes
+	RegistrationEmailNormalization   bool     `json:"registration_email_normalization"`    // registration mailbox normalization switch
 	// RegistrationEmailDomainQuotaEnabled and UserEmailChangeEnabled merge with
 	// the prior Snapshot when nil. A nonnil false is a supplied switch value,
 	// while non-pointer fields use the handler's raw-presence filtering.
@@ -320,8 +320,6 @@ type UpdateSettingsRequest struct {
 	EnableClaudeOAuthSystemPromptInjection *bool   `json:"enable_claude_oauth_system_prompt_injection"` // Claude OAuth system-block injection switch
 	ClaudeOAuthSystemPrompt                *string `json:"claude_oauth_system_prompt"`                  // source Claude OAuth extension prompt
 	ClaudeOAuthSystemPromptBlocks          *string `json:"claude_oauth_system_prompt_blocks"`           // configured Claude OAuth system-block JSON
-	EnableAnthropicCacheTTL1hInjection     *bool   `json:"enable_anthropic_cache_ttl_1h_injection"`     // Anthropic one-hour cache TTL switch
-	RewriteMessageCacheControl             *bool   `json:"rewrite_message_cache_control"`               // message cache-control rewriting switch
 	EnableClientDatelineNormalization      *bool   `json:"enable_client_dateline_normalization"`        // Anthropic dateline normalization switch
 	AntigravityUserAgentVersion            *string `json:"antigravity_user_agent_version"`              // configured Antigravity user-agent version
 	OpenAICodexUserAgent                   *string `json:"openai_codex_user_agent"`                     // configured full Codex user-agent text
@@ -336,6 +334,7 @@ type UpdateSettingsRequest struct {
 	PaymentVisibleMethodAlipayEnabled *bool   `json:"payment_visible_method_alipay_enabled"` // Alipay purchase-method visibility switch
 	PaymentVisibleMethodWxpayEnabled  *bool   `json:"payment_visible_method_wxpay_enabled"`  // WeChat Pay purchase-method visibility switch
 
+	AdvancedSchedulerPriorityMode                *string `json:"advanced_scheduler_priority_mode"`                 // configured priority pool strategy
 	AdvancedSchedulerStickyWeightedEnabled       *bool   `json:"advanced_scheduler_sticky_weighted_enabled"`       // sticky result weighting switch
 	AdvancedSchedulerSubscriptionPriorityEnabled *bool   `json:"advanced_scheduler_subscription_priority_enabled"` // subscription priority preference switch
 	AdvancedSchedulerEWMAErrorRateAlpha          *string `json:"advanced_scheduler_ewma_error_rate_alpha"`         // configured error-rate smoothing coefficient
@@ -358,12 +357,16 @@ type UpdateSettingsRequest struct {
 	// flag used for the wider Ops JSON merge.
 	OpenAIQuotaAutoPauseSettings *provider.QuotaAutoPauseSettings `json:"openai_provider_quota_auto_pause"` // global OpenAI quota pause thresholds
 
-	BalanceLowNotifyEnabled         *bool                           `json:"balance_low_notify_enabled"`         // low-balance mail notification switch
-	BalanceLowNotifyThreshold       *float64                        `json:"balance_low_notify_threshold"`       // low-balance mail trigger amount
-	BalanceLowNotifyRechargeURL     *string                         `json:"balance_low_notify_recharge_url"`    // source low-balance recharge destination
-	SubscriptionExpiryNotifyEnabled *bool                           `json:"subscription_expiry_notify_enabled"` // subscription expiry mail notification switch
-	ProviderQuotaNotifyEnabled      *bool                           `json:"provider_quota_notify_enabled"`      // provider quota mail notification switch
-	ProviderQuotaNotifyEmails       *[]identitydto.NotifyEmailEntry `json:"provider_quota_notify_emails"`       // provider quota mail recipient records
+	BalanceLowNotifyEnabled         *bool                           `json:"balance_low_notify_enabled"`          // low-balance mail notification switch
+	BalanceLowNotifyThreshold       *float64                        `json:"balance_low_notify_threshold"`        // low-balance mail trigger amount
+	BalanceLowNotifyRechargeURL     *string                         `json:"balance_low_notify_recharge_url"`     // source low-balance recharge destination
+	SubscriptionExpiryNotifyEnabled *bool                           `json:"subscription_expiry_notify_enabled"`  // subscription expiry mail notification switch
+	ChatCostGuardEnabled            *bool                           `json:"chat_cost_guard_enabled"`             // enables chat cost precheck and holds
+	ChatCostGuardMaxRequestCost     *float64                        `json:"chat_cost_guard_max_request_cost"`    // global single-request cap, 0 disables
+	ChatCostGuardOverdraftTolerance *float64                        `json:"chat_cost_guard_overdraft_tolerance"` // allowed overdraft buffer for positive accounts
+	ChatCostGuardEstimateMultiplier *float64                        `json:"chat_cost_guard_estimate_multiplier"` // safety multiplier applied to base estimate
+	ProviderQuotaNotifyEnabled      *bool                           `json:"provider_quota_notify_enabled"`       // provider quota mail notification switch
+	ProviderQuotaNotifyEmails       *[]identitydto.NotifyEmailEntry `json:"provider_quota_notify_emails"`        // provider quota mail recipient records
 
 	// Payment pointer fields use nil for omitted or null input. The payment
 	// participant skips literal null before preparing its partial configuration;
@@ -385,6 +388,8 @@ type UpdateSettingsRequest struct {
 	PaymentRechargeBonusMode         *string                      `json:"payment_recharge_bonus_mode"`          // bonus or discount selection
 	PaymentRechargeBonusNotice       *string                      `json:"payment_recharge_bonus_notice"`        // campaign Markdown display text
 	PaymentRechargeBonusEndsAt       *string                      `json:"payment_recharge_bonus_ends_at"`       // RFC3339 deadline, empty is ongoing
+	PaymentBaseCurrency              *string                      `json:"payment_base_currency"`                // three-letter ISO pricing base currency
+	PaymentExchangeRates             payment.ExchangeRateSettings `json:"payment_exchange_rates"`               // foreign currency rates in base currency
 	PaymentSubscriptionUSDToCNYRate  *float64                     `json:"payment_subscription_usd_to_cny_rate"` // subscription USD-to-CNY conversion rate
 	PaymentRechargeFeeRate           *float64                     `json:"payment_recharge_fee_rate"`            // global recharge fee percentage
 	PaymentMethodFees                payment.MethodFeeSettings    `json:"payment_method_fees"`                  // per-method recharge fee settings
@@ -417,8 +422,6 @@ type UpdateSettingsRequest struct {
 	// CyberSessionBlockTTLSeconds retains prior lifetime when nil. A supplied
 	// nonpositive value is rejected before moderation can prepare a persistent TTL.
 	CyberSessionBlockTTLSeconds *int `json:"cyber_session_block_ttl_seconds"` // seconds
-
-	OpenAIFastPolicySettings *gatewaydto.OpenAIFastPolicySettings `json:"openai_fast_policy_settings,omitempty"` // OpenAI service-tier matching rule object
 
 	// ProviderSchedulingThresholds retains saved state when nil. A supplied
 	// map replaces supported platform percentages after provider validation; 100

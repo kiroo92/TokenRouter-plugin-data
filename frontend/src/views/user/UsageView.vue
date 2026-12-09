@@ -3,6 +3,7 @@
     <div class="space-y-4">
       <UsageStatsCards
         :stats="usageStats"
+        :loading="endpointStatsLoading"
         :show-provider-cost="false"
         :show-standard-cost="false"
       />
@@ -233,7 +234,8 @@
                 <div
                   v-if="showColumnDropdown"
                   :inert="!showColumnDropdown || undefined"
-                  class="dropdown right-0 top-full z-50 mt-1 max-h-menu w-48 overflow-y-auto"
+                  class="dropdown top-full z-50 mt-1 max-h-menu overflow-y-auto"
+                  :style="columnPanelStyle"
                 >
                   <button
                     v-for="col in currentToggleableColumns"
@@ -247,7 +249,7 @@
                       v-if="isCurrentColumnVisible(col.key)"
                       name="check"
                       size="sm"
-                      class="text-primary-500"
+                      class="text-primary-700 dark:text-primary-500"
                       :animate-on-hover="false"
                     />
                   </button>
@@ -263,11 +265,24 @@
             <button
               v-if="activeTab !== 'errors'"
               type="button"
-              @click="exportToCSV"
-              :disabled="exporting"
+              data-testid="user-usage-export-btn"
+              @click="openExportDialog"
               class="btn btn-primary whitespace-nowrap px-3 sm:px-4"
             >
-              {{ exporting ? t('usage.exporting') : t('usage.exportCsv') }}
+              <Icon
+                v-if="activeExportCount > 0"
+                name="loader"
+                size="sm"
+                class="animate-spin"
+                :animate-on-hover="false"
+              />
+              <span>
+                {{
+                  activeExportCount > 0
+                    ? t('usage.exportPanel.activeCountLabel', { count: activeExportCount })
+                    : t('usage.exportCsv')
+                }}
+              </span>
             </button>
           </div>
         </div>
@@ -307,6 +322,7 @@
           :show-provider-billing="false"
           :show-standard-cost="false"
           :show-upstream-endpoint="false"
+          :show-protocol-conversion="false"
           :user-clickable="false"
           :compact-user-column="isTeamOwner"
           :show-ip-geo-toolbar="false"
@@ -340,10 +356,22 @@
       />
     </div>
   </AppLayout>
+  <UsageExportDialog
+    :show="showExportDialog"
+    mode="user"
+    :start-date="startDate"
+    :end-date="endDate"
+    :filters="filters"
+    :filter-labels="exportFilterLabels"
+    @close="showExportDialog = false"
+    @tasks-changed="handleDialogTasksChanged"
+    @active-ids-changed="handleDialogActiveIdsChanged"
+  />
 </template>
 
 <script setup lang="ts">
 import RequestIdFilterField from '@/components/common/RequestIdFilterField.vue'
+import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
 import { useLocaleRefresh } from '@/composables/useLocaleRefresh'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import { vContentReveal } from '@/directives/contentReveal'
@@ -385,16 +413,21 @@ import EndpointDistributionChart from '@/components/charts/EndpointDistributionC
 import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import TeamMemberUsageCharts from '@/components/charts/TeamMemberUsageCharts.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
+import UsageExportDialog from '@/components/usage/UsageExportDialog.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
-import { formatReasoningEffortMapping } from '@/utils/format'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
+import { useUsageExportIndicator } from '@/composables/useUsageExportIndicator'
+import { isTeamMissingError } from '@/utils/apiError'
 import {
-  getBillingModeLabel,
-  getDisplayBillingMode as resolveDisplayBillingMode,
-} from '@/utils/billingMode'
-import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
-import { calculateUsageTps } from '@/utils/usageTps'
+  formatLocalDate,
+  getGranularityForRange,
+  isDateOnlyRangeValue,
+  isRollingRangePreset,
+  rangeEndpointToRFC3339,
+  resolveRollingRange,
+  type RollingRangePreset,
+} from '@/utils/dateRange'
+import { requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import type {
   EndpointStat,
   GroupStat,
@@ -407,24 +440,24 @@ import type {
   UserErrorRequest,
 } from '@/api/usage.types'
 import type { Column } from '@/components/common/table/types'
+import type { UsageExportFilterLabel } from '@/types/ui'
 import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 
 // UsageView.vue loads personal and team usage with summaries, charts, error records, and
-// CSV export. Nullable selector values are normalized before querying, and request-ID
-// searches omit date limits while skipping distribution queries. Team owners receive the
-// member column and aggregate member history.
+// background CSV exports. Nullable selector values are normalized before querying, and
+// request-ID searches omit date limits while skipping distribution queries. Team owners
+// receive the member column and aggregate member history.
 //
 // Usage lists cancel superseded requests, and statistics loaders compare request sequences
 // before publishing results. Error retrieval checks the public visibility setting before
 // sending, with separate pagination and preferences. Locale refresh reloads visible errors
-// or clears inactive rows for the next visit. Export uses the user API and user-visible
-// fields, and browser column preferences remain separate from administrator settings.
+// or clears inactive rows for the next visit. Export opens UsageExportDialog with inherited
+// date bounds and filter chips, while browser column preferences remain separate from
+// administrator settings.
 
 // Translation and application notifications provide labels and request feedback for usage
 // records, filters, and export actions.
 const { t } = useI18n()
-// Export headers identify account charges and standard costs with their respective units.
-const { balanceUnitName, usdUnitName } = useBalanceDisplay()
 const appStore = useAppStore()
 
 // DistributionMetric selects token count or actual charge for distribution charts.
@@ -435,6 +468,8 @@ type EndpointSource = 'inbound' | 'upstream' | 'path'
 // Usage display state stores the current summary and page separately from trend and
 // distribution responses used by charts.
 const usageStats = ref<UsageStatsResponse | null>(null)
+// The summary scope identifies the filters that own the displayed numeric totals.
+let usageStatsScope = ''
 const usageLogs = ref<UsageLog[]>([])
 const trendData = ref<TrendDataPoint[]>([])
 const requestedModelStats = ref<ModelStat[]>([])
@@ -454,14 +489,16 @@ const teamMemberSeries = ref<
   }>
 >([])
 
-// Loading flags distinguish the records table, chart requests, and export operation so each
-// section can render its own progress.
+// Loading flags distinguish the records table and chart requests so each section can render
+// its own progress while showExportDialog coordinates background CSV export tasks.
 const loading = ref(false)
 const chartsLoading = ref(false)
 const modelStatsLoading = ref(false)
-const endpointStatsLoading = ref(false)
+const endpointStatsLoading = ref(true)
 const teamChartsLoading = ref(false)
-const exporting = ref(false)
+const showExportDialog = ref(false)
+const { activeExportCount, handleDialogTasksChanged, handleDialogActiveIdsChanged } =
+  useUsageExportIndicator('user', showExportDialog)
 // Error request state owns separate paging, sort, filters, loading, and totals so switching
 // tabs does not reuse usage pagination.
 const errorRows = ref<UserErrorRequest[]>([])
@@ -546,10 +583,11 @@ const errorCategoryOptions = computed<SelectOption[]>(() =>
   ),
 )
 
-// errorStatusOptions uses common status codes shared with administrator filters, keeping
-// codes selectable even when absent from the current page.
+// errorStatusOptions includes HTTP 200 for in-band stream errors alongside common status
+// codes shared with administrator filters, keeping codes selectable across pages.
 const errorStatusOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('usage.errors.allStatuses') },
+  { value: 200, label: '200' },
   ...COMMON_ERROR_STATUS_CODES.map((c) => ({ value: c, label: String(c) })),
 ])
 
@@ -567,28 +605,14 @@ let statsReqSeq = 0
 let modelStatsReqSeq = 0
 let teamStatsReqSeq = 0
 
-// formatLocalDate formats browser-local calendar components for date input fields.
-const formatLocalDate = (date: Date): string =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-
-// getGranularityForRange uses hourly buckets for local-midnight endpoints at most one day
-// apart. Longer or invalid ranges select daily buckets through the final comparison result
-// used by the chart.
-const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
-  const startTime = new Date(`${start}T00:00:00`).getTime()
-  const endTime = new Date(`${end}T00:00:00`).getTime()
-  // Round partial elapsed days upward to choose hourly or daily chart
-  // buckets.
-  return Math.ceil((endTime - startTime) / (1000 * 60 * 60 * 24)) <= 1 ? 'hour' : 'day'
-}
-
 // defaultDate initializes both endpoints to the same browser-local calendar day,
 // so the initial records and charts cover today.
 const defaultDate = formatLocalDate(new Date())
-// Date state supplies the selected calendar range to filters and determines trend
-// granularity when the range changes.
+// Date state supplies the selected range to filters and tracks any active rolling window
+// so manual refreshes resample from now while paging and sorting keep stable bounds.
 const startDate = ref(defaultDate)
 const endDate = ref(defaultDate)
+const activeRollingPreset = ref<RollingRangePreset | null>(null)
 // granularity selects hourly or daily trend buckets, while distribution selectors choose
 // the displayed metric and endpoint source.
 const granularity = ref<'day' | 'hour'>(getGranularityForRange(startDate.value, endDate.value))
@@ -626,8 +650,8 @@ type UsageFilterState = Omit<
   request_type: UsageRequestType | null
 }
 
-// filters owns the mutable usage query selection; page changes and exports combine these
-// values with sorting and paging.
+// filters owns the mutable usage query selection; page changes combine these values with
+// sorting and paging, while background exports inherit active predicates.
 const filters = ref<UsageFilterState>({
   start_date: startDate.value,
   end_date: endDate.value,
@@ -640,15 +664,14 @@ const filters = ref<UsageFilterState>({
   native_compaction_v2: null,
 })
 
-// pagination holds the current one-based page, persisted page size, and most recently
+// pagination holds the current one-based page, configured page size, and most recently
 // returned matching-record total.
 const pagination = reactive({
   page: 1,
-  page_size: getPersistedPageSize(),
+  page_size: normalizeTablePageSize(),
   total: 0,
 })
-// sortState holds the server sort column and direction used consistently by displayed pages
-// and exports.
+// sortState holds the server sort column and direction used by displayed usage pages.
 const sortState = reactive({
   sort_by: 'created_at',
   sort_order: 'desc' as 'asc' | 'desc',
@@ -771,8 +794,7 @@ const normalizedFilters = computed<UsageQueryParams>(() => {
 })
 
 // buildUsageListParams combines pagination, normalized filters, and the current server
-// sort. Displayed pages and CSV retrieval share this builder so their query selection and
-// ordering follow the same rules.
+// sort for the displayed usage record table.
 const buildUsageListParams = (page: number, pageSize: number): UsageQueryParams => ({
   page,
   page_size: pageSize,
@@ -819,25 +841,29 @@ const loadLogs = async () => {
 // summary can publish results.
 //
 // Current success replaces summary and inbound endpoint counts, clearing unsupported
-// upstream and raw-path arrays. Current failure clears endpoint arrays but retains the
-// earlier summary. The same sequence protects the loading flag, preventing a late
+// upstream and raw-path arrays. Current failure clears endpoint arrays and retains the
+// earlier summary only when its filtered scope matches. The same sequence protects the loading flag, preventing a late
 // completion from ending progress for a newer summary request.
 const loadStats = async () => {
   // Capture summary ownership before fetching so current statistics and
   // endpoint arrays publish together, with loading cleanup under the same
   // generation.
   const seq = ++statsReqSeq
+  const params = normalizedFilters.value
+  const scope = JSON.stringify(params)
+  if (scope !== usageStatsScope) usageStats.value = null
   endpointStatsLoading.value = true
   try {
-    const stats = await usageAPI.getStats(normalizedFilters.value)
+    const stats = await usageAPI.getStats(params)
     if (seq !== statsReqSeq) return
+    usageStatsScope = scope
     usageStats.value = stats
     inboundEndpointStats.value = stats.endpoints || []
     upstreamEndpointStats.value = []
     endpointPathStats.value = []
   } catch (error) {
-    // Only the newest failed summary clears endpoint arrays; the earlier summary total
-    // remains visible until another successful response replaces it.
+    // Only the active request clears charts when it fails; a matching summary
+    // remains available because its totals came from the same queried filters.
     if (seq !== statsReqSeq) return
     console.error('Failed to load usage stats:', error)
     inboundEndpointStats.value = []
@@ -972,10 +998,17 @@ const resetCurrentFilters = () => {
   applyFilters()
 }
 
-// refreshData reloads usage records and statistics under the current selection. It also
-// requests owner member charts and active error rows; each loader owns its visibility guard
-// and completion state.
+// refreshData resamples an active rolling preset, then reloads usage records and statistics
+// under the current selection. It also requests owner member charts and active error rows;
+// each loader owns its visibility guard and completion state.
 const refreshData = () => {
+  if (activeRollingPreset.value) {
+    const refreshed = resolveRollingRange(activeRollingPreset.value)
+    startDate.value = refreshed.startDate
+    endDate.value = refreshed.endDate
+    filters.value.start_date = refreshed.startDate
+    filters.value.end_date = refreshed.endDate
+  }
   void loadLogs()
   void loadStats()
   void loadModelStats()
@@ -984,14 +1017,15 @@ const refreshData = () => {
   if (activeTab.value === 'errors') void loadErrors()
 }
 
-// onDateRangeChange synchronizes the displayed dates with query filters and chooses trend
-// granularity. It then applies filters, resetting record pagination before dependent usage
-// requests start using the new range.
+// onDateRangeChange synchronizes the displayed dates with query filters, tracks whether a
+// rolling preset is active, and chooses trend granularity. It then applies filters,
+// resetting record pagination before dependent usage requests start using the new range.
 const onDateRangeChange = (range: {
-  startDate: string // beginning calendar date
-  endDate: string // ending calendar date
+  startDate: string // beginning local date or timestamp
+  endDate: string // ending local date or timestamp
   preset: string | null // optional date preset identifier
 }) => {
+  activeRollingPreset.value = isRollingRangePreset(range.preset) ? range.preset : null
   startDate.value = range.startDate
   endDate.value = range.endDate
   filters.value.start_date = range.startDate
@@ -1029,146 +1063,91 @@ const handleIpGeoBatchFailed = () => {
   appStore.showError(t('usage.ipGeo.batchFailed'))
 }
 
-// getRequestTypeExportText translates the resolved request mode for a CSV cell. Unknown
-// modes use a translated unknown label after the shared resolver handles historical stream
-// and request-type fields.
-const getRequestTypeExportText = (log: UsageLog): string => {
-  const requestType = resolveUsageRequestType(log)
-  if (requestType === 'cyber') return t('usage.cyber')
-  if (requestType === 'live') return t('usage.live')
-  if (requestType === 'ws_v2') return t('usage.ws')
-  if (requestType === 'stream') return t('usage.stream')
-  if (requestType === 'sync') return t('usage.sync')
-  return t('usage.unknown')
+// openExportDialog opens the background CSV export panel with inherited date bounds and
+// active filter chips.
+const openExportDialog = () => {
+  showExportDialog.value = true
 }
 
-// getDisplayBillingMode delegates billing-mode selection to the shared usage resolver.
-// Historical rows can derive image mode from image count, and callers receive the
-// resolver's nullable result when mode remains unknown.
-const getDisplayBillingMode = (
-  row: Pick<UsageLog, 'billing_mode' | 'image_count'> | null | undefined,
-): string | null | undefined => resolveDisplayBillingMode(row)
+// exportFilterLabels summarizes active usage predicates into human-readable chips for
+// UsageExportDialog, preserving zero-valued balance billing and false-valued compaction.
+const exportFilterLabels = computed<UsageExportFilterLabel[]>(() => {
+  const chips: UsageExportFilterLabel[] = []
+  const current = filters.value
 
-// escapeCSVValue serializes one value for the CSV writer, returning empty text for nullish
-// values. Quotes are doubled, and fields containing CSV separators or line breaks receive
-// enclosing quotes.
-//
-// Values beginning with spreadsheet formula prefixes receive a quoted apostrophe prefix
-// before export. This retains the displayed cell text as text when common spreadsheet
-// readers would otherwise evaluate it. The transformation is applied to every data cell and
-// header before rows are joined.
-const escapeCSVValue = (value: unknown): string => {
-  if (value == null) return ''
-  const str = String(value)
-  // Escape quotes before adding CSV enclosure or the spreadsheet text prefix so embedded
-  // delimiters remain part of the same cell value.
-  const escaped = str.replace(/"/g, '""')
-  if (/^[=+\-@\t\r]/.test(str)) return `"\'${escaped}"`
-  if (/[,"\n\r]/.test(str)) return `"${escaped}"`
-  return str
-}
-
-// exportToCSV retrieves all expected usage pages and downloads their user-facing columns as
-// UTF-8 CSV. A zero displayed total returns with a warning, and each page uses the shared
-// filter and sort builder.
-//
-// The initial total determines page count, while returned rows supply actual cell data.
-// Text escapes prevent delimiters and formula prefixes from changing spreadsheet
-// interpretation. Costs, request mode, and TPS follow their owning user fields and shared
-// formatters. A temporary Blob URL triggers the download and is revoked afterward;
-// settlement clears export progress. Monetary headers identify account units and USD
-// costs while each data cell retains its recorded numeric precision.
-const exportToCSV = async () => {
-  if (pagination.total === 0) {
-    appStore.showWarning(t('usage.noDataToExport'))
-    return
+  if (typeof current.request_id === 'string' && current.request_id.trim() !== '') {
+    chips.push({
+      key: 'request_id',
+      label: t('requests.id'),
+      value: current.request_id.trim(),
+    })
   }
-  exporting.value = true
-  appStore.showInfo(t('usage.preparingExport'))
-  try {
-    const allLogs: UsageLog[] = []
-    const pageSize = 100
-    // Round upward to include a final partially filled export page.
-    const totalPages = Math.ceil(pagination.total / pageSize)
-    for (let page = 1; page <= totalPages; page++) {
-      const response = await usageAPI.query(buildUsageListParams(page, pageSize))
-      allLogs.push(...response.items)
-    }
-    if (allLogs.length === 0) {
-      appStore.showWarning(t('usage.noDataToExport'))
-      return
-    }
-    const headers = [
-      t('usage.time'),
-      t('usage.apiKeyFilter'),
-      t('usage.model'),
-      t('usage.reasoningEffort'),
-      t('usage.inboundEndpoint'),
-      t('admin.usage.ipAddress'),
-      t('usage.type'),
-      t('admin.usage.billingMode'),
-      t('admin.usage.inputTokens'),
-      t('admin.usage.outputTokens'),
-      t('admin.usage.cacheReadTokens'),
-      t('admin.usage.cacheCreationTokens'),
-      t('usage.rate'),
-      `${t('usage.userBilled')} (${balanceUnitName.value})`,
-      `${t('usage.original')} (${usdUnitName})`,
-      t('usage.firstToken'),
-      t('usage.ttftMode'),
-      t('usage.duration'),
-      t('usage.tpsExport'),
-    ]
-    const rows = allLogs.map((log) =>
-      [
-        log.created_at,
-        log.api_key?.name || '',
-        log.model,
-        formatReasoningEffortMapping(log.requested_reasoning_effort, log.reasoning_effort),
-        log.inbound_endpoint || '',
-        log.ip_address || '',
-        getRequestTypeExportText(log),
-        getBillingModeLabel(getDisplayBillingMode(log), t),
-        log.input_tokens,
-        log.output_tokens,
-        log.cache_read_tokens,
-        log.cache_creation_tokens,
-        log.rate_multiplier,
-        log.actual_cost.toFixed(8),
-        log.total_cost.toFixed(8),
-        log.ttft_ms ?? '',
-        log.ttft_mode === 'first_event'
-          ? t('usage.latencyFirstEvent')
-          : log.ttft_mode === 'first_output'
-            ? t('usage.latencyFirstToken')
-            : '',
-        log.duration_ms ?? '',
-        calculateUsageTps(log)?.toFixed(1) ?? '',
-      ].map(escapeCSVValue),
-    )
-    const csvContent = [
-      headers.map(escapeCSVValue).join(','),
-      ...rows.map((row) => row.join(',')),
-    ].join('\n')
-    // Prefix UTF-8 data for spreadsheet decoding, then create a temporary URL used by the
-    // download anchor before releasing that URL.
-    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' })
-    const url = window.URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `usage_${startDate.value}_to_${endDate.value}.csv`
-    link.click()
-    window.URL.revokeObjectURL(url)
-    appStore.showSuccess(t('usage.exportSuccess'))
-  } catch (error) {
-    // Report export failure and release busy state through finally; no success
-    // notification is emitted for a partially constructed download.
-    console.error('CSV Export failed:', error)
-    appStore.showError(t('usage.exportFailed'))
-  } finally {
-    exporting.value = false
+  if (typeof current.api_key_id === 'number' && current.api_key_id > 0) {
+    const keyName = apiKeys.value.find((item) => item.id === current.api_key_id)?.name
+    chips.push({
+      key: 'api_key_id',
+      label: t('usage.apiKeyFilter'),
+      value: keyName || `#${current.api_key_id}`,
+    })
   }
-}
+  if (typeof current.model === 'string' && current.model.trim() !== '') {
+    chips.push({
+      key: 'model',
+      label: t('usage.model'),
+      value: current.model.trim(),
+    })
+  }
+  if (typeof current.group_id === 'number' && current.group_id > 0) {
+    const groupName = groups.value.find((item) => item.id === current.group_id)?.name
+    chips.push({
+      key: 'group_id',
+      label: t('admin.usage.group'),
+      value: groupName || `#${current.group_id}`,
+    })
+  }
+  if (typeof current.request_type === 'string' && current.request_type.trim() !== '') {
+    const typeLabel = requestTypeOptions.value.find(
+      (item) => item.value === current.request_type,
+    )?.label
+    chips.push({
+      key: 'request_type',
+      label: t('usage.type'),
+      value: typeLabel || current.request_type,
+    })
+  }
+  if (typeof current.billing_type === 'number' && !Number.isNaN(current.billing_type)) {
+    const billingLabel = billingTypeOptions.value.find(
+      (item) => item.value === current.billing_type,
+    )?.label
+    chips.push({
+      key: 'billing_type',
+      label: t('admin.usage.billingType'),
+      value: billingLabel || String(current.billing_type),
+    })
+  }
+  if (typeof current.billing_mode === 'string' && current.billing_mode.trim() !== '') {
+    const modeLabel = billingModeOptions.value.find(
+      (item) => item.value === current.billing_mode,
+    )?.label
+    chips.push({
+      key: 'billing_mode',
+      label: t('admin.usage.billingMode'),
+      value: modeLabel || current.billing_mode,
+    })
+  }
+  if (typeof current.native_compaction_v2 === 'boolean') {
+    const compactionLabel = compactionOptions.value.find(
+      (item) => item.value === current.native_compaction_v2,
+    )?.label
+    chips.push({
+      key: 'native_compaction_v2',
+      label: t('usage.compactionFilter'),
+      value: compactionLabel || String(current.native_compaction_v2),
+    })
+  }
+
+  return chips
+})
 
 // Usage column constants define mandatory fields, default hidden choices, and the browser
 // storage namespace for saved preferences.
@@ -1311,10 +1290,13 @@ const toggleCurrentColumn = (key: string) => {
   else toggleColumn(key)
 }
 
-// Column menu state owns the dropdown visibility and container used to recognize clicks
-// outside its controls.
+// Column menu state owns the dropdown visibility, container for outside-click dismissal,
+// and viewport-clamped horizontal style.
 const showColumnDropdown = ref(false)
 const columnDropdownRef = ref<HTMLElement | null>(null)
+const { panelStyle: columnPanelStyle } = useAnchoredPanel(columnDropdownRef, showColumnDropdown, {
+  widthRem: 12,
+})
 // handleColumnClickOutside closes the column menu when a document click lands outside its
 // container. A missing container leaves visibility untouched, allowing the handler to run
 // during mount transitions.
@@ -1324,42 +1306,137 @@ const handleColumnClickOutside = (event: MouseEvent) => {
   }
 }
 
+// filterOptionsReqSeq orders overlapping option refreshes so stale responses cannot overwrite
+// newer personal and team candidate sets.
+let filterOptionsReqSeq = 0
+
+// ownerScopeKey encodes the active team and user identity for owner-only member charts.
+// Non-owner memberships and missing teams return null so callers clear or reject stale
+// member-usage responses across role, team, and account transitions.
+const ownerScopeKey = (context: TeamContext | null): string | null =>
+  context?.membership.role === 'owner' ? `${context.team.id}:${context.membership.user_id}` : null
+
+// clearOwnerMemberState invalidates in-flight member-usage queries and clears owner-only
+// member records and chart series. Callers invoke it whenever owner authority ends or
+// switches teams or accounts so stale member data disappears even when other lookups fail.
+const clearOwnerMemberState = () => {
+  teamStatsReqSeq++
+  teamChartsLoading.value = false
+  teamMembers.value = []
+  teamMemberSeries.value = []
+}
+
+// clearTeamOwnerState clears the active team context alongside owner-only member records.
+// Invoking it also advances teamStatsReqSeq so pending member-usage responses cannot backfill.
+const clearTeamOwnerState = () => {
+  teamContext.value = null
+  clearOwnerMemberState()
+}
+
+// observeTeamMembershipLoss starts a team endpoint request and clears owner state as soon as
+// that individual call reports missing membership for the active option-refresh sequence. The
+// original rejection still propagates so Promise.allSettled prioritizes unexpected 500 errors.
+const observeTeamMembershipLoss = <T,>(seq: number, request: () => Promise<T>): Promise<T> => {
+  let pending: Promise<T>
+  try {
+    pending = request()
+  } catch (error) {
+    // Convert synchronous mock or client throws into rejections so cleanup and allSettled share one path.
+    pending = Promise.reject(error)
+  }
+  return pending.catch((error) => {
+    if (isTeamMissingError(error) && seq === filterOptionsReqSeq) {
+      // Clear owner columns and member-usage state immediately instead of waiting for the sibling request.
+      clearTeamOwnerState()
+    }
+    throw error
+  })
+}
+
+// loadTeamFilterData starts team identity discovery alongside personal option loads, then
+// fetches team keys and owner membership lists concurrently after identity resolves.
+//
+// Sequence validation runs as soon as teamAPI.current settles so confirmed role demotions,
+// team switches, or user changes immediately clear prior owner charts and invalidate older
+// memberUsage requests. Each concurrent key and member request clears team and owner state
+// the instant it reports missing membership, while Promise.allSettled still prioritizes any
+// unexpected server failure across both outcomes.
+const loadTeamFilterData = async (
+  seq: number,
+): Promise<{
+  context: TeamContext | null // Active team membership context or null when absent.
+  keys: TeamAPIKey[] // Visible team API keys.
+  members: TeamMembership[] // Team membership list for owners.
+}> => {
+  let context: TeamContext
+  try {
+    context = await teamAPI.current()
+  } catch (error) {
+    // Absence of a team is expected for personal accounts; current sequences clear prior
+    // owner state immediately while unexpected errors abort option publication.
+    if (!isTeamMissingError(error)) throw error
+    if (seq === filterOptionsReqSeq) {
+      clearTeamOwnerState()
+    }
+    return { context: null, keys: [], members: [] }
+  }
+
+  // Publish confirmed identity transitions immediately for the active sequence so demotions
+  // or switches to another team or user clear old owner charts before key/member lookups settle.
+  if (seq === filterOptionsReqSeq) {
+    const previousOwnerKey = ownerScopeKey(teamContext.value)
+    const nextOwnerKey = ownerScopeKey(context)
+    if (nextOwnerKey === null || (previousOwnerKey !== null && previousOwnerKey !== nextOwnerKey)) {
+      clearOwnerMemberState()
+    }
+    teamContext.value = context
+  } else {
+    return { context: null, keys: [], members: [] }
+  }
+
+  const [keysOutcome, membersOutcome] = await Promise.allSettled([
+    observeTeamMembershipLoss(seq, () => teamAPI.keys()),
+    context.membership.role === 'owner'
+      ? observeTeamMembershipLoss(seq, () => teamAPI.members())
+      : Promise.resolve<TeamMembership[]>([]),
+  ])
+
+  // Prioritize unexpected server failures over missing-membership errors deterministically
+  // regardless of whether keys or members rejected first.
+  if (keysOutcome.status === 'rejected' && !isTeamMissingError(keysOutcome.reason)) {
+    throw keysOutcome.reason
+  }
+  if (membersOutcome.status === 'rejected' && !isTeamMissingError(membersOutcome.reason)) {
+    throw membersOutcome.reason
+  }
+  if (keysOutcome.status === 'rejected' || membersOutcome.status === 'rejected') {
+    return { context: null, keys: [], members: [] }
+  }
+
+  return { context, keys: keysOutcome.value, members: membersOutcome.value }
+}
+
 // loadFilterOptions combines personal keys and groups with available team data. Personal
-// lookups start together; team context determines whether owner membership records are also
-// requested. Missing team membership is treated as a personal-only result.
+// lookups and team identity discovery start in parallel; team keys and owner membership
+// records wait for team identity resolution, and missing team membership publishes personal
+// choices alone.
 //
 // Keys and groups are deduplicated by numeric identity, and team-key group names augment
-// personal group choices. Unexpected team failures abort publication and are logged by the
-// outer handler. After options publish, owner member usage loads through its separate
-// scope-aware loader, retaining aggregate history supplied by that endpoint.
+// personal group choices. Unexpected failures abort publication and leave previous state
+// intact. After options publish, owner member usage loads through its scope-aware loader.
 const loadFilterOptions = async () => {
+  const seq = ++filterOptionsReqSeq
   try {
-    const [personalKeys, availableGroups] = await Promise.all([
+    const [personalKeys, availableGroups, teamData] = await Promise.all([
       keysAPI.list(1, 100, { scope: 'personal' }),
       userGroupsAPI.getAvailable('personal', undefined, false),
+      loadTeamFilterData(seq),
     ])
-    let teamKeys: TeamAPIKey[] = []
-    try {
-      teamContext.value = await teamAPI.current()
-      const requests: [Promise<TeamAPIKey[]>, Promise<TeamMembership[]> | null] = [
-        teamAPI.keys(),
-        teamContext.value.membership.role === 'owner' ? teamAPI.members() : null,
-      ]
-      teamKeys = await requests[0]
-      teamMembers.value = requests[1] ? await requests[1] : []
-    } catch (error: any) {
-      // Absence of a team is expected for personal accounts, so clear team state for known
-      // membership failures and propagate other failures.
-      const noTeam =
-        error?.reason === 'TEAM_NOT_FOUND' ||
-        error?.reason === 'TEAM_MEMBERSHIP_REQUIRED' ||
-        error?.response?.status === 404
-      if (!noTeam) throw error
-      teamContext.value = null
-      teamMembers.value = []
-    }
+    if (seq !== filterOptionsReqSeq) return
+    teamContext.value = teamData.context
+    teamMembers.value = teamData.members
     const uniqueKeys = new Map<number, UsageKeyOption>()
-    for (const key of [...personalKeys.items, ...teamKeys])
+    for (const key of [...personalKeys.items, ...teamData.keys])
       uniqueKeys.set(key.id, { id: key.id, name: key.name })
     apiKeys.value = [...uniqueKeys.values()]
     const uniqueGroups = new Map<number, UsageGroupOption>()
@@ -1369,7 +1446,7 @@ const loadFilterOptions = async () => {
         name: group.display_name || group.name,
         brand: group.display_brand,
       })
-    for (const key of teamKeys) {
+    for (const key of teamData.keys) {
       if (key.group_id && key.group_name)
         uniqueGroups.set(key.group_id, { id: key.group_id, name: key.group_name })
     }
@@ -1392,20 +1469,29 @@ const loadFilterOptions = async () => {
 // member history while preserving the backend's inclusion of departed members.
 const loadTeamMemberUsage = async () => {
   if (filters.value.request_id?.trim()) return
-  if (!isTeamOwner.value) {
-    teamMemberSeries.value = []
+  const targetOwnerKey = ownerScopeKey(teamContext.value)
+  if (!targetOwnerKey) {
+    clearOwnerMemberState()
     return
   }
-  // Capture member request ownership before fetching so successful actor rows
-  // and loading cleanup remain tied to the latest requested date range.
+  // Capture member request ownership and team/user scope before fetching so successful actor
+  // rows and loading cleanup remain tied to the latest requested date range and team owner.
   const seq = ++teamStatsReqSeq
   teamChartsLoading.value = true
   try {
+    // Keep date-only endpoints as calendar dates for the team calendar contract; serialize
+    // timestamp endpoints as explicit-offset RFC3339 so browser and server timezones match.
+    const fromParam = isDateOnlyRangeValue(startDate.value)
+      ? startDate.value
+      : (rangeEndpointToRFC3339(startDate.value) ?? startDate.value)
+    const toParam = isDateOnlyRangeValue(endDate.value)
+      ? endDate.value
+      : (rangeEndpointToRFC3339(endDate.value) ?? endDate.value)
     const series = await teamAPI.memberUsage({
-      from: startDate.value,
-      to: endDate.value,
+      from: fromParam,
+      to: toParam,
     })
-    if (seq !== teamStatsReqSeq) return
+    if (seq !== teamStatsReqSeq || ownerScopeKey(teamContext.value) !== targetOwnerKey) return
     teamMemberSeries.value = series.map((member) => ({
       userID: member.actor_user_id,
       label: member.display_name,
@@ -1414,11 +1500,13 @@ const loadTeamMemberUsage = async () => {
   } catch (error) {
     // Only the newest failed member query clears the chart series so an old rejection
     // cannot erase later team history.
-    if (seq !== teamStatsReqSeq) return
+    if (seq !== teamStatsReqSeq || ownerScopeKey(teamContext.value) !== targetOwnerKey) return
     console.error('Failed to load team member usage charts:', error)
     teamMemberSeries.value = []
   } finally {
-    if (seq === teamStatsReqSeq) teamChartsLoading.value = false
+    if (seq === teamStatsReqSeq && ownerScopeKey(teamContext.value) === targetOwnerKey) {
+      teamChartsLoading.value = false
+    }
   }
 }
 

@@ -3,8 +3,10 @@ package selection
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -28,19 +30,31 @@ import (
 // result conversion use the same lookup, carrying release handles and wait
 // plans back to the gateway after selection.
 
-// platformSelector builds a compatible scheduler adapter with a new per-call
-// target lookup. Callers supply a picker with its constructed Compatible
-// service; optional repository, cache, and snapshot flags describe which reads
-// the core can perform.
+// platformSelector builds a compatible scheduler adapter using a background
+// context when no request context is supplied.
+func (s *compatiblePicker) platformSelector() (*schedulercore.PlatformSelector, *projectionScope) {
+	return s.platformSelectorForContext(context.Background())
+}
+
+// platformSelectorForContext builds a compatible scheduler adapter with a new
+// per-call target lookup bound to reqCtx. Callers supply a picker with its
+// constructed Compatible service; optional repository, cache, and snapshot
+// flags describe which reads the core can perform.
 //
 // Callbacks convert target records through the returned scope before invoking
-// platform eligibility and hydration. Statistics, metrics, concurrency, and the
-// picker's published free-quota gate remain shared across invocations. The
-// scope distinguishes repeated persisted IDs so a selected database record
-// resolves to that record when the gateway restores the result.
-func (s *compatiblePicker) platformSelector() (*schedulercore.PlatformSelector, *projectionScope) {
+// platform eligibility and hydration, carrying reqCtx into sticky invalidation,
+// canonical model resolution, and runtime cooldown lookups. Statistics, metrics,
+// concurrency, and the picker's published free-quota gate remain shared across
+// invocations. The scope distinguishes repeated persisted IDs so a selected
+// database record resolves to that record when the gateway restores the result.
+func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*schedulercore.PlatformSelector, *projectionScope) {
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
 	scope := &projectionScope{providers: map[uint64]*gatewayprovider.ExecutionProvider{}, groups: map[uint64]*routing.Group{}}
 	available := s != nil && s.service != nil
+	var listedGroupID *int64
+	var listedPlatform string
 	diagnostics := schedulercore.Diagnostics{
 		Logf:  logging.LegacyPrintf,
 		Event: logging.Event,
@@ -83,10 +97,10 @@ func (s *compatiblePicker) platformSelector() (*schedulercore.PlatformSelector, 
 			return s.service.UpstreamRoutingModelRestricted(ctx, id, scope.oldProvider(a), model, compact)
 		},
 		BasicEligible: func(ctx context.Context, a *schedulercore.FlowProvider, platform, model string, compact bool, capability provider.OpenAIEndpointCapability) bool {
-			return s.service.candidateEligibilityReason(ctx, scope.oldProvider(a), platform, model, compact, capability) == ""
+			return s.service.basicCandidateEligibilityReason(ctx, scope.oldProvider(a), platform, model, compact, capability) == ""
 		},
 		BasicFailureReason: func(ctx context.Context, a *schedulercore.FlowProvider, platform, model string, compact bool, capability provider.OpenAIEndpointCapability) string {
-			return s.service.candidateEligibilityReason(ctx, scope.oldProvider(a), platform, model, compact, capability)
+			return s.service.basicCandidateEligibilityReason(ctx, scope.oldProvider(a), platform, model, compact, capability)
 		},
 		CompleteAcquired: func(ctx context.Context, a *schedulercore.FlowProvider, release func()) (*schedulercore.FlowSelection, error) {
 			v, err := s.service.newAcquiredSelectionResult(ctx, scope.oldProvider(a), release)
@@ -124,7 +138,7 @@ func (s *compatiblePicker) platformSelector() (*schedulercore.PlatformSelector, 
 			return scope.provider(v), err
 		},
 		ClearSticky: func(a *schedulercore.FlowProvider, model string) bool {
-			return shouldClearStickySession(scope.oldProvider(a), model)
+			return shouldClearStickySession(reqCtx, scope.oldProvider(a), model)
 		},
 		IsCompatible:  func(a *schedulercore.FlowProvider) bool { return scope.oldProvider(a) != nil },
 		IsSchedulable: func(a *schedulercore.FlowProvider) bool { return scope.oldProvider(a).View().IsSchedulable() },
@@ -138,24 +152,26 @@ func (s *compatiblePicker) platformSelector() (*schedulercore.PlatformSelector, 
 			return scope.values(s.filterGrokFreeQuotaProviders(ctx, scope.oldValues(values)))
 		},
 		CanonicalModel: func(a *schedulercore.FlowProvider, model string) string {
-			return gatewayprovider.ExecutionModelPolicy(scope.oldProvider(a)).CanonicalSchedulingModel(model)
+			return gatewayprovider.ExecutionModelPolicy(scope.oldProvider(a)).WithContext(reqCtx).CanonicalSchedulingModel(model)
 		},
 		TeamLimited: func(a *schedulercore.FlowProvider, model string, now time.Time) bool {
 			return isGrokTeamModelRateLimited(scope.oldProvider(a), model, now)
 		},
 		ModelQuotaBlocked: provider.IsGrokModelQuotaBlocked, Acquire: s.service.tryAcquireProviderSlot,
 		ListCandidates: func(ctx context.Context, id *int64, platform string) ([]schedulercore.FlowProvider, error) {
+			listedGroupID = id
+			listedPlatform = strings.TrimSpace(platform)
 			v, err := s.service.listSchedulableProviders(ctx, id, platform)
 			return scope.values(v), err
 		},
 		RuntimeBlocked: func(a *schedulercore.FlowProvider, model string) bool {
-			return s.service.isOpenAIProviderRequestRuntimeBlocked(scope.oldProvider(a), model)
+			return s.service.isOpenAIProviderRequestRuntimeBlocked(reqCtx, scope.oldProvider(a), model)
 		},
 		FilterTeamLimited: func(values []schedulercore.FlowProvider, model string, now time.Time) []schedulercore.FlowProvider {
-			return scope.values(filterGrokTeamModelRateLimitedProviders(scope.oldValues(values), model, now))
+			return scope.values(filterGrokTeamModelRateLimitedProviders(reqCtx, scope.oldValues(values), model, now))
 		},
 		FilterModelQuota: func(values []schedulercore.FlowProvider, model string, now time.Time) []schedulercore.FlowProvider {
-			return scope.values(filterGrokModelQuotaBlockedProviders(scope.oldValues(values), model, now))
+			return scope.values(filterGrokModelQuotaBlockedProviders(reqCtx, scope.oldValues(values), model, now))
 		},
 		CompactAllowed: func(a *schedulercore.FlowProvider) bool {
 			return gatewayprovider.AllowsCompatibleCompact(scope.oldProvider(a))
@@ -171,7 +187,20 @@ func (s *compatiblePicker) platformSelector() (*schedulercore.PlatformSelector, 
 			for i, v := range collections {
 				converted[i] = scope.oldValues(v)
 			}
-			return noAvailableOpenAISelectionErrorForRoutingWithDetails(ctx, requested, model, compact, details, converted...)
+			groupID := listedGroupID
+			if groupID == nil {
+				groupID = selectionGroupIDFromContext(ctx)
+			}
+			platform := listedPlatform
+			if platform == "" {
+				if forced, ok := apikey.ForcePlatformFromContext(ctx); ok {
+					platform = strings.TrimSpace(forced)
+				}
+			}
+			resolvePolicy := func() *routing.GroupPolicyView {
+				return rejectionPolicy(ctx, s.service.groupPolicies, groupID)
+			}
+			return noAvailableOpenAISelectionErrorForPool(ctx, s.service.providerRepo, groupID, platform, resolvePolicy, requested, model, compact, details, converted...)
 		},
 	}
 	if available && s.service.providerRepo != nil {

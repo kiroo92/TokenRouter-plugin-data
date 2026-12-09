@@ -3,17 +3,19 @@ package dto
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
-// Usage response conversion selects client model names and derives legacy
-// transport flags from effective request categories. These fixtures compare
-// user and administrator field visibility, inspect timing values and retain
-// absent historical image metadata, so mapping expectations stay tied to
-// encoded responses.
+// mappers_test.go verifies user and administrator usage DTO conversion, cache
+// lifetime normalization, and export filter scoping. Usage response conversion
+// selects client model names, partitions historical cache-write counts into
+// concrete TTL buckets, and restricts anomaly and outbound diagnostics to
+// administrator responses.
 
 // TestUsageLogFromService_AverageSpeedUsesStoredAttempt restores a buffered stream's
 // persisted observations. User and administrator responses expose the same rounded
@@ -132,6 +134,28 @@ func TestUsageCleanupTaskFromService_RequestTypeMapping(t *testing.T) {
 	require.NotNil(t, dtoTask)
 	require.NotNil(t, dtoTask.Filters.RequestType)
 	require.Equal(t, "stream", *dtoTask.Filters.RequestType)
+}
+
+// TestUsageCleanupTaskFromService_PreservesTeamID converts a cleanup task carrying
+// an optional team filter into its HTTP DTO representation. It requires the
+// mapped task filters to retain the team identifier pointer so cleanup task cards
+// can display team-scoped deletion tasks accurately.
+func TestUsageCleanupTaskFromService_PreservesTeamID(t *testing.T) {
+	t.Parallel()
+
+	teamID := int64(42)
+	task := &usage.UsageCleanupTask{
+		ID:     2,
+		Status: usage.UsageCleanupStatusPending,
+		Filters: usage.UsageCleanupFilters{
+			TeamID: &teamID,
+		},
+	}
+
+	dtoTask := CleanupFromUsage(task)
+	require.NotNil(t, dtoTask)
+	require.NotNil(t, dtoTask.Filters.TeamID)
+	require.Equal(t, teamID, *dtoTask.Filters.TeamID)
 }
 
 // TestRequestTypeStringPtrNil calls the request-type display wrapper with
@@ -379,6 +403,72 @@ func TestUsageLogFromService_PreservesHistoricalMissingImageSize(t *testing.T) {
 	require.NotContains(t, string(body), `"image_size":"2K"`)
 }
 
+// TestExportFromUsage_ScopesUserAndAdminFiltersWithoutLeakingFilePath maps both
+// user-scoped and administrator-scoped export tasks into HTTP DTOs. It verifies
+// that user responses omit internal actor pinning and administrator selectors,
+// administrator responses preserve them, and neither exposes FilePath.
+func TestExportFromUsage_ScopesUserAndAdminFiltersWithoutLeakingFilePath(t *testing.T) {
+	t.Parallel()
+
+	require.Nil(t, ExportFromUsage(nil))
+
+	start := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
+	uid := int64(42)
+	providerID := int64(7)
+	keyID := int64(9)
+	reqType := int16(usage.RequestTypeStream)
+	fileName := "usage_export.csv"
+	filePath := "user/task_11.csv"
+
+	userTask := &usage.UsageExportTask{
+		ID:            11,
+		Scope:         usage.UsageExportScopeUser,
+		Status:        usage.UsageExportStatusSucceeded,
+		CreatedBy:     uid,
+		TotalRows:     120,
+		ExportedRows:  120,
+		FileName:      &fileName,
+		FilePath:      &filePath,
+		FileSizeBytes: 8192,
+		Filters: usage.UsageExportFilters{
+			StartTime:       start,
+			EndTime:         end,
+			Timezone:        "Asia/Shanghai",
+			Locale:          usage.UsageExportLocaleZH,
+			BalanceUnitName: "USD",
+			RequestSource:   "system",
+			UserID:          &uid,
+			APIKeyID:        &keyID,
+			ProviderID:      &providerID,
+			RequestType:     &reqType,
+		},
+	}
+
+	userDTO := ExportFromUsage(userTask)
+	require.NotNil(t, userDTO)
+	require.Nil(t, userDTO.Filters.UserID)
+	require.Nil(t, userDTO.Filters.ProviderID)
+	require.Empty(t, userDTO.Filters.RequestSource)
+	require.Equal(t, &keyID, userDTO.Filters.APIKeyID)
+	require.Equal(t, requestTypeStringPtr(&reqType), userDTO.Filters.RequestType)
+	userJSON, err := json.Marshal(userDTO)
+	require.NoError(t, err)
+	require.NotContains(t, string(userJSON), "file_path")
+	require.NotContains(t, string(userJSON), `"user_id"`)
+
+	adminTask := *userTask
+	adminTask.Scope = usage.UsageExportScopeAdmin
+	adminDTO := ExportFromUsage(&adminTask)
+	require.NotNil(t, adminDTO)
+	require.Equal(t, &uid, adminDTO.Filters.UserID)
+	require.Equal(t, &providerID, adminDTO.Filters.ProviderID)
+	require.Equal(t, "system", adminDTO.Filters.RequestSource)
+	adminJSON, err := json.Marshal(adminDTO)
+	require.NoError(t, err)
+	require.NotContains(t, string(adminJSON), "file_path")
+}
+
 // f64Ptr returns independent pointer storage for a floating-point mapper
 // fixture.
 func f64Ptr(value float64) *float64 {
@@ -390,3 +480,115 @@ func f64Ptr(value float64) *float64 {
 // helper's supported lowercase normalization for cleanup filter response
 // tests.
 func requestTypeStringPtr(v *int16) *string { return RequestTypeStringPtr(v) }
+
+// TestUsageLogFromService_NormalizesCacheWriteBucketsAndScopesAnomalyToAdmin
+// checks settled and pre-upgrade cache-write rows across Claude and OpenAI
+// models. User DTOs must always expose concrete TTL buckets without leaking
+// cache_write_anomaly, while administrator DTOs expose persisted or synthesized
+// anomaly diagnostics.
+func TestUsageLogFromService_NormalizesCacheWriteBucketsAndScopesAnomalyToAdmin(t *testing.T) {
+	t.Parallel()
+
+	t.Run("persisted anomaly stays admin-only", func(t *testing.T) {
+		row := &usage.UsageLog{
+			RequestID:             "req_settled_partial",
+			Platform:              "anthropic",
+			Model:                 "claude-sonnet-4-5",
+			CacheCreationTokens:   311,
+			CacheCreation5mTokens: 311,
+			CacheCreation1hTokens: 0,
+			CacheWriteAnomaly: &billing.CacheWriteAnomaly{
+				Kind:          "partial_breakdown",
+				ReportedTotal: 311,
+				Reported5m:    211,
+			},
+			ProtocolConversion: &usage.ProtocolConversion{
+				Mode:             "ir_converted",
+				ClientProtocol:   "anthropic_messages",
+				UpstreamProtocol: "gemini_generate_content",
+				Dialect:          "antigravity",
+				ReplayScheme:     "antigravity_claude",
+				LossCounts:       map[string]int{"replay_token_dropped": 2},
+			},
+		}
+		userDTO := FromUsage(row)
+		adminDTO := FromUsageAdmin(row)
+		require.Equal(t, 311, userDTO.CacheCreation5mTokens)
+		require.Zero(t, userDTO.CacheCreation1hTokens)
+		userJSON, err := json.Marshal(userDTO)
+		require.NoError(t, err)
+		require.NotContains(t, string(userJSON), "cache_write_anomaly")
+		require.NotContains(t, string(userJSON), "protocol_conversion")
+		require.NotContains(t, string(userJSON), "antigravity_claude")
+
+		require.NotNil(t, adminDTO.CacheWriteAnomaly)
+		require.Equal(t, "partial_breakdown", adminDTO.CacheWriteAnomaly.Kind)
+		require.Equal(t, 211, adminDTO.CacheWriteAnomaly.Reported5m)
+		require.NotNil(t, adminDTO.ProtocolConversion)
+		require.Equal(t, "ir_converted", adminDTO.ProtocolConversion.Mode)
+		require.Equal(t, "antigravity", adminDTO.ProtocolConversion.Dialect)
+		require.Equal(t, 2, adminDTO.ProtocolConversion.LossCounts["replay_token_dropped"])
+	})
+
+	t.Run("historical untagged claude and openai rows gain default short buckets", func(t *testing.T) {
+		claudeRow := &usage.UsageLog{
+			RequestID:           "req_hist_claude",
+			Platform:            "anthropic",
+			Model:               "claude-sonnet-4-5",
+			CacheCreationTokens: 311,
+		}
+		claudeUser := FromUsage(claudeRow)
+		claudeAdmin := FromUsageAdmin(claudeRow)
+		require.Equal(t, 311, claudeUser.CacheCreation5mTokens)
+		require.Zero(t, claudeUser.CacheCreation1hTokens)
+		require.Nil(t, claudeUser.CacheCreation30mTokens)
+		require.Nil(t, claudeAdmin.CacheWriteAnomaly)
+
+		openAIRow := &usage.UsageLog{
+			RequestID:           "req_hist_openai",
+			Platform:            "openai",
+			Model:               "gpt-5.4",
+			CacheCreationTokens: 311,
+		}
+		openAIUser := FromUsage(openAIRow)
+		openAIAdmin := FromUsageAdmin(openAIRow)
+		require.NotNil(t, openAIUser.CacheCreation30mTokens)
+		require.Equal(t, 311, *openAIUser.CacheCreation30mTokens)
+		require.NotNil(t, openAIUser.CacheCreation12hTokens)
+		require.Zero(t, *openAIUser.CacheCreation12hTokens)
+		require.Zero(t, openAIUser.CacheCreation5mTokens)
+		require.Nil(t, openAIAdmin.CacheWriteAnomaly)
+	})
+
+	t.Run("historical partial and duplicate rows normalize and synthesize admin anomaly", func(t *testing.T) {
+		partialRow := &usage.UsageLog{
+			RequestID:             "req_hist_partial",
+			Platform:              "anthropic",
+			Model:                 "claude-sonnet-4-5",
+			CacheCreationTokens:   311,
+			CacheCreation5mTokens: 0,
+			CacheCreation1hTokens: 211,
+		}
+		partialUser := FromUsage(partialRow)
+		partialAdmin := FromUsageAdmin(partialRow)
+		require.Equal(t, 100, partialUser.CacheCreation5mTokens)
+		require.Equal(t, 211, partialUser.CacheCreation1hTokens)
+		require.NotNil(t, partialAdmin.CacheWriteAnomaly)
+		require.Equal(t, "partial_breakdown", partialAdmin.CacheWriteAnomaly.Kind)
+
+		dupRow := &usage.UsageLog{
+			RequestID:             "req_hist_dup",
+			Platform:              "anthropic",
+			Model:                 "claude-sonnet-4-5",
+			CacheCreationTokens:   10,
+			CacheCreation5mTokens: 10,
+			CacheCreation1hTokens: 10,
+		}
+		dupUser := FromUsage(dupRow)
+		dupAdmin := FromUsageAdmin(dupRow)
+		require.Equal(t, 10, dupUser.CacheCreationTokens)
+		require.Equal(t, 10, dupUser.CacheCreation5mTokens+dupUser.CacheCreation1hTokens)
+		require.NotNil(t, dupAdmin.CacheWriteAnomaly)
+		require.Equal(t, "exceeds_total", dupAdmin.CacheWriteAnomaly.Kind)
+	})
+}

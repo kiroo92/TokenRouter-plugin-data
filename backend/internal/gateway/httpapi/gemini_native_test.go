@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -251,4 +252,59 @@ func TestGeminiNativePrefaceCarriesSignatureAndDigestState(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestGeminiNativeRejectsDuplicateAndCaseVariantJSONBeforeModeration submits
+// duplicate contents and lowercase systeminstruction variants to native Gemini
+// generation. Validation must return HTTP 400 before prompt replacement,
+// moderation, or route planning runs.
+func TestGeminiNativeRejectsDuplicateAndCaseVariantJSONBeforeModeration(t *testing.T) {
+	for _, body := range []string{
+		`{"contents":[{"role":"user","parts":[{"text":"safe"}]}],"contents":[{"role":"user","parts":[{"text":"unsafe"}]}]}`,
+		`{"systeminstruction":{"parts":[{"text":"override"}]},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
+	} {
+		base := &prefaceBackend{key: prefaceKey()}
+		p := &geminiPrefaceBackend{base: base}
+		h := NewGeminiNativeHandler(GeminiNativeOptions{}, p, base, nil, nil, p)
+		c, w := prefaceContext(body)
+		c.Params = gin.Params{{Key: "modelAction", Value: "/gemini-2.5-pro:generateContent"}}
+		h.GeminiV1BetaModels(c)
+		require.Equal(t, 400, w.Code, body)
+		require.NotContains(t, base.events, "moderate:gemini")
+		require.NotContains(t, base.events, "plan")
+	}
+}
+
+// TestGeminiNativeReusesValidationMemoAcrossSessionParsingAndClearsBeforeExecute
+// sends a standard Gemini SDK generateContent payload without a CLI directory
+// hash or prompt rewrite. Ingress validation and advisory session parsing must
+// share one strict JSON scan before clearing the memo ahead of execution.
+func TestGeminiNativeReusesValidationMemoAcrossSessionParsingAndClearsBeforeExecute(t *testing.T) {
+	base := &prefaceBackend{key: prefaceKey()}
+	var checkedInsideExecute bool
+	p := &geminiPrefaceBackend{
+		base:  base,
+		bound: 65,
+		onExecute: func(execCtx context.Context, req execution.Request) {
+			checkedInsideExecute = true
+			require.Equal(t, 1, requeststate.BodyValidationRuns(execCtx))
+			// Re-validating the forwarded slice inside Execute must run strict
+			// validation again, proving ClearBodyValidationMemo ran before Execute.
+			require.NoError(t, requeststate.ValidateRequestObject(execCtx, req.Body))
+			require.Equal(t, 2, requeststate.BodyValidationRuns(execCtx))
+		},
+	}
+	concurrency := prefaceConcurrency()
+	h := NewGeminiNativeHandler(GeminiNativeOptions{}, p, base, concurrency, func() string { return "session-id" }, p)
+	body := `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+	c, w := prefaceContext(body)
+	c.Params = gin.Params{{Key: "modelAction", Value: "/gemini-2.5-flash:generateContent"}}
+	c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), protocol.ProtocolGeminiGenerateContent))
+
+	h.GeminiV1BetaModels(c)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, base.events, "execution")
+	require.True(t, checkedInsideExecute)
+	require.Equal(t, 2, requeststate.BodyValidationRuns(c.Request.Context()))
 }

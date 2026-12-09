@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	idemhttp "github.com/TokenFlux/TokenRouter/internal/idempotency/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
@@ -22,7 +23,7 @@ import (
 )
 
 // usage_handler.go serves authenticated user usage history, rankings, error
-// records, and dashboard reports.
+// records, dashboard reports, and export-task handler dependencies.
 // User usage reports bind visibility to the authenticated actor and include
 // its owned team's records through repository scope. Direct record detail is
 // stricter: the stored actor must match the requester before request metadata
@@ -125,9 +126,11 @@ type usageRankingResponse struct {
 	Limit           int      `json:"limit"`                       // configured ranking row limit
 }
 
-// UsageHandler serves authenticated usage reports, rankings, key summaries
-// and failed-request views.
+// UsageHandler serves authenticated usage reports, rankings, key summaries,
+// failed-request views, and background user export tasks.
 type UsageHandler struct {
+	idemhttp.Executor // user command idempotency helpers
+
 	calendar      timezone.Calendar   // user query range calendar
 	usageService  *usage.UsageService // usage record and report service
 	apiKeyService ports.KeyReader     // key lookup and ownership reader
@@ -138,6 +141,10 @@ type UsageHandler struct {
 	// Ranking needs a bound reader, while error endpoints reject access when
 	// this reader is nil.
 	settingService ports.Settings // ranking and error visibility reader
+	// exportService manages persisted background CSV exports and download
+	// tickets. Nil makes export routes return service unavailable while
+	// leaving usage list and report routes operational.
+	exportService *usage.UsageExportService // optional background export service
 }
 
 // BatchAPIKeysUsageRequest carries key identifiers submitted for the
@@ -226,6 +233,16 @@ func NewUsageHandler(
 		opsService:     opsService,
 		settingService: settingService,
 	}
+}
+
+// SetExportService attaches the background export service used by user export
+// task endpoints and public signed-ticket downloads. Call during handler
+// assembly before serving HTTP requests; nil leaves export routes unavailable.
+func (h *UsageHandler) SetExportService(exportService *usage.UsageExportService) {
+	if h == nil {
+		return
+	}
+	h.exportService = exportService
 }
 
 // parseUserUsageFilters returns actor-scoped selectors and scalar chart
@@ -449,8 +466,9 @@ func (h *UsageHandler) List(c *gin.Context) {
 }
 
 // ListErrors returns redacted failed requests after server-side error-view
-// permission is checked. It caps pages at one hundred, accepts date-only
-// ranges and optional error selectors, and requires an available Ops reader.
+// permission is checked. It caps pages at one hundred, accepts date-only or
+// timestamp ranges with calendar expansion for date-only ends, applies optional
+// error selectors, and requires an available Ops reader.
 func (h *UsageHandler) ListErrors(c *gin.Context) {
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok {
@@ -478,23 +496,25 @@ func (h *UsageHandler) ListErrors(c *gin.Context) {
 	filter := &ops.OpsErrorLogFilter{Page: page, PageSize: pageSize, RequestID: strings.TrimSpace(c.Query("request_id"))}
 
 	userTZ := c.Query("timezone")
-	if startDateStr := c.Query("start_date"); startDateStr != "" {
-		t, err := h.calendar.ParseInUserLocation("2006-01-02", startDateStr, userTZ)
+	if startDateStr := strings.TrimSpace(c.Query("start_date")); startDateStr != "" {
+		t, _, err := h.calendar.ParseDateTimeInUserLocation(startDateStr, userTZ)
 		if err != nil {
-			response.BadRequest(c, "Invalid start_date format, use YYYY-MM-DD")
+			response.BadRequest(c, "Invalid start_date format, use YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss")
 			return
 		}
 		filter.StartTime = &t
 	}
-	if endDateStr := c.Query("end_date"); endDateStr != "" {
-		t, err := h.calendar.ParseInUserLocation("2006-01-02", endDateStr, userTZ)
+	if endDateStr := strings.TrimSpace(c.Query("end_date")); endDateStr != "" {
+		t, dateOnly, err := h.calendar.ParseDateTimeInUserLocation(endDateStr, userTZ)
 		if err != nil {
-			response.BadRequest(c, "Invalid end_date format, use YYYY-MM-DD")
+			response.BadRequest(c, "Invalid end_date format, use YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss")
 			return
 		}
-		// Calendar expansion includes the selected error date across DST shifts while
-		// matching the owning Ops reader's exclusive end comparison for these date-only bounds.
-		t = t.AddDate(0, 0, 1)
+		if dateOnly {
+			// Calendar expansion includes the selected error date across DST shifts while
+			// matching the owning Ops reader's exclusive end comparison for date-only bounds.
+			t = t.AddDate(0, 0, 1)
+		}
 		filter.EndTime = &t
 	}
 
@@ -512,12 +532,12 @@ func (h *UsageHandler) ListErrors(c *gin.Context) {
 	}
 
 	if sc := strings.TrimSpace(c.Query("status_code")); sc != "" {
-		n, err := strconv.Atoi(sc)
-		if err != nil || n < 0 {
+		n64, err := strconv.ParseInt(sc, 10, 32)
+		if err != nil || n64 < 0 {
 			response.BadRequest(c, "Invalid status_code")
 			return
 		}
-		filter.StatusCodes = []int{n}
+		filter.StatusCodes = []int{int(n64)}
 	}
 
 	if cat := strings.TrimSpace(c.Query("category")); cat != "" {

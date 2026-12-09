@@ -21,23 +21,23 @@ import (
 // zero prices so display and charge calculations retain the same known values.
 
 // gpt56LadderCatalogJSON supplies concrete GPT-5.6 standard, priority, cache,
-// Flex, and long-context rates for billing fixtures.
+// Ultrafast, and long-context rates for billing fixtures.
 const gpt56LadderCatalogJSON = `{
-	"gpt-5.6-sol": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "flex_multiplier": 0.5,
+	"gpt-5.6-sol": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "ultrafast_multiplier": 4,
 		"input_cost_per_token": 5e-06, "input_cost_per_token_priority": 1e-05,
 		"output_cost_per_token": 3e-05, "output_cost_per_token_priority": 6e-05,
 		"cache_read_input_token_cost": 5e-07, "cache_read_input_token_cost_priority": 1e-06,
 		"input_cost_per_token_above_272k_tokens": 1e-05,
 		"output_cost_per_token_above_272k_tokens": 4.5e-05,
 		"cache_read_input_token_cost_above_272k_tokens": 1e-06},
-	"gpt-5.6-terra": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "flex_multiplier": 0.5,
+	"gpt-5.6-terra": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "ultrafast_multiplier": 4,
 		"input_cost_per_token": 2e-06, "input_cost_per_token_priority": 4e-06,
 		"output_cost_per_token": 1.2e-05, "output_cost_per_token_priority": 2.4e-05,
 		"cache_read_input_token_cost": 2e-07, "cache_read_input_token_cost_priority": 4e-07,
 		"input_cost_per_token_above_272k_tokens": 4e-06,
 		"output_cost_per_token_above_272k_tokens": 1.8e-05,
 		"cache_read_input_token_cost_above_272k_tokens": 4e-07},
-	"gpt-5.6-luna": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "flex_multiplier": 0.5,
+	"gpt-5.6-luna": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "ultrafast_multiplier": 4,
 		"input_cost_per_token": 2e-07, "input_cost_per_token_priority": 4e-07,
 		"output_cost_per_token": 1.2e-06, "output_cost_per_token_priority": 2.4e-06,
 		"cache_read_input_token_cost": 2e-08, "cache_read_input_token_cost_priority": 4e-08,
@@ -285,7 +285,7 @@ func TestBillingService_GPT56UsesLongContextPricingAcrossModelsAndTiers(t *testi
 	}{
 		{name: "standard", priceScale: 1},
 		{name: "priority", priceScale: 2},
-		{name: "flex", priceScale: 0.5},
+		{name: "ultrafast", priceScale: 4},
 	}
 	// Ordinary input, cache creation, and cache read together cross the threshold
 	// even though InputTokens alone is below it, selecting the context rates in
@@ -708,7 +708,7 @@ func TestModelsCatalogGeminiImageTextPricing(t *testing.T) {
 				display := billingpricing.BuildTokenDisplayPricing(value, 1)
 				require.InDelta(t, tc.textPrice, display.OutputPricePerToken, 1e-12)
 				require.InDelta(t, tc.imagePrice, display.ImageOutputPricePerToken, 1e-12)
-				require.Equal(t, "local_supplement", service.GetModelPricing(model).PriceSources["output"])
+				require.Equal(t, "models.dev", service.GetModelPricing(model).Source)
 			})
 		}
 	}
@@ -723,10 +723,10 @@ func TestModelsCatalogGeminiImageSupplementPrecedence(t *testing.T) {
 	// fixture gives the original Google record an image bucket and the hosted
 	// service a separate ordinary output rate for checking supplement precedence
 	// across those services.
-	const fixture = `{"providers":{
-		"google":{"models":{"gemini-image-test":{"cost":{"input":2,"output":150},"modalities":{"output":["text","image"]}}}},
-		"google-vertex":{"models":{"gemini-image-test":{"cost":{"input":1,"output":9},"modalities":{"output":["text","image"]}}}}
-	}}`
+	const fixture = `{
+	"google":{"id":"google","models":{"gemini-image-test":{"id":"gemini-image-test","type":"chat","capabilities":{},"modalities":{"output":["text","image"]},"cost":{"text":{"input":{"price":2},"output":{"price":150}}}}}},
+	"google-vertex":{"id":"google-vertex","models":{"gemini-image-test":{"id":"gemini-image-test","type":"chat","capabilities":{},"modalities":{"output":["text","image"]},"cost":{"text":{"input":{"price":1},"output":{"price":9}}}}}}
+}`
 	service := NewService(Options{
 		DataDir:      dir,
 		RemoteURL:    "https://models.dev/catalog.json",
@@ -817,7 +817,7 @@ func TestModelsCatalogExplicitZeroImageOutput(t *testing.T) {
 	dir := t.TempDir()
 	supplement := filepath.Join(dir, "supplement.json")
 	require.NoError(t, os.WriteFile(supplement, []byte(`{"gemini-image-test":{"output_cost_per_token":0.000012}}`), 0o600))
-	remote := &catalogRemoteFixture{body: []byte(`{"providers":{"google":{"models":{"gemini-image-test":{"cost":{"input":2,"output":0},"modalities":{"output":["text","image"]}}}}}}`)}
+	remote := &catalogRemoteFixture{body: []byte(`{"google":{"id":"google","models":{"gemini-image-test":{"id":"gemini-image-test","type":"chat","capabilities":{},"modalities":{"output":["text","image"]},"cost":{"text":{"input":{"price":2},"output":{"price":0}}}}}}}`)}
 	service := NewService(Options{
 		DataDir:      dir,
 		RemoteURL:    "https://models.dev/catalog.json",
@@ -962,7 +962,7 @@ func TestJevOfflineCatalogPricesKeepProviderIdentity(t *testing.T) {
 		require.InDelta(t, 4.2e-8, p.InputCostPerToken, 1e-15)
 		require.Zero(t, p.OutputCostPerToken)
 		require.Zero(t, p.CacheReadInputTokenCost)
-		require.Equal(t, "local_supplement", p.PriceSources["input"])
+		require.Equal(t, "models.dev", p.Source)
 		attributes := service.ModelAttributes(model)
 		require.NotNil(t, attributes.InputModalities)
 		require.NotNil(t, attributes.OutputModalities)
@@ -981,7 +981,7 @@ func TestJevOfflineCatalogPricesKeepProviderIdentity(t *testing.T) {
 	require.NotContains(t, service.ModelIDs(), "opencode/jev-1.13-free")
 	attributes := service.ModelAttributes("jev-latest")
 	require.NotNil(t, attributes.DisplayName)
-	require.Equal(t, "Jev", *attributes.DisplayName)
+	require.Equal(t, "Jev Latest", *attributes.DisplayName)
 	require.Equal(t, 64000, *attributes.Context)
 	require.Nil(t, service.GetModelPricing("jev-unknown-version"))
 }
@@ -991,7 +991,7 @@ func TestJevOfflineCatalogPricesKeepProviderIdentity(t *testing.T) {
 // zero, must win over embedded supplementation while the hosted service keeps
 // its own input price.
 func TestJevCatalogPricesOverrideSupplement(t *testing.T) {
-	remote := &catalogRemoteFixture{body: []byte(`{"providers":{"typesafe":{"models":{"jev-latest":{"cost":{"input":0.084,"output":0}},"jev-preview":{"cost":{"input":0,"output":0}}}},"ollama-cloud":{"models":{"jev-preview":{"cost":{"input":5,"output":2}}}}}}`)}
+	remote := &catalogRemoteFixture{body: []byte(`{"typesafe":{"id":"typesafe","models":{"jev-latest":{"id":"jev-latest","type":"chat","capabilities":{},"cost":{"text":{"input":{"price":0.084},"output":{"price":0}}}},"jev-preview":{"id":"jev-preview","type":"chat","capabilities":{},"cost":{"text":{"input":{"price":0},"output":{"price":0}}}}}},"ollama-cloud":{"id":"ollama-cloud","models":{"jev-preview":{"id":"jev-preview","type":"chat","capabilities":{},"cost":{"text":{"input":{"price":5},"output":{"price":2}}}}}}}`)}
 	service := NewService(Options{DataDir: t.TempDir(), RemoteURL: "https://models.dev/catalog.json?type=all"}, remote)
 	require.NoError(t, service.ForceUpdate())
 	require.InDelta(t, 8.4e-8, service.GetModelPricing("jev-latest").InputCostPerToken, 1e-15)
@@ -1007,17 +1007,117 @@ func TestJevCatalogPricesOverrideSupplement(t *testing.T) {
 // and display name.
 func TestUnifiedModelSupplementPublishesPriceAndAttributes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "models.json")
-	require.NoError(t, os.WriteFile(path, []byte(`{"jev-preview":{"provider":"typesafe","input_cost_per_token":0.0000001,"output_cost_per_token":0,"attributes":{"display_name":"Custom preview","context":128000,"input_modalities":["text"]}}}`), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(`{"jev-custom-preview":{"provider":"typesafe","input_cost_per_token":0.0000001,"output_cost_per_token":0,"attributes":{"display_name":"Custom preview","context":128000,"input_modalities":["text"],"output_modalities":["text"]}}}`), 0o600))
 	service := NewService(Options{DataDir: t.TempDir(), FallbackFile: path}, nil)
 	require.NoError(t, service.Initialize())
 	defer service.Stop()
-	require.InDelta(t, 1e-7, service.GetModelPricing("jev-preview").InputCostPerToken, 1e-15)
-	attrs := service.ModelAttributes("jev-preview")
+	require.InDelta(t, 1e-7, service.GetModelPricing("jev-custom-preview").InputCostPerToken, 1e-15)
+	attrs := service.ModelAttributes("jev-custom-preview")
 	require.Equal(t, "Custom preview", *attrs.DisplayName)
 	require.Equal(t, 128000, *attrs.Context)
 	require.Equal(t, []string{"text"}, *attrs.OutputModalities)
-	require.NoError(t, os.WriteFile(path, []byte(`{"jev-preview":{"input_cost_per_token":2,"attributes":{"input_modalities":["invalid"]}}}`), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(`{"jev-custom-preview":{"input_cost_per_token":2,"attributes":{"input_modalities":["invalid"]}}}`), 0o600))
 	require.Error(t, service.ForceUpdate())
-	require.InDelta(t, 1e-7, service.GetModelPricing("jev-preview").InputCostPerToken, 1e-15)
-	require.Equal(t, "Custom preview", *service.ModelAttributes("jev-preview").DisplayName)
+	require.InDelta(t, 1e-7, service.GetModelPricing("jev-custom-preview").InputCostPerToken, 1e-15)
+	require.Equal(t, "Custom preview", *service.ModelAttributes("jev-custom-preview").DisplayName)
+}
+
+// TestV2GPT62CacheWritesUseAbsoluteRates checks the downloaded model's base
+// and long context write prices, and evaluates dated Ultrafast at the actual
+// Pacific-time changeover. The quote must preserve both underlying durations.
+func TestV2GPT62CacheWritesUseAbsoluteRates(t *testing.T) {
+	service := newOfflinePricingFixture(t)
+	value := catalogPriceForTest(t, service, "gpt-6.2-sol")
+	require.InDelta(t, 2.5e-6, *value.CacheCreation30mPrice, 1e-13)
+	require.InDelta(t, 5e-6, *value.CacheCreation12hPrice, 1e-13)
+	mixed := billingpricing.UsageTokens{
+		InputTokens: 1000, CacheReadTokens: 4000, CacheCreationTokens: 7000,
+		CacheCreation30mTokens: new(3000), CacheCreation12hTokens: new(4000),
+	}
+	before := time.Date(2027, 3, 1, 7, 59, 59, 0, time.UTC)
+	after := before.Add(time.Second)
+	short := billingpricing.ComputeTokenBreakdownAt(value, mixed, 1, "", true, before)
+	require.InDelta(t, 0.0275, short.CacheCreationCost, 1e-12)
+	require.InDelta(t, 0.0299, short.TotalCost, 1e-12)
+	mixed.InputTokens = 261000
+	onBoundary := billingpricing.ComputeTokenBreakdownAt(value, mixed, 1, "", true, before)
+	require.InDelta(t, short.CacheCreationCost, onBoundary.CacheCreationCost, 1e-12)
+	mixed.InputTokens++
+	long := billingpricing.ComputeTokenBreakdownAt(value, mixed, 1, "", true, before)
+	require.InDelta(t, 0.055, long.CacheCreationCost, 1e-12)
+
+	promotional := billingpricing.ComputeTokenBreakdownAt(value, mixed, 1, "ultrafast", true, before)
+	regular := billingpricing.ComputeTokenBreakdownAt(value, mixed, 1, "ultrafast", true, after)
+	require.InDelta(t, long.CacheCreationCost*3, promotional.CacheCreationCost, 1e-12)
+	require.InDelta(t, long.CacheCreationCost*6, regular.CacheCreationCost, 1e-12)
+	display := billingpricing.BuildTokenDisplayPricing(value, 1)
+	require.NotEmpty(t, display.ContextIntervals)
+	require.InDelta(t, 5e-6, *display.ContextIntervals[0].CacheWrite12hPricePerToken, 1e-13)
+}
+
+// TestV2CacheWriteOverridesKeepUniformFallback combines a legacy manual
+// amount with an explicit free 12h rate. It checks detailed and aggregate
+// user charges and a provider-cost card using the same policy.
+func TestV2CacheWriteOverridesKeepUniformFallback(t *testing.T) {
+	service := newOfflinePricingFixture(t)
+	value := catalogPriceForTest(t, service, "gpt-6.2-sol")
+	card := &billingpricing.ModelPricingEntry{CacheWritePrice: new(6e-6), CacheWrite12hPrice: new(0.0)}
+	effective := billingpricing.ApplyConfigPrice(value, card)
+	tokens := billingpricing.UsageTokens{
+		CacheCreationTokens: 5000, CacheCreation30mTokens: new(3000), CacheCreation12hTokens: new(2000),
+	}
+	mixed := billingpricing.ComputeTokenBreakdown(effective, tokens, 1, "", true)
+	require.InDelta(t, 0.018, mixed.CacheCreationCost, 1e-12)
+	require.InDelta(t, 0.018, *billingpricing.CalculateStatsCost(card, tokens, 1), 1e-12)
+	tokens.CacheCreation30mTokens = nil
+	aggregate := billingpricing.ComputeTokenBreakdown(effective, tokens, 1, "", true)
+	require.InDelta(t, 0.03, aggregate.CacheCreationCost, 1e-12)
+}
+
+// TestV2StandaloneCalendarPricesComposeWithServiceTier verifies an actual
+// catalog promotion at its published date boundary. Standard, Flex, and
+// Priority follow the calendar, while a fixed card retains its configured prices.
+func TestV2StandaloneCalendarPricesComposeWithServiceTier(t *testing.T) {
+	service := newOfflinePricingFixture(t)
+	price := catalogPriceForTest(t, service, "gemini-4-carbon")
+	tokens := billingpricing.UsageTokens{InputTokens: 1000000, OutputTokens: 1000000}
+	after := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	before := after.Add(-time.Second)
+	charge := func(price *billingpricing.ModelPricing, tier string, at time.Time) float64 {
+		return billingpricing.ComputeTokenBreakdownAt(price, tokens, 1, tier, true, at).TotalCost
+	}
+	require.InDelta(t, 12, charge(price, "", before), 1e-12)
+	require.InDelta(t, 24, charge(price, "", after), 1e-12)
+	require.InDelta(t, 43.2, charge(price, "priority", after), 1e-12)
+
+	fixed := billingpricing.ApplyConfigPrice(price, &billingpricing.ModelPricingEntry{InputPrice: new(3e-6), OutputPrice: new(9e-6)})
+	require.InDelta(t, 12, charge(fixed, "", after), 1e-12)
+	partial := billingpricing.ApplyConfigPrice(price, &billingpricing.ModelPricingEntry{InputPrice: new(3e-6)})
+	require.InDelta(t, 23, charge(partial, "", after), 1e-12)
+	require.InDelta(t, 24, charge(price, "", after), 1e-12)
+
+	interval := billingpricing.IntervalToModelPricingWithBase(
+		&billingpricing.PricingInterval{InputPrice: new(5e-6)}, false, nil, price,
+	)
+	require.InDelta(t, 25, charge(interval, "", after), 1e-12)
+	modified := billingpricing.ApplyConfigPrice(price, &billingpricing.ModelPricingEntry{UltrafastMultiplier: new(4.0)})
+	require.InDelta(t, 96, charge(modified, "ultrafast", after), 1e-12)
+}
+
+// TestV2ScalarServiceTierPricesScaleImages verifies the Vertex catalog model's
+// image portion directly. The global service tier factors must reach the image
+// bucket in both settlement and the public per-token quote.
+func TestV2ScalarServiceTierPricesScaleImages(t *testing.T) {
+	service := newOfflinePricingFixture(t)
+	price := catalogPriceForTest(t, service, "google-vertex/gemini-3.1-flash-lite-image")
+	tokens := billingpricing.UsageTokens{OutputTokens: 1000000, ImageOutputTokens: 1000000}
+	require.InDelta(t, 54, billingpricing.ComputeTokenBreakdown(price, tokens, 1, "priority", true).ImageOutputCost, 1e-12)
+	quote := billingpricing.BuildTokenDisplayPricing(price, 1)
+	require.InDelta(t, 54e-6, quote.FastImageOutputPricePerToken, 1e-12)
+	ultrafast := *price
+	ultrafast.UltrafastMultiplier = new(4.0)
+	require.InDelta(t, 120, billingpricing.ComputeTokenBreakdown(&ultrafast, tokens, 1, "ultrafast", true).ImageOutputCost, 1e-12)
+	ultrafastQuote := billingpricing.BuildTokenDisplayPricing(&ultrafast, 1)
+	require.NotNil(t, ultrafastQuote.Ultrafast)
+	require.InDelta(t, 120e-6, ultrafastQuote.Ultrafast.ImageOutput, 1e-12)
 }

@@ -8,7 +8,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -91,6 +90,7 @@ func (b *openAIMessageAttemptBridge) Select(excluded map[int64]struct{}) (textfl
 		return textflow.ResponseSelection{}, nil
 	}
 	b.provider = b.selection.Provider
+	b.reportedFailureProviderID = 0
 	b.sessionHash = EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
 	b.reqLog.Debug("openai_messages.provider_selected", zap.Int64("provider_id", b.provider.Record.ID), zap.String("provider_name", b.provider.Record.Name))
 	_ = scheduleDecision
@@ -118,7 +118,7 @@ func (b *openAIMessageAttemptBridge) SelectionFailure(err error, excludedCount i
 		zap.Error(gatewayhttp.OpenAICompatibleSelectionErrorForLog(err, b.requestPlatform)),
 		zap.Int("excluded_provider_count", excludedCount),
 	)
-	if excludedCount == 0 {
+	if excludedCount == 0 && last == nil {
 		if err != nil {
 			if b.binding().handleOpenAISelectionBusinessError(b.c, err, *b.streamStarted) {
 				return
@@ -181,11 +181,23 @@ func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 	if gatewayhttp.NativeMessageIntercepted(b.c) {
 		return textflow.ResponseOutcome{Outcome: textflow.Outcome{Stop: true}}
 	}
-	var cyberBlockBodyMsg []byte
 	if gatewayhttp.GetOpsCyberPolicy(b.c) != nil {
-		cyberBlockBodyMsg = b.body
+		// Hash the admitted body only when a Cyber policy mark is present, and
+		// share that cached digest with subsequent Messages completion capture.
+		b.cyberPolicyHandled = b.binding().recordCyberPolicyIfMarked(
+			b.c,
+			b.apiKey,
+			b.provider,
+			b.subscription,
+			b.reqModel,
+			err != nil,
+			b.body,
+			gatewayhttp.ClientRequestedUsageFields(b.c, b.groupMappingMsg, b.reqModel, ""),
+			b.payloadHash(),
+		)
+	} else {
+		b.cyberPolicyHandled = false
 	}
-	b.cyberPolicyHandled = b.binding().recordCyberPolicyIfMarked(b.c, b.apiKey, b.provider, b.subscription, b.reqModel, err != nil, cyberBlockBodyMsg, gatewayhttp.ClientRequestedUsageFields(b.c, b.groupMappingMsg, b.reqModel, ""), billing.HashUsageRequestPayload(b.body))
 	forwardDurationMs := time.Since(forwardStart).Milliseconds()
 	upstreamLatencyMs, _ := GetContextInt64(b.c, gatewayhttp.OpsUpstreamLatencyMsKey)
 	responseLatencyMs := forwardDurationMs
@@ -228,7 +240,7 @@ func (b *openAIMessageAttemptBridge) Complete() {
 	}
 	completionInput := b.captureCompletion(gatewaycapture.OpenAICapture{
 		Result:             res,
-		RequestPayloadHash: billing.HashUsageRequestPayload(b.body),
+		RequestPayloadHash: b.payloadHash(),
 		PricingUsageFields: b.groupMappingMsg.ToUsageFields(b.reqModel, res.UpstreamModel),
 	})
 	completionUserID := b.subject.UserID
@@ -265,10 +277,11 @@ func (b *openAIMessageAttemptBridge) PartialImages(err error) {
 //
 // Changed output delegates health observation and Anthropic terminal error
 // handling before returning false, protecting the current stream from a second
-// provider's content. Otherwise the classified error decides whether scheduling
-// failure is reported using currentRoutingModel. The text loop owns retry
-// waiting and provider switch allowances after this readiness callback returns
-// true.
+// provider's content. Otherwise already-written heartbeat headers promote
+// streamStarted so later selection or exhaustion paths emit SSE, and the
+// classified error decides whether scheduling failure is reported using
+// currentRoutingModel. The text loop owns retry waiting and provider switch
+// allowances after this readiness callback returns true.
 func (b *openAIMessageAttemptBridge) RetryReady(failure *textflow.AttemptFailure) bool {
 	err := failure.Cause
 	var failoverErr *forwardcore.UpstreamFailoverError
@@ -287,12 +300,23 @@ func (b *openAIMessageAttemptBridge) RetryReady(failure *textflow.AttemptFailure
 	// against the captured baseline before replay so another provider
 	// cannot extend that started response.
 	if gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != b.writerSizeBeforeForward {
-		b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+		if failoverErr.ShouldReportProviderScheduleFailure() {
+			// Record mid-stream Messages upstream failures in scheduler EWMA
+			// health when partial output prevents replaying on another peer.
+			b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, nil), false, nil, failoverErr.StatusCode, err)
+		} else if b.binding().observeOpenAIProviderHealthFailure != nil {
+			b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+		}
 		b.binding().handleAnthropicFailoverExhausted(b.c, failoverErr, true)
 		return false
 	}
+	// Replay may remain safe after early heartbeat headers were committed. Mark
+	// the stream before another attempt so later exhaustion uses SSE framing.
+	if b.streamStarted != nil && b.c.Writer.Written() {
+		*b.streamStarted = true
+	}
 	if failoverErr.ShouldReportProviderScheduleFailure() {
-		b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, nil), false, nil, err)
+		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, nil), false, nil, failoverErr.StatusCode, err)
 	}
 	return true
 }
@@ -329,9 +353,9 @@ func (b *openAIMessageAttemptBridge) Switching(failure *textflow.AttemptFailure,
 }
 
 // OtherFailure supplies missing Messages failure output after warning and
-// scheduling observations. A result reporting client disconnection returns
-// after its disconnect log, keeping that path separate from warning handling
-// and fallback output.
+// scheduling observations. Local capability rejections, group Anthropic beta
+// policy denials, and client disconnections stop before Cyber warning recording
+// or provider health feedback so healthy providers are not penalized.
 //
 // Other failures prefer warning evidence from the error chain before recording
 // error text. After those callbacks, communicated-error evidence and the raw
@@ -340,7 +364,25 @@ func (b *openAIMessageAttemptBridge) Switching(failure *textflow.AttemptFailure,
 // suppress it. Diagnostics retain the selected fallback and communication
 // observations.
 func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
-	if b.result != nil && b.result.ClientDisconnect {
+	// A mixed-platform native executor can already have delivered a local
+	// capability error. No provider failure or upstream warning follows that refusal.
+	if gatewayhttp.IsResponseCommitted(b.c) && routing.IsModelAttributeError(err) {
+		return
+	}
+	// Group Anthropic beta blocks on mixed-platform Messages routes are local
+	// policy denials; write HTTP 400 once without penalizing healthy providers.
+	if message, ok := gatewayhttp.AnthropicBetaBlockedMessage(err); ok {
+		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		if !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) {
+			b.binding().anthropicStreamingAwareError(b.c, http.StatusBadRequest, "invalid_request_error", message, *b.streamStarted)
+			b.wroteFallback = true
+		}
+		return
+	}
+
+	// Stop before provider penalties or Anthropic 502 fallback when the client
+	// disconnected either mid-stream or before upstream headers arrived.
+	if gatewayhttp.MarkClientDisconnect(b.c, b.result != nil && b.result.ClientDisconnect) {
 		b.reqLog.Info("openai_messages.client_disconnected",
 			zap.Int64("provider_id", b.provider.Record.ID),
 			zap.Error(err),
@@ -350,12 +392,14 @@ func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
 	statusCode := 0
 	if v, ok := GetContextInt64(b.c, gatewayhttp.OpsUpstreamStatusCodeKey); ok {
 		statusCode = int(v)
+	} else if b.c != nil && b.c.Writer != nil && b.c.Writer.Written() {
+		statusCode = b.c.Writer.Status()
 	}
 	recordedWarning := b.binding().recordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
 	if !recordedWarning {
 		b.binding().recordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
 	}
-	b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), false, nil, err)
+	b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), false, nil, statusCode, err)
 	upstreamErrorAlreadyCommunicated := gatewayhttp.OpenAIForwardErrorAlreadyCommunicated(b.c, b.writerSizeBeforeForward, err)
 	b.wroteFallback = false
 	// Cyber warning callbacks can write Messages errors. Recheck
@@ -373,15 +417,16 @@ func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
 }
 
 // Success reports Messages scheduling success under currentRoutingModel and
-// observed latency. Missing result reports success with nil TTFT
-// latency. Request completion and settlement use their independently captured
-// result rather than this feedback callback.
+// observed latency, then rebinds health-escaped session affinity when flagged.
+// Missing result reports success with nil TTFT latency while request completion
+// and settlement use their independently captured result.
 func (b *openAIMessageAttemptBridge) Success() {
 	if b.result != nil {
-		b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), true, b.result.Timings.TTFTMs())
+		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), true, b.result.Timings.TTFTMs(), 0)
 	} else {
-		b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), true, nil)
+		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), true, nil, 0)
 	}
+	b.rebindEscapedStickySession()
 }
 
 // Completed records the serving Messages provider and final provider-switch

@@ -58,7 +58,7 @@ function reposition(): void {
     trigger.value.getBoundingClientRect(),
     window.innerWidth,
     window.innerHeight,
-    { maxWidth: 208, pinLeftOnMobile: false, align: 'right' },
+    { maxWidth: 208, align: 'right' },
   )
 }
 
@@ -164,7 +164,7 @@ onBeforeUnmount(stopPositioning)
         v-if="open"
         ref="menu"
         role="menu"
-        class="action-menu overflow-y-auto py-1"
+        class="action-menu overflow-y-auto"
         :style="style"
         :aria-label="t('admin.plugins.actions')"
         @keydown="navigate"

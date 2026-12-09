@@ -5,10 +5,12 @@ import (
 	"slices"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // model_catalogue.go adapts provider configuration into protocol-aware
@@ -29,7 +31,11 @@ import (
 // catalogueRules adapts prepared execution model rules to routing catalogue
 // queries.
 type catalogueRules struct {
-	policy ModelPolicy /* prepared catalogue execution policy */
+	policy ModelPolicy // prepared catalogue execution policy
+	// fastBetaHeaderSet and fastBetaHeaderEnabled capture the same filtered
+	// provider override used by request builders, once per provider snapshot.
+	fastBetaHeaderSet     bool // explicit beta override present
+	fastBetaHeaderEnabled bool // override includes Fast beta
 }
 
 // AttributeTarget constructs the attribute identity for a catalogue route with
@@ -42,15 +48,18 @@ type catalogueRules struct {
 // Target.UpstreamProtocol then record their separate values, allowing
 // catalogue attributes to distinguish converter capabilities from the
 // provider's selected wire protocol.
-func (v catalogueRules) AttributeTarget(requested, model string, source, target capability.ProtocolID) modelcatalog.Target {
+func (v catalogueRules) AttributeTarget(requested, model string, source, target capability.ProtocolID) modelrules.Target {
 	// Compact can send a model selected by its own mapping. Look up attributes
 	// under that final model while retaining both protocol identities on the target.
 	if source == capability.ProtocolResponsesCompact && v.policy.Record.IsOpenAI() {
 		_, model = v.policy.ForwardMappedModels(requested, true)
 	}
-	value := v.policy.Record.ModelAttributeTarget(model, string(target))
-	value.ClientProtocol, value.UpstreamProtocol = string(source), string(target)
-	return value
+	route := v.policy.Record.ModelAttributeRoute(model, string(source), string(target))
+	if target == capability.ProtocolAnthropicMessages {
+		route.FastBetaHeaderSet = v.fastBetaHeaderSet
+		route.FastBetaHeaderEnabled = v.fastBetaHeaderEnabled
+	}
+	return route
 }
 
 // ConfiguredModels returns concrete request model candidates from the prepared
@@ -68,9 +77,10 @@ func (v catalogueRules) Mapping() map[string]string {
 }
 
 // Supports delegates catalogue model eligibility to the prepared execution
-// model policy.
+// model policy, admitting models exposed directly or through effort-scoped
+// mappings.
 func (v catalogueRules) Supports(ctx context.Context, model string) bool {
-	return v.policy.Supports(ctx, model)
+	return v.policy.SupportsAnyEffort(ctx, model)
 }
 
 // UpstreamModels returns the upstream model variants exposed by the prepared
@@ -86,7 +96,12 @@ func (v catalogueRules) UpstreamModels(ctx context.Context, model string) []stri
 // reuses its snapshot; the provider record remains borrowed for other
 // decisions.
 func (p ModelPolicy) CatalogueRules() routing.CatalogueRules {
-	return catalogueRules{policy: p.Prepared()}
+	header, set := provideradapter.HeaderOverrideValue(p.Record, "anthropic-beta")
+	return catalogueRules{
+		policy:                p.Prepared(),
+		fastBetaHeaderSet:     set,
+		fastBetaHeaderEnabled: anthropic.ContainsBetaToken(header, anthropic.BetaFastMode),
+	}
 }
 
 // CatalogueProvider prepares one nonnil provider for a catalogue query,
@@ -100,7 +115,7 @@ func CatalogueProvider(value *provider.Record, route requeststate.AttemptRoute) 
 	for i, g := range value.ProviderGroups {
 		groups[i] = g.GroupID
 	}
-	return routing.CatalogueProvider{ProviderSnapshot: snapshot, GroupIDs: slices.Clone(value.GroupIDs), ProviderGroupIDs: groups, Passthrough: value.IsOpenAIPassthroughEnabled(), Rules: catalogueRules{policy}}
+	return routing.CatalogueProvider{ProviderSnapshot: snapshot, GroupIDs: slices.Clone(value.GroupIDs), ProviderGroupIDs: groups, Passthrough: value.IsOpenAIPassthroughEnabled(), Rules: policy.CatalogueRules()}
 }
 
 // CatalogueProviders prepares each supplied record with an empty attempt route

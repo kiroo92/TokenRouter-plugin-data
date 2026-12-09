@@ -6,7 +6,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityprovider "github.com/TokenFlux/TokenRouter/internal/identity/provider"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -33,10 +32,14 @@ import (
 // reader.
 func provideOAuthSettings(store *settings.Store, cfg *config.Config) *identity.OAuthSettings {
 	var defaults *identity.OAuthSettingsDefaults
+	validateResolvedIP := false
+	allowPrivateHosts := true
 	if cfg != nil {
 		defaults = &identity.OAuthSettingsDefaults{LinuxDo: cfg.Auth.OAuth.LinuxDo, DingTalk: cfg.Auth.OAuth.DingTalk.IdentityDefaults(), OIDC: cfg.Auth.OAuth.OIDC, WeChat: cfg.Auth.OAuth.WeChat.IdentityDefaults(), GitHubOAuth: cfg.Auth.OAuth.GitHub, GoogleOAuth: cfg.Auth.OAuth.Google}
+		validateResolvedIP = cfg.Security.URLAllowlist.Enabled
+		allowPrivateHosts = cfg.Security.URLAllowlist.AllowPrivateHosts
 	}
-	return identity.NewOAuthSettings(store, defaults, identityprovider.ResolveSettingsOIDCMetadata)
+	return identity.NewOAuthSettings(store, defaults, identityprovider.NewSettingsOIDCMetadataResolver(validateResolvedIP, allowPrivateHosts))
 }
 
 // provideGrantSettings binds signup balance/concurrency defaults and
@@ -87,9 +90,7 @@ func provideGatewayAdminRules() *gateway.AdminSettingsRules {
 // provideGatewaySettings constructs runtime forwarding policy with
 // missing-setting and platform defaults.
 func provideGatewaySettings(store *settings.Store) *gateway.RuntimeSettings {
-	return gateway.NewRuntimeSettings(store, settings.ErrSettingNotFound, func() *gateway.BetaPolicySettings {
-		return gatewayprovider.GatewayBetaPolicy(anthropic.DefaultBetaPolicySettings())
-	}, gateway.ClientSettingsOptions{NormalizeUserAgentVersion: antigravity.NormalizeUserAgentVersion, DefaultUserAgentVersion: antigravity.GetDefaultUserAgentVersion})
+	return gateway.NewRuntimeSettings(store, settings.ErrSettingNotFound, gateway.ClientSettingsOptions{NormalizeUserAgentVersion: antigravity.NormalizeUserAgentVersion, DefaultUserAgentVersion: antigravity.GetDefaultUserAgentVersion})
 }
 
 // provideQuotaSettings binds shared quota JSON reads to the Ops runtime parser.

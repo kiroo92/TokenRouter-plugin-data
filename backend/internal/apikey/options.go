@@ -2,6 +2,9 @@ package apikey
 
 import (
 	"context"
+	"crypto/hkdf"
+	"crypto/sha256"
+	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
@@ -27,6 +30,10 @@ const (
 
 	TeamStatusActive = team.TeamStatusActive
 	TeamRoleOwner    = team.TeamRoleOwner
+
+	// headerIdentityHashKDFInfo separates per-provider header digest derivation
+	// from JWT signing and other cryptographic subkeys derived from the same secret.
+	headerIdentityHashKDFInfo = "TokenRouter provider header identity hash v1"
 )
 
 // Identity, team and billing errors retain their owning modules' identities
@@ -51,18 +58,18 @@ type APIKeyAuthCacheConfig struct {
 	// are positive. L2TTLSeconds independently enables shared caching, while
 	// NegativeTTLSeconds enables bounded local misses; nonpositive lifetimes
 	// disable their layer when the service checks its captured cache configuration.
-	L1Size             int `mapstructure:"l1_size"`              // positive local entry capacity
-	L1TTLSeconds       int `mapstructure:"l1_ttl_seconds"`       // local lifetime in seconds
-	L2TTLSeconds       int `mapstructure:"l2_ttl_seconds"`       // shared lifetime in seconds
-	NegativeTTLSeconds int `mapstructure:"negative_ttl_seconds"` // negative lifetime in seconds
+	L1Size             int `yaml:"l1_size"`              // positive local entry capacity
+	L1TTLSeconds       int `yaml:"l1_ttl_seconds"`       // local lifetime in seconds
+	L2TTLSeconds       int `yaml:"l2_ttl_seconds"`       // shared lifetime in seconds
+	NegativeTTLSeconds int `yaml:"negative_ttl_seconds"` // negative lifetime in seconds
 	// JitterPercent controls expiration sampling in KeyJitterTTL. Nonpositive
 	// values leave lifetimes unchanged; positive values are capped at one hundred.
-	JitterPercent int  `mapstructure:"jitter_percent"` // lifetime variation percentage allowance
-	Singleflight  bool `mapstructure:"singleflight"`   // shared credential-load enablement flag
+	JitterPercent int  `yaml:"jitter_percent"` // lifetime variation percentage allowance
+	Singleflight  bool `yaml:"singleflight"`   // shared credential-load enablement flag
 	// LookupConcurrency overrides the constructor's default when positive.
 	// NewAPIKeyService captures the selected capacity in its bounded storage-load channel.
-	LookupConcurrency int                    `mapstructure:"lookup_concurrency"` // maximum direct credential loads
-	InvalidAbuse      InvalidAuthAbuseConfig `mapstructure:"invalid_abuse"`      // per-client failed-authentication tracking settings
+	LookupConcurrency int                    `yaml:"lookup_concurrency"` // maximum direct credential loads
+	InvalidAbuse      InvalidAuthAbuseConfig `yaml:"invalid_abuse"`      // per-client failed-authentication tracking settings
 }
 
 // InvalidAuthAbuseConfig configures bounded per-client failure tracking and
@@ -71,11 +78,11 @@ type InvalidAuthAbuseConfig struct {
 	// Enabled selects tracking only when Threshold, WindowSeconds, BlockSeconds
 	// and Capacity are all positive. KeyNewInvalidAuthAbuseLimiter rejects the
 	// entire configuration when any required value is nonpositive.
-	Enabled       bool `mapstructure:"enabled"`        // invalid-client tracking enablement flag
-	Threshold     int  `mapstructure:"threshold"`      // failures before temporary blocking
-	WindowSeconds int  `mapstructure:"window_seconds"` // failure window in seconds
-	BlockSeconds  int  `mapstructure:"block_seconds"`  // temporary block in seconds
-	Capacity      int  `mapstructure:"capacity"`       // maximum individually tracked clients
+	Enabled       bool `yaml:"enabled"`        // invalid-client tracking enablement flag
+	Threshold     int  `yaml:"threshold"`      // failures before temporary blocking
+	WindowSeconds int  `yaml:"window_seconds"` // failure window in seconds
+	BlockSeconds  int  `yaml:"block_seconds"`  // temporary block in seconds
+	Capacity      int  `yaml:"capacity"`       // maximum individually tracked clients
 }
 
 // Options supplies authentication startup values and retained callbacks for Key
@@ -101,6 +108,10 @@ type Options struct {
 	// GroupFastPolicy normalizes raw and legacy group acceleration inputs when
 	// the service setter is absent. Callers bind it before concurrent snapshot reads.
 	GroupFastPolicy func(string, bool) string
+	// HeaderIdentityHashKey supplies the HMAC key copied into authenticated
+	// AccessSnapshot values for provider-scoped identity digests. Empty input
+	// selects the deterministic fallback domain key during standalone tests.
+	HeaderIdentityHashKey []byte
 }
 
 type (
@@ -199,6 +210,21 @@ func cloneGroupClientProtocols(values []protocol.ProtocolID) []protocol.Protocol
 // the caller.
 func subscriptionPlanIncludesGroup(plan *billing.SubscriptionPlan, id int64) bool {
 	return billing.SubscriptionAllowsGroup(&billing.UserSubscription{Plan: plan}, id)
+}
+
+// DeriveHeaderIdentityHashKey derives a 32-byte HMAC subkey from secret using
+// HKDF-SHA256. Blank secrets or failed derivation return nil so standalone
+// callers fall back to the deterministic test domain key.
+func DeriveHeaderIdentityHashKey(secret string) []byte {
+	trimmed := strings.TrimSpace(secret)
+	if trimmed == "" {
+		return nil
+	}
+	key, err := hkdf.Key(sha256.New, []byte(trimmed), nil, headerIdentityHashKDFInfo, 32)
+	if err != nil {
+		return nil
+	}
+	return key
 }
 
 // SetGroupFastPolicy binds the group acceleration normalizer used during

@@ -43,7 +43,7 @@
                       v-if="visibleFilters.has(filter.key)"
                       name="check"
                       size="sm"
-                      class="text-primary-500"
+                      class="text-primary-700 dark:text-primary-500"
                       :stroke-width="2"
                       :animate-on-hover="false"
                     />
@@ -63,7 +63,7 @@
                       v-if="visibleFilters.has(`attr_${attr.id}`)"
                       name="check"
                       size="sm"
-                      class="text-primary-500"
+                      class="text-primary-700 dark:text-primary-500"
                       :stroke-width="2"
                       :animate-on-hover="false"
                     />
@@ -213,7 +213,8 @@
                   <div
                     v-if="showColumnDropdown"
                     :inert="!showColumnDropdown || undefined"
-                    class="dropdown right-0 top-full z-50 mt-1 max-h-menu w-48 overflow-y-auto"
+                    class="dropdown top-full z-50 mt-1 max-h-menu overflow-y-auto"
+                    :style="columnPanelStyle"
                   >
                     <button
                       v-for="col in toggleableColumns"
@@ -224,7 +225,7 @@
                         'dropdown-item justify-between',
                         isForcedVisibleColumn(col.key)
                           ? 'cursor-not-allowed text-gray-400 hover:bg-transparent dark:text-gray-500 dark:hover:bg-transparent'
-                          : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700',
+                          : 'text-gray-700 hover:bg-surface-hover dark:text-gray-300',
                       ]"
                       :title="
                         isForcedVisibleColumn(col.key) ? t('admin.users.columnAlwaysVisible') : ''
@@ -238,7 +239,7 @@
                         :class="
                           isForcedVisibleColumn(col.key)
                             ? 'text-gray-400 dark:text-gray-500'
-                            : 'text-primary-500'
+                            : 'text-primary-700 dark:text-primary-500'
                         "
                         :stroke-width="2"
                         :animate-on-hover="false"
@@ -297,6 +298,13 @@
           @sort="handleSort"
           @update:selected-keys="handleSelectedKeysUpdate"
         >
+          <template #loading-email>
+            <div class="flex min-w-0 items-center gap-2">
+              <Skeleton variant="circle" :width="32" :height="32" class="shrink-0" />
+              <Skeleton :width="150" :height="14" class="min-w-0" />
+            </div>
+          </template>
+
           <template #cell-email="{ value, row }">
             <div class="flex items-center gap-2">
               <UserAvatar
@@ -389,7 +397,7 @@
                   class="dropdown left-0 top-full z-50 mt-1.5 min-w-[160px] overflow-hidden text-xs"
                 >
                   <div
-                    class="border-b border-gray-100 px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-gray-400 dark:border-dark-600 dark:text-dark-400"
+                    class="mb-1 border-b border-gray-100 px-2.5 py-1.5 text-xs font-medium uppercase tracking-wider text-gray-400 dark:border-dark-600 dark:text-dark-400"
                   >
                     {{ t('admin.users.clickToReplace') }}
                   </div>
@@ -397,7 +405,7 @@
                     data-icon-trigger
                     v-for="g in getUserGroups(row).exclusive"
                     :key="g.id"
-                    class="dropdown-item-sm hover:bg-primary-50 hover:text-primary-600 dark:text-dark-200 dark:hover:bg-primary-900/30 dark:hover:text-primary-400"
+                    class="dropdown-item-sm hover:bg-surface-hover hover:text-gray-900 dark:text-dark-200 dark:hover:text-white"
                     @click.stop="openGroupReplace(row, g)"
                   >
                     <Icon name="swap" size="xs" class="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
@@ -457,7 +465,7 @@
             </div>
             <span
               v-else
-              class="inline-flex items-center gap-1.5 rounded-compact bg-gray-50 px-2 py-1 text-xs text-gray-400 dark:bg-dark-700/50 dark:text-dark-500"
+              class="inline-flex items-center gap-1.5 rounded-compact bg-surface-subtle px-2 py-1 text-xs text-gray-400 dark:text-dark-500"
             >
               <Icon name="ban" size="xs" class="h-3.5 w-3.5" />
               <span>{{ t('admin.users.noSubscription') }}</span>
@@ -467,10 +475,7 @@
           <template #cell-balance="{ value, row }">
             <div class="flex items-center gap-2">
               <div class="group relative">
-                <button
-                  class="font-medium text-gray-900 underline decoration-dashed decoration-gray-300 underline-offset-4 transition-colors hover:text-primary-600 dark:text-white dark:decoration-dark-500 dark:hover:text-primary-400"
-                  @click="handleBalanceHistory(row)"
-                >
+                <button class="font-medium text-link" @click="handleBalanceHistory(row)">
                   {{ formatBalanceAmount(value) }}
                 </button>
 
@@ -508,7 +513,7 @@
               <div class="usage-sort-trigger relative">
                 <button
                   type="button"
-                  class="flex items-center gap-1 rounded-compact px-1 py-0.5 transition-colors hover:bg-gray-200 dark:hover:bg-dark-700"
+                  class="flex items-center gap-1 rounded-compact px-1 py-0.5 transition-colors hover:bg-surface-hover"
                   :class="
                     usageSort && usageSort.key === usageKey
                       ? 'text-primary-600 dark:text-primary-400'
@@ -546,10 +551,10 @@
                       v-for="metric in ['today', 'total'] as const"
                       :key="metric"
                       type="button"
-                      class="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs normal-case tracking-normal hover:bg-gray-100 dark:hover:bg-dark-700"
+                      class="flex w-full items-center justify-between gap-3 rounded-compact px-2.5 py-1.5 text-left text-xs normal-case tracking-normal hover:bg-surface-hover"
                       :class="
                         isUsageSortActive(usageKey, metric)
-                          ? 'font-medium text-primary-600 dark:text-primary-400'
+                          ? 'font-medium text-primary-700 dark:text-primary-500'
                           : 'text-gray-700 dark:text-gray-300'
                       "
                       :data-test="`usage-sort-${usageKey}-${metric}`"
@@ -568,7 +573,7 @@
                       />
                     </button>
                     <div
-                      class="mt-1 border-t border-gray-100 px-3 py-1 text-xs normal-case tracking-normal text-gray-400 dark:border-dark-700 dark:text-dark-500"
+                      class="mt-1 border-t border-gray-100 px-2.5 py-1 text-xs normal-case tracking-normal text-gray-400 dark:border-dark-700 dark:text-dark-500"
                     >
                       {{ t('admin.users.sortCurrentPageOnly') }}
                     </div>
@@ -578,32 +583,36 @@
             </div>
           </template>
 
-          <template #cell-usage="{ row }">
+          <template
+            v-for="usageKey in USAGE_COLUMN_KEYS"
+            :key="usageKey"
+            #[`cell-${usageKey}`]="{ row }"
+          >
+            <div
+              v-if="!usageStats[row.id] && usageStatus === 'pending'"
+              class="space-y-1"
+              :aria-label="t('common.loading')"
+              aria-busy="true"
+              data-loading-skeleton
+            >
+              <Skeleton :width="80" :height="12" class="max-w-full max-lg:ml-auto" />
+              <Skeleton :width="92" :height="12" class="max-w-full max-lg:ml-auto" />
+            </div>
+            <span
+              v-else-if="!usageStats[row.id] && usageStatus !== 'ready'"
+              class="text-xs text-gray-500 dark:text-dark-400"
+              >—</span
+            >
             <PlatformUsageBreakdown
+              v-else-if="usageKey === 'usage'"
               :today="usageStats[row.id]?.today_actual_cost ?? 0"
               :total="usageStats[row.id]?.total_actual_cost ?? 0"
               :by-platform="usageStats[row.id]?.by_platform"
             />
-          </template>
-
-          <template #cell-usage_anthropic="{ row }">
-            <PlatformCostCell :usage="getPlatformUsage(row.id, 'anthropic')" />
-          </template>
-
-          <template #cell-usage_openai="{ row }">
-            <PlatformCostCell :usage="getPlatformUsage(row.id, 'openai')" />
-          </template>
-
-          <template #cell-usage_gemini="{ row }">
-            <PlatformCostCell :usage="getPlatformUsage(row.id, 'gemini')" />
-          </template>
-
-          <template #cell-usage_antigravity="{ row }">
-            <PlatformCostCell :usage="getPlatformUsage(row.id, 'antigravity')" />
-          </template>
-
-          <template #cell-usage_qoder="{ row }">
-            <PlatformCostCell :usage="getPlatformUsage(row.id, 'qoder')" />
+            <PlatformCostCell
+              v-else
+              :usage="getPlatformUsage(row.id, USAGE_COLUMN_PLATFORMS[usageKey])"
+            />
           </template>
 
           <template #cell-concurrency="{ row }">
@@ -648,7 +657,7 @@
             <div class="flex items-center gap-1">
               <button
                 @click="handleEdit(row)"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
               >
                 <Icon name="edit" size="sm" />
                 <span class="text-xs">{{ t('common.edit') }}</span>
@@ -673,10 +682,9 @@
 
               <button
                 @click="openActionMenu(row, $event)"
-                class="action-menu-trigger flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-dark-700 dark:hover:text-white"
+                class="action-menu-trigger flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :class="{
-                  'bg-gray-100 text-gray-900 dark:bg-dark-700 dark:text-white':
-                    activeMenuId === row.id,
+                  'bg-surface-hover text-gray-900 dark:text-white': activeMenuId === row.id,
                 }"
               >
                 <Icon name="more" size="sm" />
@@ -686,7 +694,9 @@
           </template>
 
           <template #empty>
+            <LoadErrorState v-if="usersLoadError" :message="usersLoadError" @retry="loadUsers" />
             <EmptyState
+              v-else
               :title="t('admin.users.noUsersYet')"
               :description="t('admin.users.createFirstUser')"
               :action-text="t('admin.users.createUser')"
@@ -715,82 +725,80 @@
           class="action-menu action-menu-content w-48 overflow-hidden"
           :style="{ top: menuPosition.top + 'px', left: menuPosition.left + 'px' }"
         >
-          <div class="py-1">
-            <template v-for="user in users" :key="user.id">
-              <template v-if="user.id === activeMenuId">
-                <button
-                  @click="
-                    handleViewApiKeys(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="key" size="sm" class="text-gray-400" :stroke-width="2" />
-                  {{ t('admin.users.apiKeys') }}
-                </button>
+          <template v-for="user in users" :key="user.id">
+            <template v-if="user.id === activeMenuId">
+              <button
+                @click="
+                  handleViewApiKeys(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="key" size="sm" class="text-gray-400" :stroke-width="2" />
+                {{ t('admin.users.apiKeys') }}
+              </button>
 
-                <button
-                  @click="
-                    handleAllowedGroups(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="users" size="sm" class="text-gray-400" :stroke-width="2" />
-                  {{ t('admin.users.groups') }}
-                </button>
+              <button
+                @click="
+                  handleAllowedGroups(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="users" size="sm" class="text-gray-400" :stroke-width="2" />
+                {{ t('admin.users.groups') }}
+              </button>
 
-                <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+              <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
 
-                <button
-                  @click="
-                    handleDeposit(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="plus" size="sm" class="text-emerald-500" :stroke-width="2" />
-                  {{ t('admin.users.deposit') }}
-                </button>
+              <button
+                @click="
+                  handleDeposit(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="plus" size="sm" class="text-emerald-500" :stroke-width="2" />
+                {{ t('admin.users.deposit') }}
+              </button>
 
-                <button
-                  @click="
-                    handleWithdraw(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="minus" size="sm" class="h-4 w-4 text-amber-500" />
-                  {{ t('admin.users.withdraw') }}
-                </button>
+              <button
+                @click="
+                  handleWithdraw(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="minus" size="sm" class="h-4 w-4 text-amber-500" />
+                {{ t('admin.users.withdraw') }}
+              </button>
 
-                <button
-                  @click="
-                    handleBalanceHistory(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <BalanceIcon size="sm" class="text-gray-400" />
-                  {{ t('admin.users.balanceHistory') }}
-                </button>
+              <button
+                @click="
+                  handleBalanceHistory(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <BalanceIcon size="sm" class="text-gray-400" />
+                {{ t('admin.users.balanceHistory') }}
+              </button>
 
-                <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+              <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
 
-                <button
-                  v-if="user.role !== 'admin'"
-                  @click="
-                    handleDelete(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
-                >
-                  <Icon name="trash" size="sm" :stroke-width="2" />
-                  {{ t('common.delete') }}
-                </button>
-              </template>
+              <button
+                v-if="user.role !== 'admin'"
+                @click="
+                  handleDelete(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+              >
+                <Icon name="trash" size="sm" :stroke-width="2" />
+                {{ t('common.delete') }}
+              </button>
             </template>
-          </div>
+          </template>
         </div>
       </MotionTransition>
     </Teleport>
@@ -861,7 +869,9 @@ import MotionTransition from '@/components/common/MotionTransition.vue'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
+import { usePersistedTableColumns } from '@/composables/usePersistedTableColumns'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { useTableSelection } from '@/composables/useTableSelection'
 import { Z_INDEX } from '@/constants/overlay'
@@ -876,9 +886,11 @@ import type { UserAttributeDefinition } from '@/api/admin/userAttributes.types'
 import type { BatchUserUsageStats } from '@/api/admin/dashboard'
 import type { Column } from '@/components/common/table/types'
 import type { SelectOption } from '@/components/common/Select.vue'
+import LoadErrorState from '@/components/common/LoadErrorState.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/table/DataTable.vue'
+import Skeleton from '@/components/common/Skeleton.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -1008,10 +1020,8 @@ const toggleableColumns = computed(() =>
   allColumns.value.filter((col) => col.key !== 'email' && col.key !== 'actions'),
 )
 
-// hiddenColumns stores keys excluded from display; defaults, retired keys, and
-// forced-visible keys govern restoring this preference.
-const hiddenColumns = reactive<Set<string>>(new Set())
-
+// DEFAULT_HIDDEN_COLUMNS, retired keys, forced-visible keys, and versioned
+// storage markers govern restoring per-administrator user-table column choices.
 const DEFAULT_HIDDEN_COLUMNS = [
   'notes',
   'groups',
@@ -1027,8 +1037,6 @@ const DEFAULT_HIDDEN_COLUMNS = [
 const REMOVED_COLUMNS = new Set(['last_login_at'])
 const FORCED_VISIBLE_COLUMNS = new Set<string>()
 
-// Column preference keys and version additions migrate saved hidden-column choices when
-// new optional columns acquire default-hidden behavior.
 const HIDDEN_COLUMNS_KEY = 'user-hidden-columns'
 const COLUMN_SETTINGS_VERSION_KEY = 'user-column-settings-version'
 const COLUMN_SETTINGS_VERSION = 4
@@ -1037,101 +1045,42 @@ const VERSION_NEW_HIDDEN_COLUMNS: Record<number, string[]> = {
   4: ['usage_qoder'],
 }
 
-// loadSavedColumns restores hidden keys and applies unapplied column-preference
-// versions. Removed and forced-visible keys are filtered from stored values before
-// version additions are considered. Each unseen version contributes its default-hidden
-// keys, and changed preferences are saved with the current version. Missing storage
-// applies first-visit defaults; parsing or storage failures log the error and add
-// defaults to the in-memory set so rendering can continue.
-const loadSavedColumns = () => {
-  try {
-    const saved = localStorage.getItem(HIDDEN_COLUMNS_KEY)
-    if (saved) {
-      const parsed = JSON.parse(saved) as string[]
-      parsed
-        .filter((key) => !REMOVED_COLUMNS.has(key) && !FORCED_VISIBLE_COLUMNS.has(key))
-        .forEach((key) => hiddenColumns.add(key))
-
-      // Apply each unseen hidden-column addition once so older saved choices gain
-      // newly default-hidden columns while keeping their existing selections.
-      const storedVersion = Number(localStorage.getItem(COLUMN_SETTINGS_VERSION_KEY) ?? '1')
-      if (storedVersion < COLUMN_SETTINGS_VERSION) {
-        let mutated = false
-        for (let v = storedVersion + 1; v <= COLUMN_SETTINGS_VERSION; v++) {
-          for (const key of VERSION_NEW_HIDDEN_COLUMNS[v] ?? []) {
-            if (REMOVED_COLUMNS.has(key) || FORCED_VISIBLE_COLUMNS.has(key)) continue
-            if (!hiddenColumns.has(key)) {
-              hiddenColumns.add(key)
-              mutated = true
-            }
-          }
-        }
-        // Persist migrated hidden keys before advancing the version so later visits
-        // know which default-hidden additions have already been applied.
-        if (mutated) saveColumnsToStorage()
-        else localStorage.setItem(COLUMN_SETTINGS_VERSION_KEY, String(COLUMN_SETTINGS_VERSION))
-      }
-    } else {
-      DEFAULT_HIDDEN_COLUMNS.forEach((key) => hiddenColumns.add(key))
-      localStorage.setItem(COLUMN_SETTINGS_VERSION_KEY, String(COLUMN_SETTINGS_VERSION))
-    }
-  } catch (e) {
-    // Use default hidden columns after storage or JSON failure so saved display
-    // preferences cannot prevent the account table from rendering.
-    console.error('Failed to load saved columns:', e)
-    DEFAULT_HIDDEN_COLUMNS.forEach((key) => hiddenColumns.add(key))
-  }
-}
-
-// saveColumnsToStorage persists the current hidden-column keys and then their schema
-// version. The version describes which default-hidden additions have been applied,
-// so the keys are written before that marker advances. Both writes share one error
-// handler, but browser storage does not make them atomic; a failure can leave an
-// earlier successful write in place. The current in-memory visibility remains
-// active, and the error is logged for diagnosis.
-const saveColumnsToStorage = () => {
-  try {
-    // Write hidden keys before their version marker because the marker describes
-    // which column additions are already represented by the saved set.
-    localStorage.setItem(HIDDEN_COLUMNS_KEY, JSON.stringify([...hiddenColumns]))
-    localStorage.setItem(COLUMN_SETTINGS_VERSION_KEY, String(COLUMN_SETTINGS_VERSION))
-  } catch (e) {
-    // A storage error keeps the current hidden set in memory so administrators can
-    // continue using the chosen columns during this session.
-    console.error('Failed to save columns:', e)
-  }
-}
+const {
+  hiddenColumns,
+  loadSavedColumns,
+  toggleColumn: togglePersistedColumn,
+  isColumnVisible,
+} = usePersistedTableColumns({
+  storageKey: HIDDEN_COLUMNS_KEY,
+  defaultHiddenColumns: DEFAULT_HIDDEN_COLUMNS,
+  alwaysVisibleColumns: FORCED_VISIBLE_COLUMNS,
+  removedColumns: REMOVED_COLUMNS,
+  migration: {
+    versionKey: COLUMN_SETTINGS_VERSION_KEY,
+    currentVersion: COLUMN_SETTINGS_VERSION,
+    versionNewHiddenColumns: VERSION_NEW_HIDDEN_COLUMNS,
+  },
+})
 
 // isForcedVisibleColumn reports membership in the configured fixed-visibility key set.
 const isForcedVisibleColumn = (key: string) => FORCED_VISIBLE_COLUMNS.has(key)
+
 // toggleColumn changes visibility unless the column is forced visible, then persists
 // preferences. Revealing usage or attribute columns refreshes current-page secondary
-// data, changing subscription visibility reloads users, and revealing groups requests
-// their choices.
+// data, and revealing groups loads available group choices; user rows already carry
+// subscriptions from listUsers(include_subscriptions: true).
 const toggleColumn = (key: string) => {
-  if (FORCED_VISIBLE_COLUMNS.has(key)) return
-  const wasHidden = hiddenColumns.has(key)
-  if (hiddenColumns.has(key)) {
-    hiddenColumns.delete(key)
-  } else {
-    hiddenColumns.add(key)
-  }
-  saveColumnsToStorage()
+  const wasHidden = togglePersistedColumn(key)
+  if (wasHidden === null) return
   // Revealing a secondary-data column starts its missing lookup so cells can populate
   // even when the primary user page has not changed.
   if (wasHidden && (key === 'usage' || key.startsWith('usage_') || key.startsWith('attr_'))) {
     refreshCurrentPageSecondaryData()
   }
-  if (key === 'subscriptions') {
-    loadUsers()
-  }
   if (wasHidden && key === 'groups') {
     loadAllGroups()
   }
 }
-
-// isColumnVisible reports whether a column key is absent from hidden settings.
-const isColumnVisible = (key: string) => !hiddenColumns.has(key)
 // USAGE_COLUMN_KEYS fixes header control order, while USAGE_COLUMN_PLATFORMS maps
 // aggregate usage to null and platform columns to provider families.
 const USAGE_COLUMN_KEYS: readonly string[] = [
@@ -1172,7 +1121,8 @@ const columns = computed<Column[]>(() =>
 // Primary user rows, their loading indicator, search text, and saved-sort key support
 // the server-paginated table controls.
 const users = ref<AdminUser[]>([])
-const loading = ref(false)
+const loading = ref(true)
+const usersLoadError = ref('')
 const searchQuery = ref('')
 const USER_SORT_STORAGE_KEY = 'admin-users-table-sort'
 // loadInitialSortState restores a supported server sort from browser storage. Missing
@@ -1329,6 +1279,10 @@ const showColumnDropdown = ref(false)
 
 const filterDropdownRef = ref<HTMLElement | null>(null)
 const columnDropdownRef = ref<HTMLElement | null>(null)
+// columnPanelStyle clamps the twelve-rem column menu within viewport padding on narrow screens.
+const { panelStyle: columnPanelStyle } = useAnchoredPanel(columnDropdownRef, showColumnDropdown, {
+  widthRem: 12,
+})
 
 // Browser storage keeps condition values and visible-control keys separately so both
 // can be restored when this page mounts.
@@ -1406,9 +1360,12 @@ const getAttributeDefinition = (attrId: number): UserAttributeDefinition | undef
 // usageStats holds batch usage keyed by user identity for aggregate/platform cells and
 // optional current-page cost sorting.
 const usageStats = ref<Record<string, BatchUserUsageStats>>({})
+// usageStatus distinguishes an in-flight batch from a successful batch with no
+// usage and an unavailable batch. Previously loaded per-user data stays usable.
+const usageStatus = ref<'idle' | 'pending' | 'ready' | 'unavailable'>('idle')
 
 // getPlatformUsage finds one user's loaded usage entry for the requested platform.
-const getPlatformUsage = (userId: number, platform: string) =>
+const getPlatformUsage = (userId: number, platform: string | null) =>
   usageStats.value[userId]?.by_platform?.find((p) => p.platform === platform)
 
 // UsageMetric selects today or total cost for current-page sorting.
@@ -1575,7 +1532,7 @@ const attributeDefinitions = ref<UserAttributeDefinition[]>([])
 const userAttributeValues = ref<Record<number, Record<number, string>>>({})
 const pagination = reactive({
   page: 1, // requested page number
-  page_size: getPersistedPageSize(), // requested row count
+  page_size: normalizeTablePageSize(), // requested row count
   total: 0, // matching row count
   pages: 0, // matching page count
 })
@@ -1613,6 +1570,7 @@ const loadUsersSecondaryData = async (
   const tasks: Promise<void>[] = []
 
   if (hasVisibleUsageColumn.value) {
+    usageStatus.value = 'pending'
     tasks.push(
       (async () => {
         try {
@@ -1625,12 +1583,15 @@ const loadUsersSecondaryData = async (
           // page.
           if (typeof expectedSeq === 'number' && expectedSeq !== secondaryDataSeq) return
           usageStats.value = usageResponse.stats
+          usageStatus.value = 'ready'
         } catch (e) {
           // The primary page may have been replaced while optional data was loading;
           // aborted page work cannot publish or report into its successor.
           if (signal?.aborted) return
           // Keep other optional work and primary rows available after usage lookup
           // failure; the missing usage cells retain their current values.
+          if (typeof expectedSeq === 'number' && expectedSeq !== secondaryDataSeq) return
+          usageStatus.value = 'unavailable'
           console.error('Failed to load usage stats:', e)
         }
       })(),
@@ -1868,6 +1829,7 @@ const loadUsers = async () => {
   abortController = currentAbortController
   const { signal } = currentAbortController
   loading.value = true
+  usersLoadError.value = ''
   try {
     const attrFilters: Record<number, string> = {}
     for (const [attrId, value] of Object.entries(activeAttributeFilters)) {
@@ -1903,6 +1865,8 @@ const loadUsers = async () => {
     // Clear secondary maps when replacing user rows so observations from the
     // preceding page are not presented as data for the new page.
     usageStats.value = {}
+    usageStatus.value =
+      response.items.length > 0 && hasVisibleUsageColumn.value ? 'pending' : 'idle'
     userAttributeValues.value = {}
 
     if (response.items.length > 0) {
@@ -1918,6 +1882,7 @@ const loadUsers = async () => {
       }, 50)
     }
   } catch (error: any) {
+    if (signal.aborted || abortController !== currentAbortController) return
     const errorInfo = error as {
       name?: string // transport exception name
       code?: string // transport error code
@@ -1932,7 +1897,8 @@ const loadUsers = async () => {
       return
     }
     const message = error.response?.data?.detail || error.message || t('admin.users.failedToLoad')
-    appStore.showError(message)
+    usersLoadError.value = message
+    if (users.value.length) appStore.showError(message)
     console.error('Error loading users:', error)
   } finally {
     // Only the current primary request releases list loading, because an older

@@ -39,13 +39,15 @@ import (
 type APIKeyHandler[G any] struct {
 	idempotencyhttp.Executor // configured user creation idempotency executor
 
-	// apiKeyService, groupCapacityService, groupPresentation and presentGroup
-	// are bound before concurrent requests. Capacity is optional, the specialized
-	// presenter can replace base group output, and credential responses use presentGroup.
-	apiKeyService        *apikey.APIKeyService                                                            // configured user Key service
-	groupCapacityService GroupCapacityReader                                                              // optional live capacity reader
-	groupPresentation    func(context.Context, *routing.Group, *accessview.GroupCapacitySummary, bool) *G // optional specialized group presenter
-	presentGroup         func(*routing.Group, *accessview.GroupCapacitySummary) *G                        // base credential group presenter
+	// apiKeyService, groupCapacityService, groupsPresentation,
+	// groupPresentation and presentGroup are bound before concurrent requests.
+	// Capacity is optional, specialized presenters replace base group output
+	// without running presentGroup, and credential responses use presentGroup.
+	apiKeyService        *apikey.APIKeyService                                                                       // configured user Key service
+	groupCapacityService GroupCapacityReader                                                                         // optional live capacity reader
+	groupsPresentation   func(context.Context, []routing.Group, map[int64]accessview.GroupCapacitySummary, bool) []G // optional batch group presenter
+	groupPresentation    func(context.Context, *routing.Group, *accessview.GroupCapacitySummary, bool) *G            // optional specialized group presenter
+	presentGroup         func(*routing.Group, *accessview.GroupCapacitySummary) *G                                   // base credential group presenter
 }
 
 // GroupCapacityReader supplies optional live group observations for authorized
@@ -98,6 +100,9 @@ type CreateAPIKeyRequest struct {
 	// group is unavailable. Nil selects the service default, and target admission
 	// still applies its own eligibility checks.
 	FallbackWhenGroupUnavailable *bool `json:"fallback_when_group_unavailable"` // supplied unavailable-group selection preference
+	// ForceClaude1hCache rewrites ephemeral Claude cache lifetimes to 1h when
+	// enabled. Nil selects the false service default.
+	ForceClaude1hCache *bool `json:"force_claude_1h_cache"` // supplied Claude 1h cache preference
 }
 
 // UpdateAPIKeyRequest retains omitted, clear and replacement values for user
@@ -147,6 +152,9 @@ type UpdateAPIKeyRequest struct {
 	// FallbackWhenGroupUnavailable retains the saved selection preference when
 	// nil. Supplied false disables unavailable-group selection after the service writes it.
 	FallbackWhenGroupUnavailable *bool `json:"fallback_when_group_unavailable"` // supplied unavailable-group selection preference
+	// ForceClaude1hCache retains the saved Claude cache-lifetime override when
+	// nil. Supplied booleans replace the saved setting during persistence.
+	ForceClaude1hCache *bool `json:"force_claude_1h_cache"` // supplied Claude 1h cache preference
 }
 
 // ApiKeyLimitInput pairs a supplied numeric allowance with its validation field
@@ -186,6 +194,13 @@ func NewAPIKeyHandler[G any](keys *apikey.APIKeyService, present func(*routing.G
 // available group, because GetAvailableGroups copies that result into its response.
 func (h *APIKeyHandler[G]) SetGroupPresentation(present func(context.Context, *routing.Group, *accessview.GroupCapacitySummary, bool) *G) {
 	h.groupPresentation = present
+}
+
+// SetGroupsPresentation binds an optional batch authorized-group presenter for
+// available-group queries so model attributes can be resolved in one batch
+// across groups. Callers install it before concurrent requests begin.
+func (h *APIKeyHandler[G]) SetGroupsPresentation(present func(context.Context, []routing.Group, map[int64]accessview.GroupCapacitySummary, bool) []G) {
+	h.groupsPresentation = present
 }
 
 // SetGroupCapacityService binds optional live group capacity reads for
@@ -383,6 +398,7 @@ func (h *APIKeyHandler[G]) Create(c *gin.Context) {
 		ModelMapping:                 req.ModelMapping,
 		ExpiresInDays:                req.ExpiresInDays,
 		FallbackWhenGroupUnavailable: req.FallbackWhenGroupUnavailable,
+		ForceClaude1hCache:           req.ForceClaude1hCache,
 	}
 	if req.Quota != nil {
 		svcReq.Quota = *req.Quota
@@ -456,6 +472,7 @@ func (h *APIKeyHandler[G]) Update(c *gin.Context) {
 		RateLimit7d:                  req.RateLimit7d,
 		ResetRateLimitUsage:          req.ResetRateLimitUsage,
 		FallbackWhenGroupUnavailable: req.FallbackWhenGroupUnavailable,
+		ForceClaude1hCache:           req.ForceClaude1hCache,
 	}
 	if req.Name != "" {
 		svcReq.Name = &req.Name
@@ -544,11 +561,10 @@ func (h *APIKeyHandler[G]) Delete(c *gin.Context) {
 // subscription IDs must be positive.
 //
 // Capacity observations are optional and failed reads leave presentation
-// usable. The base presenter is invoked before an optional specialized
-// presenter replaces its result, receiving the parsed include_models choice.
-// The specialized presenter receives the current request context for its
-// localized or catalogue work. The base callback determines its own presentation
-// work, and caller-installed middleware establishes subject authorization.
+// usable. Specialized batch or single-group presenters replace the base
+// presenter directly rather than running both, receiving the parsed
+// include_models choice and the current request context for localized or
+// catalogue work. Caller-installed middleware establishes subject authorization.
 func (h *APIKeyHandler[G]) GetAvailableGroups(c *gin.Context) {
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok {
@@ -583,16 +599,24 @@ func (h *APIKeyHandler[G]) GetAvailableGroups(c *gin.Context) {
 		return
 	}
 
-	out := make([]G, 0, len(groups))
 	capacityMap := h.getAvailableGroupCapacityMap(c.Request.Context(), groups)
+	if h.groupsPresentation != nil {
+		response.Success(c, h.groupsPresentation(c.Request.Context(), groups, capacityMap, includeModels))
+		return
+	}
+	out := make([]G, 0, len(groups))
 	for i := range groups {
 		var capacity *accessview.GroupCapacitySummary
 		if value, ok := capacityMap[groups[i].ID]; ok {
 			capacity = &value
 		}
-		groupDTO := h.presentGroup(&groups[i], capacity)
+		var groupDTO *G
+		// Skip base presentGroup cloning and DTO allocation when a specialized
+		// presenter is configured to produce the complete authorized group view.
 		if h.groupPresentation != nil {
 			groupDTO = h.groupPresentation(c.Request.Context(), &groups[i], capacity, includeModels)
+		} else {
+			groupDTO = h.presentGroup(&groups[i], capacity)
 		}
 		out = append(out, *groupDTO)
 	}

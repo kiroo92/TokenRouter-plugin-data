@@ -8,7 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
@@ -43,7 +46,7 @@ import (
 // until terminal and marks the lease broken. Performance captures useful upstream
 // content independently of diagnostic event-label counts. Model and tier are
 // observed before client rewriting.
-func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input ClientPayload, turn int, o StreamOptions, hooks *StreamHooks) (*ForwardResult, error) {
+func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input ClientPayload, turn int, o StreamOptions, hooks *StreamHooks) (result *forward.OpenAIResult, retErr error) {
 	payload, payloadBytes, originalModel, routingModel := input.PayloadRaw, input.PayloadBytes, input.OriginalModel, input.RoutingModel
 	imageBillingModel, imageSizeTier, imageInputSize := input.ImageBillingModel, input.ImageSizeTier, input.ImageInputSize
 	requestedReasoningEffort := input.RequestedReasoningEffort
@@ -54,10 +57,41 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 	}
 	turnStart := time.Now()
 	performance := timing.BeginPerformance(ctx, o.ProviderID, turnStart)
+	attemptNumber := int(performance.Values["attempt_number"])
+	// Reset ctx's turn conversion snapshot before preparing this dispatch and
+	// close the registered attempt on any error return so local pooled retries
+	// never leave the failed first attempt running or missing its replay snapshot.
+	telemetry.ReplaceProtocolConversion(ctx, nil)
+	defer func() {
+		if retErr != nil {
+			recordFailedRelayAttempt(ctx, o.ProviderID, attemptNumber, retErr)
+		}
+	}()
 	wroteDownstream := false
-	// Send the normalized request before observing events; a write failure records
-	// the pre-output stage so ingress can consider its bounded connection retry.
-	if err := lease.WriteRequest(ctx, payload, o.WriteTimeout); err != nil {
+	needModelReplace := false
+	mappedModel := ""
+	var mappedModelBytes []byte
+	if routingModel != "" {
+		mappedModel = p.MappedModel(routingModel)
+		needModelReplace = mappedModel != "" && mappedModel != originalModel
+		if needModelReplace {
+			mappedModelBytes = []byte(mappedModel)
+		}
+	}
+	// Send the normalized request before observing events; strip wire effort and
+	// prepare native trc1 continuity-carrier replay only on the outbound copy so
+	// payload retains effective effort and carriers for usage recording and failover.
+	outboundPayload := stripOutboundEffort(ctx, p, routingModel, payload)
+	replayModel := mappedModel
+	if replayModel == "" {
+		replayModel = originalModel
+	}
+	var replayErr error
+	outboundPayload, replayErr = prepareOutboundNativeReplay(ctx, p, o.ProviderID, replayModel, outboundPayload)
+	if replayErr != nil {
+		return nil, replayErr
+	}
+	if err := lease.WriteRequest(ctx, outboundPayload, o.WriteTimeout); err != nil {
 		return nil, WrapIngressTurnError(
 			"write_upstream",
 			fmt.Errorf("write upstream websocket request: %w", err),
@@ -90,23 +124,14 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 	replayCollector := p.ReplayCollector()
 	firstEventType := ""
 	lastEventType := ""
-	needModelReplace := false
 	clientDisconnected := false
-	mappedModel := ""
-	var mappedModelBytes []byte
-	if routingModel != "" {
-		mappedModel = p.MappedModel(routingModel)
-		needModelReplace = mappedModel != "" && mappedModel != originalModel
-		if needModelReplace {
-			mappedModelBytes = []byte(mappedModel)
-		}
-	}
+	hadIdleGap := turn > 1 || lease.Reused()
 	// Build both successful and invalid-result observations from the same turn
 	// state so stopping GIF delivery cannot discard already reported token usage.
-	resultWithUsage := func(terminalEvent string) *ForwardResult {
+	resultWithUsage := func(terminalEvent string) *forward.OpenAIResult {
 		imageCount := imageCounter.Count()
 		performance.FinishAt(time.Now())
-		result := &ForwardResult{
+		result := &forward.OpenAIResult{
 			RequestID:                   responseID,
 			Usage:                       usage,
 			Model:                       originalModel,
@@ -122,10 +147,10 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 			ResponseHeaders:             lease.Headers(),
 			Duration:                    time.Since(turnStart),
 			Timings:                     performance.Clone(),
+			ProtocolConversion:          telemetry.ProtocolConversionFromContext(ctx),
 		}
 		if replayInput := replayCollector.Items(); len(replayInput) > 0 {
-			result.WSReplayInput = replayInput
-			result.WSReplayInputExists = true
+			result.SetWSReplayInput(replayInput, true)
 		}
 		if imageCount > 0 {
 			result.ImageCount = imageCount
@@ -140,14 +165,18 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 	for {
 		upstreamMessage, readErr := lease.ReadEvent(ctx, o.ReadTimeout)
 		// A failed upstream reader leaves connection health uncertain, so mark the
-		// lease broken before returning its output-aware retry stage for session
-		// cleanup.
+		// lease broken and allow retry only when no upstream event or client close was
+		// observed and the close cause confirms upstream never began executing the turn.
 		if readErr != nil {
 			lease.MarkBroken()
-			return nil, WrapIngressTurnError(
-				"read_upstream",
+			preExecutionRead := !wroteDownstream &&
+				!clientDisconnected &&
+				eventCount == 0 &&
+				p.IsPreExecutionReadClose(readErr, hadIdleGap)
+			return nil, WrapIngressUpstreamReadError(
 				fmt.Errorf("read upstream websocket event: %w", readErr),
 				wroteDownstream,
+				preExecutionRead,
 			)
 		}
 		// Repair compatible terminal envelopes before event observation and
@@ -172,7 +201,7 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 		}
 		// Update usage before saving risk evidence, so marked policy handling sees
 		// current counts even when a pre-output failure returns no terminal
-		// ForwardResult.
+		// OpenAIResult.
 		// @project-doc docs/domains/content_moderation.md#upstream_cyber_policy
 		if p.ShouldParseUsage(eventType) {
 			p.ParseUsage(upstreamMessage, &usage)
@@ -187,10 +216,10 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 			errorStatus := p.ErrorStatus(upstreamMessage)
 			fallbackReason, _ := p.ClassifyError(errCodeRaw, errTypeRaw, errMsgRaw)
 			if fallbackReason == "invalid_encrypted_content" {
-				// Remember ciphertext rejected in this request under the scoped session
-				// before error output, allowing later turns to strip that lineage from
-				// payload and replay history.
-				if digests := p.EncryptedDigests(payload); len(digests) > 0 {
+				// Remember ciphertext rejected in the outbound payload under the scoped
+				// session before error output, allowing later turns to strip that lineage
+				// without marking cross-account carriers already removed before dispatch.
+				if digests := p.EncryptedDigests(outboundPayload); len(digests) > 0 {
 					p.MarkEncrypted(digests)
 					p.Log(fmt.Sprintf(
 						"ingress_ws_invalid_encrypted_lineage_mark provider_id=%d turn=%d digests=%d",
@@ -401,4 +430,42 @@ func RelayTurn(ctx context.Context, p StreamPort, lease StreamLease, input Clien
 			return result, nil
 		}
 	}
+}
+
+// recordFailedRelayAttempt writes the failed outcome, sanitized reason, elapsed
+// duration, and staged conversion snapshot onto the RequestAttempt registered
+// by BeginPerformance when RelayTurn exits with an error. Closing the attempt
+// here ensures local pooled retries record failed first attempts accurately
+// even though IngressHooks.AfterTurn runs only once for the logical turn.
+func recordFailedRelayAttempt(ctx context.Context, providerID int64, attemptNumber int, relayErr error) {
+	if ctx == nil || attemptNumber <= 0 || relayErr == nil {
+		return
+	}
+	finalErr := relayErr
+	var turnErr *IngressTurnError
+	if errors.As(relayErr, &turnErr) && turnErr.Unwrap() != nil {
+		finalErr = turnErr.Unwrap()
+	}
+	reason := logredact.SanitizeUpstreamQueries(logredact.RedactText(finalErr.Error()))
+	stagedConversion := telemetry.ProtocolConversionFromContext(ctx)
+	telemetry.UpdateRequest(ctx, func(record *telemetry.RequestRecord) {
+		for i := range record.Attempts {
+			attempt := &record.Attempts[i]
+			if attempt.Number != attemptNumber || attempt.ProviderID != providerID {
+				continue
+			}
+			attempt.Outcome = "failed"
+			if attempt.ProtocolConversion == nil && stagedConversion != nil {
+				attempt.ProtocolConversion = stagedConversion.Clone()
+			}
+			if reason != "" {
+				attempt.Reason = reason
+			}
+			if attempt.StartedAt != nil && attempt.DurationMs == nil {
+				ms := time.Since(*attempt.StartedAt).Milliseconds()
+				attempt.DurationMs = &ms
+			}
+			return
+		}
+	})
 }

@@ -3,6 +3,7 @@ package billing
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -10,11 +11,12 @@ import (
 )
 
 // TestDefaultPriceUsesCatalogAndPreservesZero supplies free input and priced
-// output with Fast, Flex and long-context rules. It checks displayed amounts
-// follow those factors and unknown full model identities remain unpriced.
+// output with Fast, Ultrafast, and long-context rules. It checks displayed
+// amounts follow those factors and unknown full model identities remain
+// unpriced.
 func TestDefaultPriceUsesCatalogAndPreservesZero(t *testing.T) {
 	catalog := defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
-		"custom": {CatalogRules: pricing.CatalogRules{FlexMultiplier: newFloatForCatalogTest(0.5)}, InputCostPerToken: 0, OutputCostPerToken: 0.000004, SupportsServiceTier: true, InputCostPerTokenPriority: 0, OutputCostPerTokenPriority: 0.000008, LongContextInputTokenThreshold: 100000, LongContextInputCostMultiplier: 2, LongContextOutputCostMultiplier: 1.5},
+		"custom": {CatalogRules: pricing.CatalogRules{UltrafastMultiplier: newFloatForCatalogTest(4)}, InputCostPerToken: 0, OutputCostPerToken: 0.000004, SupportsServiceTier: true, InputCostPerTokenPriority: 0, OutputCostPerTokenPriority: 0.000008, LongContextInputTokenThreshold: 100000, LongContextInputCostMultiplier: 2, LongContextOutputCostMultiplier: 1.5},
 	}}
 	calculator := NewCalculator(catalog, CalculatorOptions{})
 	row := calculator.DefaultModelPrice("custom", "openai", "token")
@@ -30,12 +32,12 @@ func TestDefaultPriceUsesCatalogAndPreservesZero(t *testing.T) {
 	require.Zero(t, values["input"])
 	require.Equal(t, 4.0, values["output"])
 	require.Equal(t, 8.0, values["fast_output"])
-	require.Equal(t, 2.0, values["flex_output"])
-	// Long-context rates apply the multiplier: output 4x1.5, fast 8x1.5, flex 2x1.5.
+	require.Equal(t, 16.0, values["ultrafast_output"])
+	// Long-context rates apply the multiplier: output 4x1.5, fast 8x1.5, ultrafast 16x1.5.
 	require.Zero(t, values["long_input"])
 	require.Equal(t, 6.0, values["long_output"])
 	require.Equal(t, 12.0, values["long_fast_output"])
-	require.Equal(t, 3.0, values["long_flex_output"])
+	require.Equal(t, 24.0, values["long_ultrafast_output"])
 	require.NotContains(t, values, "long_context_input")
 	require.NotContains(t, values, "long_context_output")
 	require.Equal(t, "unpriced", calculator.DefaultModelPrice("unknown-model", "openai", "token").PriceStatus)
@@ -109,24 +111,24 @@ func TestDefaultMediaPriceRequiresKnownUnits(t *testing.T) {
 	}
 }
 
-// TestDefaultPriceContextIntervalsKeepRootAndTierQuotesIndependent combines
-// different root and interval service-tier rules. It checks complete quote
+// TestDefaultPriceContextIntervalsInheritRootModifiers combines
+// different root and interval service-tier rules. It checks inherited quote
 // values, then mutates one interval to verify root, other intervals and later
 // results retain their amounts.
-func TestDefaultPriceContextIntervalsKeepRootAndTierQuotesIndependent(t *testing.T) {
+func TestDefaultPriceContextIntervalsInheritRootModifiers(t *testing.T) {
 	for _, rootSupportsTier := range []bool{false, true} {
-		name := "root_flex_multiplier"
-		var rootFlex *float64
+		name := "root_ultrafast_multiplier"
+		var rootUltrafast *float64
 		if rootSupportsTier {
-			name = "root_service_tier_without_flex_multiplier"
+			name = "root_service_tier_without_ultrafast_multiplier"
 		} else {
-			rootFlex = newFloatForCatalogTest(0.5)
+			rootUltrafast = newFloatForCatalogTest(4)
 		}
 		t.Run(name, func(t *testing.T) {
 			raw := &pricing.CatalogModelPricing{
 				CatalogRules: pricing.CatalogRules{
 					FastMultiplier:               newFloatForCatalogTest(2),
-					FlexMultiplier:               rootFlex,
+					UltrafastMultiplier:          rootUltrafast,
 					MaxReasoningEffortMultiplier: newFloatForCatalogTest(1.5),
 				},
 				InputCostPerToken:     2e-6,
@@ -136,7 +138,7 @@ func TestDefaultPriceContextIntervalsKeepRootAndTierQuotesIndependent(t *testing
 				SupportsVision:        true,
 				ContextPrices: []pricing.CatalogContextPrice{
 					{Threshold: 100, Pricing: &pricing.CatalogModelPricing{
-						CatalogRules:                pricing.CatalogRules{FastMultiplier: newFloatForCatalogTest(3), FlexMultiplier: newFloatForCatalogTest(0.25)},
+						CatalogRules:                pricing.CatalogRules{FastMultiplier: newFloatForCatalogTest(3), UltrafastMultiplier: newFloatForCatalogTest(5)},
 						InputCostPerToken:           4e-6,
 						OutputCostPerToken:          12e-6,
 						CacheCreationInputTokenCost: 5e-6,
@@ -144,10 +146,11 @@ func TestDefaultPriceContextIntervalsKeepRootAndTierQuotesIndependent(t *testing
 						SupportsServiceTier:         true,
 					}},
 					{Threshold: 200, Pricing: &pricing.CatalogModelPricing{
-						CatalogRules:            pricing.CatalogRules{FastMultiplier: newFloatForCatalogTest(4), FlexMultiplier: newFloatForCatalogTest(0.1)},
+						CatalogRules:            pricing.CatalogRules{FastMultiplier: newFloatForCatalogTest(4)},
 						InputCostPerToken:       8e-6,
 						OutputCostPerToken:      20e-6,
 						CacheReadInputTokenCost: 1e-6,
+						SupportsServiceTier:     true,
 					}},
 				},
 			}
@@ -157,20 +160,24 @@ func TestDefaultPriceContextIntervalsKeepRootAndTierQuotesIndependent(t *testing
 			rootPrices := expectedCatalogTokenQuotes("", 1, rootValues)
 			rootPrices = append(rootPrices, expectedCatalogTokenQuotes("fast_", 2, rootValues)...)
 			firstIntervalPrices := append([]pricing.DefaultPriceValue(nil), rootPrices...)
-			if rootFlex != nil {
-				rootPrices = append(rootPrices, expectedCatalogTokenQuotes("flex_", 0.5, rootValues)...)
+			if rootUltrafast != nil {
+				ultrafastQuotes := expectedCatalogTokenQuotes("ultrafast_", 4, rootValues)
+				rootPrices = append(rootPrices, ultrafastQuotes...)
+				firstIntervalPrices = append(firstIntervalPrices, ultrafastQuotes...)
 			}
 			rootPrices = append(rootPrices, pricing.DefaultPriceValue{Key: "max_reasoning", Value: newFloatForCatalogTest(1.5), Unit: "multiplier"})
-			if rootSupportsTier {
-				firstIntervalPrices = append(firstIntervalPrices, expectedCatalogTokenQuotes("flex_", 1, rootValues)...)
-			}
 			middleValues := []*float64{newFloatForCatalogTest(4), newFloatForCatalogTest(12), newFloatForCatalogTest(0), newFloatForCatalogTest(5), nil, newFloatForCatalogTest(4), newFloatForCatalogTest(9)}
 			middlePrices := expectedCatalogTokenQuotes("", 1, middleValues)
-			middlePrices = append(middlePrices, expectedCatalogTokenQuotes("fast_", 3, middleValues)...)
-			middlePrices = append(middlePrices, expectedCatalogTokenQuotes("flex_", 0.25, middleValues)...)
+			middlePrices = append(middlePrices, expectedCatalogTokenQuotes("fast_", 2, middleValues)...)
+			if rootUltrafast != nil {
+				middlePrices = append(middlePrices, expectedCatalogTokenQuotes("ultrafast_", *rootUltrafast, middleValues)...)
+			}
 			lastValues := []*float64{newFloatForCatalogTest(8), newFloatForCatalogTest(20), newFloatForCatalogTest(1), nil, nil, newFloatForCatalogTest(8), nil}
 			lastPrices := expectedCatalogTokenQuotes("", 1, lastValues)
-			lastPrices = append(lastPrices, expectedCatalogTokenQuotes("fast_", 4, lastValues)...)
+			lastPrices = append(lastPrices, expectedCatalogTokenQuotes("fast_", 2, lastValues)...)
+			if rootUltrafast != nil {
+				lastPrices = append(lastPrices, expectedCatalogTokenQuotes("ultrafast_", *rootUltrafast, lastValues)...)
+			}
 			assertCatalogTokenQuotes(t, rootPrices, row.Prices)
 			require.Len(t, row.ContextIntervals, 3)
 			for i, want := range [][]pricing.DefaultPriceValue{firstIntervalPrices, middlePrices, lastPrices} {
@@ -184,6 +191,19 @@ func TestDefaultPriceContextIntervalsKeepRootAndTierQuotesIndependent(t *testing
 				}
 				assertCatalogTokenQuotes(t, want, interval.Prices)
 			}
+			base, err := pricing.ResolveModelPricing("custom", raw)
+			require.NoError(t, err)
+			if rootUltrafast != nil {
+				// The last band has no local multiplier. Charge an input above its
+				// threshold to compare the displayed multiplier with actual settlement.
+				const inputTokens = 201
+				cost := pricing.ComputeTokenBreakdown(base, pricing.UsageTokens{InputTokens: inputTokens}, 1, "ultrafast", true)
+				for _, price := range row.ContextIntervals[2].Prices {
+					if price.Key == "ultrafast_input" {
+						require.InDelta(t, cost.InputCost, *price.Value*inputTokens/1e6, 1e-14)
+					}
+				}
+			}
 			row.ContextIntervals[0].Prices[0].Key = "changed"
 			*row.ContextIntervals[0].Prices[0].Value = -1
 			assertCatalogTokenQuotes(t, rootPrices, row.Prices)
@@ -195,14 +215,14 @@ func TestDefaultPriceContextIntervalsKeepRootAndTierQuotesIndependent(t *testing
 }
 
 // TestDefaultPriceLongContextQuotesCrossProviderThreshold exercises exclusive
-// OpenAI and inclusive xAI context gates. It checks standard, Fast and Flex
-// display buckets receive the expected input/cache and output long-context
-// factors.
+// OpenAI and inclusive xAI context gates. It checks standard, Fast, and
+// Ultrafast display buckets receive the expected input/cache and output
+// long-context factors.
 func TestDefaultPriceLongContextQuotesCrossProviderThreshold(t *testing.T) {
 	for _, provider := range []string{"openai", "xai"} {
 		t.Run(provider, func(t *testing.T) {
 			raw := &pricing.CatalogModelPricing{
-				CatalogRules:                        pricing.CatalogRules{FastMultiplier: newFloatForCatalogTest(2), FlexMultiplier: newFloatForCatalogTest(0.5)},
+				CatalogRules:                        pricing.CatalogRules{FastMultiplier: newFloatForCatalogTest(2), UltrafastMultiplier: newFloatForCatalogTest(4)},
 				Provider:                            provider,
 				InputCostPerToken:                   2e-6,
 				OutputCostPerToken:                  8e-6,
@@ -222,10 +242,10 @@ func TestDefaultPriceLongContextQuotesCrossProviderThreshold(t *testing.T) {
 			longValues := []*float64{newFloatForCatalogTest(4), newFloatForCatalogTest(24), newFloatForCatalogTest(1), newFloatForCatalogTest(2), newFloatForCatalogTest(4), newFloatForCatalogTest(4), nil}
 			want := expectedCatalogTokenQuotes("", 1, baseValues)
 			want = append(want, expectedCatalogTokenQuotes("fast_", 2, baseValues)...)
-			want = append(want, expectedCatalogTokenQuotes("flex_", 0.5, baseValues)...)
+			want = append(want, expectedCatalogTokenQuotes("ultrafast_", 4, baseValues)...)
 			want = append(want, expectedCatalogTokenQuotes("long_", 1, longValues)...)
 			want = append(want, expectedCatalogTokenQuotes("long_fast_", 2, longValues)...)
-			want = append(want, expectedCatalogTokenQuotes("long_flex_", 0.5, longValues)...)
+			want = append(want, expectedCatalogTokenQuotes("long_ultrafast_", 4, longValues)...)
 			assertCatalogTokenQuotes(t, want, row.Prices)
 		})
 	}
@@ -273,3 +293,127 @@ func assertCatalogTokenQuotes(t *testing.T, expected, actual []pricing.DefaultPr
 // newFloatForCatalogTest returns separately allocated storage for a catalog
 // display amount.
 func newFloatForCatalogTest(value float64) *float64 { return &value }
+
+// TestDefaultPriceV2ServiceTierUltrafastVisibility verifies that v2 directory
+// ultrafast rules emit ultrafast_* quotes on flat and interval models while
+// priority-only interval bands omit ultrafast_* quotes.
+func TestDefaultPriceV2ServiceTierUltrafastVisibility(t *testing.T) {
+	fastFactor := 2.0
+	ultrafastFactor := 4.0
+	catalog := defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
+		"flat-v2-ultrafast": {
+			Source:              "models.dev",
+			InputCostPerToken:   1e-6,
+			OutputCostPerToken:  4e-6,
+			SupportsServiceTier: true,
+			CatalogRules: pricing.CatalogRules{
+				ServiceTierPrices: []pricing.CatalogServicePrice{{Tier: "ultrafast", Factor: &ultrafastFactor}},
+			},
+		},
+		"interval-v2-mixed": {
+			Source:              "models.dev",
+			InputCostPerToken:   2e-6,
+			OutputCostPerToken:  8e-6,
+			SupportsServiceTier: true,
+			CatalogRules: pricing.CatalogRules{
+				ServiceTierPrices: []pricing.CatalogServicePrice{
+					{Tier: "priority", Factor: &fastFactor},
+					{Tier: "ultrafast", Factor: &ultrafastFactor},
+				},
+			},
+			ContextPrices: []pricing.CatalogContextPrice{
+				{
+					Threshold: 200000,
+					Pricing: &pricing.CatalogModelPricing{
+						Source:              "models.dev",
+						InputCostPerToken:   4e-6,
+						OutputCostPerToken:  16e-6,
+						SupportsServiceTier: true,
+						CatalogRules: pricing.CatalogRules{
+							ServiceTierPrices: []pricing.CatalogServicePrice{{Tier: "priority", Factor: &fastFactor}},
+						},
+					},
+				},
+			},
+		},
+	}}
+	calculator := NewCalculator(catalog, CalculatorOptions{})
+
+	flat := calculator.DefaultModelPrice("flat-v2-ultrafast", "openai", "token")
+	flatValues := make(map[string]float64)
+	for _, price := range flat.Prices {
+		if price.Value != nil {
+			flatValues[price.Key] = *price.Value
+		}
+	}
+	require.InDelta(t, 4.0, flatValues["ultrafast_input"], 1e-12)
+	require.InDelta(t, 16.0, flatValues["ultrafast_output"], 1e-12)
+	require.NotContains(t, flatValues, "fast_input")
+
+	intervalRow := calculator.DefaultModelPrice("interval-v2-mixed", "openai", "token")
+	rootValues := make(map[string]float64)
+	for _, price := range intervalRow.Prices {
+		if price.Value != nil {
+			rootValues[price.Key] = *price.Value
+		}
+	}
+	require.InDelta(t, 8.0, rootValues["ultrafast_input"], 1e-12)
+	require.Len(t, intervalRow.ContextIntervals, 2)
+	band0 := make(map[string]float64)
+	for _, price := range intervalRow.ContextIntervals[0].Prices {
+		if price.Value != nil {
+			band0[price.Key] = *price.Value
+		}
+	}
+	require.InDelta(t, 8.0, band0["ultrafast_input"], 1e-12)
+	band1 := make(map[string]float64)
+	for _, price := range intervalRow.ContextIntervals[1].Prices {
+		if price.Value != nil {
+			band1[price.Key] = *price.Value
+		}
+	}
+	require.NotContains(t, band1, "ultrafast_input")
+}
+
+// TestDefaultAndMarketplaceQuotesShareDatedTierAvailability exercises both
+// sides of midnight in the rule's market timezone. Each quote must use its
+// calculator clock for tier availability and for all displayed amounts.
+func TestDefaultAndMarketplaceQuotesShareDatedTierAvailability(t *testing.T) {
+	const boundary = "2032-07-01"
+	catalog := defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
+		"dated": {
+			Source:             "models.dev",
+			InputCostPerToken:  2e-6,
+			OutputCostPerToken: 8e-6,
+			CatalogRules: pricing.CatalogRules{ServiceTierPrices: []pricing.CatalogServicePrice{
+				{Tier: "ultrafast", Before: boundary, Zone: "America/Los_Angeles", Factor: new(4.0)},
+				{Tier: "priority", After: boundary, Zone: "America/Los_Angeles", Factor: new(2.0)},
+			}},
+		},
+	}}
+	midnight := time.Date(2032, 7, 1, 7, 0, 0, 0, time.UTC)
+	for _, at := range []time.Time{midnight.Add(-time.Second), midnight} {
+		calculator := NewCalculator(catalog, CalculatorOptions{Now: func() time.Time { return at }})
+		admin := calculator.DefaultModelPrice("dated", "openai", "token")
+		amounts := map[string]float64{}
+		for _, item := range admin.Prices {
+			if item.Value != nil {
+				amounts[item.Key] = *item.Value
+			}
+		}
+		market := NewPriceResolver(nil, calculator, nil, nil).PublicQuote(t.Context(),
+			PublicQuoteInput{PricingInput: PricingInput{Model: "dated"}, RateMultiplier: 1})
+		if at.Before(midnight) {
+			require.NotContains(t, amounts, "fast_input")
+			require.Equal(t, 8.0, amounts["ultrafast_input"])
+			require.Zero(t, market.FastInputPricePerToken)
+			require.NotNil(t, market.Ultrafast)
+			require.Equal(t, 8e-6, market.Ultrafast.Input)
+		} else {
+			require.NotContains(t, amounts, "ultrafast_input")
+			require.Equal(t, 4.0, amounts["fast_input"])
+			require.Nil(t, market.Ultrafast)
+			require.Equal(t, 4e-6, market.FastInputPricePerToken)
+		}
+	}
+}

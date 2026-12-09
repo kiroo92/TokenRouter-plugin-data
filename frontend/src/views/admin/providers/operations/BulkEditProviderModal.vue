@@ -115,7 +115,13 @@
                 }}</span>
               </p>
             </div>
-            <ProviderModelMappingEditor v-else v-model="modelMappings" />
+            <ProviderModelMappingEditor
+              v-else
+              v-model="modelMappings"
+              v-model:strip-effort="stripEffortOnEffortModelMapping"
+              support-effort
+              wildcard-validation
+            />
           </BulkApplyField>
         </template>
 
@@ -197,7 +203,16 @@
             :label="t('admin.providers.customErrorCodes')"
             :hint="t('admin.providers.customErrorCodesHint')"
           >
-            <CustomErrorCodesFields v-model:codes="selectedErrorCodes" hide-toggle />
+            <template #control>
+              <Toggle
+                id="bulk-edit-custom-error-codes-toggle"
+                v-model="customErrorCodesEnabled"
+                :aria-label="t('admin.providers.customErrorCodes')"
+              />
+            </template>
+            <Collapse :open="customErrorCodesEnabled" unmount-on-hide>
+              <CustomErrorCodesFields v-model:codes="selectedErrorCodes" hide-toggle />
+            </Collapse>
           </BulkApplyField>
 
           <!-- Warmup interception applies to Anthropic and Antigravity targets. -->
@@ -322,7 +337,7 @@
             </Collapse>
             <div class="space-y-2">
               <div>
-                <span class="text-sm font-medium text-primary-900 dark:text-dark-50">{{
+                <span class="text-sm font-medium text-ink-ui">{{
                   t('admin.providers.quotaControl.rpmLimit.userMsgQueue')
                 }}</span>
                 <p class="input-hint">
@@ -765,11 +780,16 @@ import {
   type RpmStrategy,
 } from '@/components/provider/form/providerFormOptions'
 import ProviderModelMappingEditor from '@/components/provider/ProviderModelMappingEditor.vue'
-import type { ModelMappingRow } from '@/utils/modelMappingRules'
+import { normalizeReasoningEffortValue, type ModelMappingRow } from '@/utils/modelMappingRules'
 import {
+  EFFORT_MODEL_MAPPING_CREDENTIAL_KEY,
+  EFFORT_MODEL_MAPPING_STRIP_EFFORT_CREDENTIAL_KEY,
+  buildEffortModelMappingObject,
   buildModelMappingObject,
   buildPersistedModelRestriction,
+  firstModelMappingRowError,
   normalizeModelWhitelist,
+  splitEffortModelMappingObject,
   splitQoderPersistedModelRestriction,
   splitModelMappingObject,
   splitPersistedModelRestriction,
@@ -813,6 +833,9 @@ import {
 interface Props {
   show: boolean // parent-controlled bulk editor visibility
   providerIds: number[] // explicit provider target identifiers
+  // Loaded current-page provider rows avoid redundant per-provider detail requests
+  // during model-restriction prefill; off-page IDs still fall back to getById.
+  selectedProviders?: Provider[] // optional loaded provider rows
   selectedPlatforms: ProviderPlatform[] // summarized target provider platforms
   selectedTypes: ProviderType[] // summarized target authentication types
   /**
@@ -1055,6 +1078,7 @@ interface ParsedModelRestrictionState {
   mode: 'whitelist' | 'mapping' // whitelist or mapping editor mode
   allowedModels: string[] // normalized allowed model identifiers
   modelMappings: ModelMappingRow[] // normalized source-target mapping rows
+  stripEffort: boolean // wire-effort stripping switch for effort overrides
 }
 
 /**
@@ -1127,6 +1151,8 @@ const baseUrl = ref('')
 const modelRestrictionMode = ref<'whitelist' | 'mapping'>('whitelist')
 const allowedModels = ref<string[]>([])
 const modelMappings = ref<ModelMappingRow[]>([])
+const stripEffortOnEffortModelMapping = ref(false)
+const customErrorCodesEnabled = ref(false)
 const selectedErrorCodes = ref<number[]>([])
 const interceptWarmupRequests = ref(false)
 const headerOverrideEnabled = ref(false)
@@ -1248,46 +1274,54 @@ const openAIAPIKeyWSModeConcurrencyHintKey = computed(() =>
  * defaults.
  */
 const cloneModelMappings = (mappings: ModelMappingRow[]) =>
-  mappings.map(({ from, to }) => ({ from, to }))
+  mappings.map(({ from, to, effort }) => (effort ? { from, to, effort } : { from, to }))
 
 /**
  * normalizeModelMappings copies, trims, filters, and sorts mapping rows for stable comparison.
- * Rows missing either side are discarded, and source then target ordering makes equivalent
- * model restrictions comparable across providers.
+ * Rows missing either side are discarded, and source, effort, then target ordering makes
+ * equivalent model restrictions comparable across providers.
  */
 const normalizeModelMappings = (mappings: ModelMappingRow[]) => {
   return cloneModelMappings(mappings)
-    .map(({ from, to }) => ({
-      from: from.trim(),
-      to: to.trim(),
-    }))
+    .map(({ from, to, effort }) => {
+      const normalizedEffort = normalizeReasoningEffortValue(effort)
+      return normalizedEffort
+        ? { from: from.trim(), to: to.trim(), effort: normalizedEffort }
+        : { from: from.trim(), to: to.trim() }
+    })
     .filter(({ from, to }) => from.length > 0 && to.length > 0)
     .sort((a, b) => {
       const fromCmp = a.from.localeCompare(b.from)
       if (fromCmp !== 0) {
         return fromCmp
       }
+      const effortCmp = (a.effort ?? '').localeCompare(b.effort ?? '')
+      if (effortCmp !== 0) {
+        return effortCmp
+      }
       return a.to.localeCompare(b.to)
     })
 }
 
 /**
- * resetModelRestrictionDraft clears both model lists and restores whitelist editing mode.
+ * resetModelRestrictionDraft clears both model lists, effort stripping, and restores whitelist editing mode.
  */
 const resetModelRestrictionDraft = () => {
   modelRestrictionMode.value = 'whitelist'
   allowedModels.value = []
   modelMappings.value = []
+  stripEffortOnEffortModelMapping.value = false
 }
 
 /**
- * isModelRestrictionDraftPristine reports whether model mode and lists retain their empty
+ * isModelRestrictionDraftPristine reports whether model mode, lists, and effort switch retain their empty
  * initial state.
  */
 const isModelRestrictionDraftPristine = () =>
   modelRestrictionMode.value === 'whitelist' &&
   allowedModels.value.length === 0 &&
-  modelMappings.value.length === 0
+  modelMappings.value.length === 0 &&
+  !stripEffortOnEffortModelMapping.value
 
 /**
  * getModelRestrictionSignature serializes normalized restriction state for equality comparison
@@ -1298,6 +1332,7 @@ const getModelRestrictionSignature = (state: ParsedModelRestrictionState) => {
     mode: state.mode,
     allowedModels: state.allowedModels,
     modelMappings: state.modelMappings,
+    stripEffort: state.stripEffort,
   })
 }
 
@@ -1327,10 +1362,15 @@ const parseProviderModelRestriction = (provider: Provider): ParsedModelRestricti
     } else {
       allowedModels = normalizeModelWhitelist(credentials.model_whitelist)
     }
+    modelMappings = [
+      ...modelMappings,
+      ...splitEffortModelMappingObject(credentials[EFFORT_MODEL_MAPPING_CREDENTIAL_KEY]),
+    ]
   } else if (provider.platform === 'qoder') {
     const parsed = splitQoderPersistedModelRestriction(
       credentials.model_mapping as Record<string, string> | undefined,
       credentials.model_whitelist,
+      credentials[EFFORT_MODEL_MAPPING_CREDENTIAL_KEY],
     )
     allowedModels = parsed.allowedModels
     modelMappings = parsed.modelMappings
@@ -1338,6 +1378,7 @@ const parseProviderModelRestriction = (provider: Provider): ParsedModelRestricti
     const parsed = splitPersistedModelRestriction(
       credentials.model_mapping as Record<string, string> | undefined,
       credentials.model_whitelist,
+      credentials[EFFORT_MODEL_MAPPING_CREDENTIAL_KEY],
     )
     allowedModels = parsed.allowedModels
     modelMappings = parsed.modelMappings
@@ -1352,6 +1393,7 @@ const parseProviderModelRestriction = (provider: Provider): ParsedModelRestricti
     mode: normalizedModelMappings.length > 0 ? 'mapping' : 'whitelist',
     allowedModels: normalizedAllowedModels,
     modelMappings: normalizedModelMappings,
+    stripEffort: credentials[EFFORT_MODEL_MAPPING_STRIP_EFFORT_CREDENTIAL_KEY] === true,
   }
 }
 
@@ -1387,6 +1429,7 @@ const hydrateModelRestrictionDraftFromProviders = (providers: Provider[]) => {
   modelRestrictionMode.value = firstState.mode
   allowedModels.value = [...firstState.allowedModels]
   modelMappings.value = cloneModelMappings(firstState.modelMappings)
+  stripEffortOnEffortModelMapping.value = firstState.stripEffort
 }
 
 /**
@@ -1423,9 +1466,8 @@ const loadTLSFingerprintRouters = async () => {
 
 /**
  * loadSelectedProviderDefaults reads selected provider records to prefill a common model
- * restriction. Each call increments a sequence before checking visibility and selection,
- * invalidating earlier requests even when the new selection requires no load. Mixed selected
- * platforms immediately clear the model draft.
+ * restriction. Filtered-target mode skips per-provider reads, while explicit selections reuse
+ * current-page rows from selectedProviders before requesting off-page IDs via getById.
  *
  * After all provider reads resolve, publication requires the latest sequence, an open dialog,
  * and a pristine model draft. This prevents obsolete selection results from replacing a newer
@@ -1434,7 +1476,11 @@ const loadTLSFingerprintRouters = async () => {
  */
 const loadSelectedProviderDefaults = async () => {
   const requestSeq = ++modelRestrictionPrefillSeq.value
-  if (!props.show || props.providerIds.length === 0) {
+  if (!props.show) {
+    return
+  }
+  if (targetMode.value === 'filtered' || props.providerIds.length === 0) {
+    resetModelRestrictionDraft()
     return
   }
   if (props.selectedPlatforms.length !== 1) {
@@ -1445,8 +1491,12 @@ const loadSelectedProviderDefaults = async () => {
   }
 
   try {
+    const preloadedById = new Map((props.selectedProviders ?? []).map((item) => [item.id, item]))
     const providers = await Promise.all(
-      props.providerIds.map((id) => adminAPI.providers.getById(id)),
+      props.providerIds.map((id) => {
+        const existing = preloadedById.get(id)
+        return existing ? Promise.resolve(existing) : adminAPI.providers.getById(id)
+      }),
     )
     // A newer selection or hidden dialog owns the draft now; discard this completed read before
     // checking whether administrator input remains pristine.
@@ -1610,17 +1660,25 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
   }
 
   if (enableModelRestriction.value) {
-    // Write both model representations together so clearing the whitelist or mapping replaces
-    // saved restrictions and allows the default catalog behavior.
+    // Write ordinary mappings, effort overrides, strip flag, and final whitelist
+    // together so clearing any restriction replaces saved provider rules.
     const persisted = buildPersistedModelRestriction(allowedModels.value, modelMappings.value)
+    const effortMapping = buildEffortModelMappingObject(modelMappings.value)
     credentials.model_mapping = persisted.modelMapping ?? {}
+    credentials[EFFORT_MODEL_MAPPING_CREDENTIAL_KEY] = effortMapping ?? {}
+    credentials[EFFORT_MODEL_MAPPING_STRIP_EFFORT_CREDENTIAL_KEY] =
+      Boolean(effortMapping) && stripEffortOnEffortModelMapping.value
     credentials.model_whitelist = persisted.modelWhitelist
     credentialsChanged = true
   }
 
   if (enableCustomErrorCodes.value) {
-    credentials.custom_error_codes_enabled = true
-    credentials.custom_error_codes = [...selectedErrorCodes.value]
+    //Credential patches merge stored keys, so disabling custom error codes writes false and an
+    // empty array to replace any prior enabled list.
+    credentials.custom_error_codes_enabled = customErrorCodesEnabled.value
+    credentials.custom_error_codes = customErrorCodesEnabled.value
+      ? [...selectedErrorCodes.value]
+      : []
     credentialsChanged = true
   }
 
@@ -1854,6 +1912,14 @@ const handleSubmit = async () => {
     }
   }
 
+  if (enableModelRestriction.value) {
+    const mappingError = firstModelMappingRowError(modelMappings.value)
+    if (mappingError) {
+      appStore.showError(t(`admin.providers.${mappingError}`))
+      return
+    }
+  }
+
   if (enableHeaderOverride.value && headerOverrideEnabled.value) {
     // Enabled header overrides replace the stored object, so reject an empty enabled editor and
     // reserve deliberate clearing for the disabled-switch path.
@@ -1970,6 +2036,7 @@ const resetBulkEditFormState = () => {
   codexImageToolMode.value = 'inherit'
   openAIResponsesContinuationSupported.value = false
   resetModelRestrictionDraft()
+  customErrorCodesEnabled.value = false
   selectedErrorCodes.value = []
   interceptWarmupRequests.value = false
   headerOverrideEnabled.value = false

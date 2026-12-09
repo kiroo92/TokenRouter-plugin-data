@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
@@ -70,6 +71,19 @@ type systemUsageBody struct {
 	closeErr     error                 // first close or recording error
 }
 
+// systemRequestMetadata holds non-content routing and pricing scalars extracted
+// from one outbound internal test or probe request before execution.
+type systemRequestMetadata struct {
+	model        string // outbound or logical model identity
+	stream       bool   // outbound streaming mode flag
+	size         string // requested image dimension tier
+	tier         string // requested service billing tier
+	effort       string // requested reasoning effort tier
+	imageModel   string // hosted image tool model identity
+	deepSeekTool string // standalone DeepSeek tool kind or empty
+	ttsChars     int    // requested DeepSeek TTS input rune count
+}
+
 // Do executes a plain request with internal accounting when attribution exists.
 // The caller closes successful response bodies after reading, just as with Base.
 // Proxy and concurrency settings retain their original transport meanings.
@@ -111,13 +125,15 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 	}
 	ctx, cancel := context.WithCancel(req.Context())
 	request := req.Clone(ctx)
-	model, stream, size, tier, effort, imageModel := systemRequestDimensions(req, scope.RequestedModel)
+	dims := systemRequestDimensions(req, scope.RequestedModel)
+	model, stream, size, tier, effort, imageModel := dims.model, dims.stream, dims.size, dims.tier, dims.effort, dims.imageModel
 	started := time.Now()
 	multiplier := value.BillingRateMultiplier()
-	endpoint := req.URL.Path
+	rawPath := req.URL.Path
+	endpoint := normalizeSystemUsageEndpoint(rawPath, value.Platform)
 	row := &usage.UsageLog{
 		RequestID: uuid.NewString(), RequestSource: scope.Source, ProviderID: id, Platform: value.Platform, Model: model, RequestedModel: strings.TrimSpace(scope.RequestedModel), UpstreamModel: &model, Stream: stream, CreatedAt: started, ProviderRateMultiplier: &multiplier, UpstreamEndpoint: &endpoint,
-		SystemUsage: &usage.SystemUsage{MappedModel: strings.TrimSpace(scope.MappedModel), PricingModel: imageModel, ParentRequestID: scope.ParentRequestID, OperatorUserID: scope.OperatorUserID, Outcome: "failed", UsageState: "missing", CostState: "unknown"},
+		SystemUsage: &usage.SystemUsage{MappedModel: strings.TrimSpace(scope.MappedModel), PricingModel: imageModel, ParentRequestID: scope.ParentRequestID, OperatorUserID: scope.OperatorUserID, Outcome: "failed", UsageState: "missing", CostState: "unknown", DeepSeekTool: dims.deepSeekTool},
 	}
 	if row.RequestedModel == "" {
 		row.RequestedModel = model
@@ -181,14 +197,21 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 		body.observer.sse = false
 	}
 	body.observer.platform = value.Platform
-	// Cache fields also occur in OpenAI-compatible replies. Request endpoints
-	// identify Messages semantics even when a JSON error omits its message type.
-	body.observer.messages = strings.Contains(endpoint, "/messages") ||
-		strings.Contains(endpoint, "rawPredict") ||
-		strings.Contains(endpoint, "RawPredict") ||
-		strings.Contains(endpoint, "/invoke") ||
+	// Cache fields also occur in OpenAI-compatible replies. Action-suffix and
+	// terminal-segment matching identify Messages endpoints without misreading
+	// cloud resource names such as GCP projects named "messages-prod".
+	body.observer.messages = isSystemMessagesPath(rawPath) ||
 		req.Header.Get("anthropic-version") != ""
-	body.observer.image = strings.Contains(endpoint, "/images/") || imageModel != ""
+	body.observer.image = strings.Contains(rawPath, "/images/") || imageModel != ""
+	body.observer.deepSeekTool = dims.deepSeekTool
+	if dims.deepSeekTool != "" {
+		// Standalone DeepSeek tool endpoints return buffered JSON or WAV audio,
+		// never SSE event frames, even if a proxy mislabels Content-Type.
+		body.observer.sse = false
+	}
+	body.observer.contentType = contentType
+	body.observer.httpStatus = response.StatusCode
+	body.observer.requestedTTSChars = dims.ttsChars
 	response.Body = body
 	return response, nil
 }
@@ -218,7 +241,7 @@ func (b *systemUsageBody) Read(dst []byte) (int, error) {
 func (b *systemUsageBody) Close() error {
 	b.once.Do(func() {
 		defer b.cancel()
-		completeUsage := b.observer.terminal && b.observer.seenInput && b.observer.seenOutput
+		completeUsage := b.observer.terminal && ((b.observer.seenInput && b.observer.seenOutput) || b.observer.deepSeekTool != "")
 		if !b.observer.ended && b.ctx.Err() == nil && !completeUsage {
 			// The request context cancels a blocked network read after the drain
 			// budget; the byte limit also bounds peers that keep sending data.
@@ -247,12 +270,87 @@ func (b *systemUsageBody) Close() error {
 	return b.closeErr
 }
 
+// isSystemMessagesPath reports whether rawPath targets an Anthropic Messages,
+// Vertex Anthropic rawPredict, or Bedrock invoke operation using terminal
+// segment and action-suffix matching so resource names like "messages-prod"
+// in Vertex Gemini URLs cannot trigger Messages classification.
+func isSystemMessagesPath(rawPath string) bool {
+	lower := strings.ToLower(strings.TrimRight(strings.TrimSpace(rawPath), "/"))
+	return strings.HasSuffix(lower, "/messages") ||
+		strings.HasSuffix(lower, ":rawpredict") ||
+		strings.HasSuffix(lower, ":streamrawpredict") ||
+		strings.HasSuffix(lower, "/invoke") ||
+		strings.HasSuffix(lower, "/invoke-with-response-stream")
+}
+
+// normalizeSystemUsageEndpoint collapses raw outbound model request URLs into
+// canonical gateway endpoint labels using both provider platform and terminal
+// operation suffixes so system probes and tests match ordinary gateway
+// upstream_endpoint statistics. Antigravity v1internal streaming paths stay
+// distinct from Gemini Code Assist v1internal probes (which normalize to
+// /v1beta/models like gateway Gemini traffic), cloud project names cannot shadow
+// action suffixes, and unrecognized paths return trimmed unchanged.
+func normalizeSystemUsageEndpoint(rawPath, platform string) string {
+	path := strings.TrimSpace(rawPath)
+	if tool := systemDeepSeekToolKind(path); tool != "" {
+		return "/v1/tools/" + tool
+	}
+	lower := strings.ToLower(strings.TrimRight(path, "/"))
+	normPlatform := strings.ToLower(strings.TrimSpace(platform))
+	switch {
+	case normPlatform == "antigravity" &&
+		(strings.HasSuffix(lower, "/v1internal:streamgeneratecontent") ||
+			strings.HasSuffix(lower, "/v1internal:generatecontent")):
+		return "/v1internal:streamGenerateContent"
+	case isSystemMessagesPath(path):
+		return "/v1/messages"
+	case strings.HasSuffix(lower, ":generatecontent") ||
+		strings.HasSuffix(lower, ":streamgeneratecontent"):
+		return "/v1beta/models"
+	case strings.HasSuffix(lower, "/chat/completions"):
+		return "/v1/chat/completions"
+	case strings.HasSuffix(lower, "/responses/compact"):
+		return "/v1/responses/compact"
+	case strings.HasSuffix(lower, "/responses"):
+		return "/v1/responses"
+	case strings.HasSuffix(lower, "/images/generations"):
+		return "/v1/images/generations"
+	case strings.HasSuffix(lower, "/images/edits"):
+		return "/v1/images/edits"
+	case strings.HasSuffix(lower, "/systemone") ||
+		strings.HasSuffix(lower, "/system-one") ||
+		strings.HasSuffix(lower, "/system_one"):
+		return "/v1/systemone"
+	case strings.HasSuffix(lower, "/v1beta/models") || strings.Contains(lower, "/v1beta/models/"):
+		// A proxy may mount another inference API under a model path. Explicit
+		// operation suffixes above take precedence over this model-family label.
+		return "/v1beta/models"
+	default:
+		return path
+	}
+}
+
+// systemDeepSeekToolKind returns the standalone DeepSeek tool identifier when
+// rawPath ends with one of the five /tools/{search,fetch,ocr,tts,asr} suffixes.
+func systemDeepSeekToolKind(rawPath string) string {
+	lower := strings.ToLower(strings.TrimRight(strings.TrimSpace(rawPath), "/"))
+	for _, kind := range []string{"search", "fetch", "ocr", "tts", "asr"} {
+		if strings.HasSuffix(lower, "/tools/"+kind) {
+			return kind
+		}
+	}
+	return ""
+}
+
 // systemModelEndpoint restricts recording to supported inference endpoint shapes.
 // Scope alone cannot turn a credential refresh or model-list request into usage.
 // Only POST model paths qualify; token counting is explicitly excluded.
 func systemModelEndpoint(req *http.Request) bool {
 	if req.Method != http.MethodPost || strings.Contains(req.URL.Path, "count_tokens") {
 		return false
+	}
+	if systemDeepSeekToolKind(req.URL.Path) != "" {
+		return true
 	}
 	path := req.URL.Path
 	for _, endpoint := range []string{"responses", "chat/completions", "messages", "generateContent", "streamGenerateContent", "streamRawPredict", "rawPredict", "/invoke", "/images/", "system-one", "system_one", "systemone"} {
@@ -265,15 +363,21 @@ func systemModelEndpoint(req *http.Request) bool {
 
 // systemRequestDimensions reads only routing and pricing scalars from a copy
 // of the outbound body. Request content is discarded immediately, and a missing
-// model uses the explicit run identity or the provider model URL. Results are
-// the outbound model, streaming flag, image size, service tier, reasoning
-// effort, and optional hosted-image model, in that order.
-func systemRequestDimensions(req *http.Request, fallback string) (string, bool, string, string, string, string) {
+// model uses the explicit run identity, the standalone DeepSeek tool logical
+// model, or the provider model URL.
+func systemRequestDimensions(req *http.Request, fallback string) systemRequestMetadata {
 	var raw []byte
 	if req.GetBody != nil {
 		if body, err := req.GetBody(); err == nil {
 			raw, _ = io.ReadAll(io.LimitReader(body, systemUsageFrameLimit))
 			_ = body.Close()
+		}
+	}
+	deepSeekTool := systemDeepSeekToolKind(req.URL.Path)
+	ttsChars := 0
+	if deepSeekTool == "tts" && len(raw) > 0 && gjson.ValidBytes(raw) {
+		if textField := gjson.GetBytes(raw, "text"); textField.Type == gjson.String {
+			ttsChars = utf8.RuneCountInString(textField.String())
 		}
 	}
 	model := gjson.GetBytes(raw, "model").String()
@@ -293,6 +397,9 @@ func systemRequestDimensions(req *http.Request, fallback string) (string, bool, 
 	if model == "" {
 		model = fallback
 	}
+	if model == "" && deepSeekTool != "" {
+		model = "deepseek-" + deepSeekTool
+	}
 	if model == "" {
 		model = "unknown"
 	}
@@ -300,7 +407,16 @@ func systemRequestDimensions(req *http.Request, fallback string) (string, bool, 
 	if effort == "" {
 		effort = gjson.GetBytes(raw, "reasoning_effort").String()
 	}
-	return model, gjson.GetBytes(raw, "stream").Bool() || strings.Contains(req.URL.Path, "streamGenerateContent"), gjson.GetBytes(raw, "size").String(), gjson.GetBytes(raw, "service_tier").String(), effort, gjson.GetBytes(raw, `tools.#(type=="image_generation").model`).String()
+	return systemRequestMetadata{
+		model:        model,
+		stream:       gjson.GetBytes(raw, "stream").Bool() || strings.Contains(req.URL.Path, "streamGenerateContent"),
+		size:         gjson.GetBytes(raw, "size").String(),
+		tier:         gjson.GetBytes(raw, "service_tier").String(),
+		effort:       effort,
+		imageModel:   gjson.GetBytes(raw, `tools.#(type=="image_generation").model`).String(),
+		deepSeekTool: deepSeekTool,
+		ttsChars:     ttsChars,
+	}
 }
 
 // systemDataPayload removes an SSE data prefix without retaining content.

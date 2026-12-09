@@ -80,6 +80,8 @@ func TestAdaptiveProtocolBaseURLs(t *testing.T) {
 		{"zhipu payg", capability.PlatformZhipu, ProviderModePayG, DefaultZhipuPayGBaseURL, DefaultZhipuAnthropicBaseURL, DefaultZhipuPayGBaseURL},
 		{"zhipu coding", capability.PlatformZhipu, ProviderModeCoding, DefaultZhipuCodingBaseURL, DefaultZhipuAnthropicBaseURL, DefaultZhipuCodingBaseURL},
 		{"deepseek", capability.PlatformDeepseek, ProviderModePayG, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, DefaultDeepseekBaseURL},
+		{"minimax payg", capability.PlatformMinimax, ProviderModePayG, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, DefaultMinimaxBaseURL},
+		{"minimax coding", capability.PlatformMinimax, ProviderModeCoding, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, DefaultMinimaxBaseURL},
 	}
 
 	for _, tc := range cases {
@@ -246,30 +248,39 @@ func TestProtocolBaseURLUsesAnthropicProviderEndpoint(t *testing.T) {
 }
 
 // TestSupportsHTTPResponsesContinuation separates native response references from
-// converted or stateless routes. OpenCode keeps its platform identity while API
-// keys on its Responses route can retain an authorized upstream identifier.
+// converted or stateless routes and verifies that OpenAI API-key providers
+// require explicit extra.openai_responses_continuation_supported=true while
+// OpenCode allows native Responses unless explicitly disabled.
 func TestSupportsHTTPResponsesContinuation(t *testing.T) {
+	enabledExtra := map[string]any{ExtraKeyResponsesContinuationSupported: true}
+	disabledExtra := map[string]any{ExtraKeyResponsesContinuationSupported: false}
 	for _, tc := range []struct {
+		name     string                // test case label
 		platform string                // configured provider platform
 		kind     string                // configured credential type
 		protocol capability.ProtocolID // admitted operation protocol
+		extra    map[string]any        // provider extra settings
 		allowed  bool                  // expected continuation eligibility
 	}{
-		{capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, true},
-		{capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIChatCompletions, false},
-		{capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolAnthropicMessages, false},
-		{capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolGeminiGenerateContent, false},
-		{capability.PlatformOpenCode, capability.ProviderTypeAPIKey, "", false},
-		{capability.PlatformOpenCode, capability.ProviderTypeOAuth, capability.ProtocolOpenAIResponses, false},
-		{capability.PlatformKimi, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, false},
-		{capability.PlatformDeepseek, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, false},
-		{capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, true},
-		{capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIChatCompletions, false},
-		{capability.PlatformOpenAI, capability.ProviderTypeAPIKey, "", true},
-		{capability.PlatformOpenAI, capability.ProviderTypeOAuth, capability.ProtocolOpenAIResponses, false},
+		{"opencode_responses_default", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, nil, true},
+		{"opencode_responses_explicit_false", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, disabledExtra, false},
+		{"opencode_chat", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIChatCompletions, enabledExtra, false},
+		{"opencode_messages", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolAnthropicMessages, enabledExtra, false},
+		{"opencode_gemini", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, capability.ProtocolGeminiGenerateContent, enabledExtra, false},
+		{"opencode_unset_protocol", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, "", enabledExtra, false},
+		{"opencode_oauth", capability.PlatformOpenCode, capability.ProviderTypeOAuth, capability.ProtocolOpenAIResponses, enabledExtra, false},
+		{"kimi_responses", capability.PlatformKimi, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, enabledExtra, false},
+		{"deepseek_responses", capability.PlatformDeepseek, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, enabledExtra, false},
+		{"openai_apikey_responses_default_off", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, nil, false},
+		{"openai_apikey_responses_explicit_false", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, disabledExtra, false},
+		{"openai_apikey_responses_explicit_true", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIResponses, enabledExtra, true},
+		{"openai_apikey_chat_explicit_true", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, capability.ProtocolOpenAIChatCompletions, enabledExtra, false},
+		{"openai_apikey_unset_protocol_default_off", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, "", nil, false},
+		{"openai_apikey_unset_protocol_explicit_true", capability.PlatformOpenAI, capability.ProviderTypeAPIKey, "", enabledExtra, true},
+		{"openai_oauth_responses", capability.PlatformOpenAI, capability.ProviderTypeOAuth, capability.ProtocolOpenAIResponses, enabledExtra, false},
 	} {
-		t.Run(tc.platform+"/"+tc.kind+"/"+string(tc.protocol), func(t *testing.T) {
-			target := ProtocolTarget{Record: &Record{Platform: tc.platform, Type: tc.kind}, Protocol: tc.protocol}
+		t.Run(tc.name, func(t *testing.T) {
+			target := ProtocolTarget{Record: &Record{Platform: tc.platform, Type: tc.kind, Extra: tc.extra}, Protocol: tc.protocol}
 			require.Equal(t, tc.allowed, target.SupportsHTTPResponsesContinuation())
 			require.Equal(t, tc.platform, target.Platform)
 		})
@@ -283,16 +294,79 @@ func TestSupportsHTTPResponsesContinuation(t *testing.T) {
 // retain separate platform choices and never leak into a selected Chat route.
 func TestResponsesOperationPoliciesResolveSelectedProtocol(t *testing.T) {
 	t.Parallel()
-	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformOpenAI, PlatformOpenCode} {
+	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMinimax, PlatformOpenAI, PlatformOpenCode} {
 		for _, protocol := range []capability.ProtocolID{capability.ProtocolOpenAIResponses, capability.ProtocolOpenAIChatCompletions} {
 			t.Run(platform+"/"+string(protocol), func(t *testing.T) {
 				target := ProtocolTarget{Record: &Record{Platform: platform, Type: ProviderTypeAPIKey, Credentials: map[string]any{UpstreamProtocolsKey: []string{}}}, Protocol: protocol}
 				responses := protocol == capability.ProtocolOpenAIResponses
-				slots := responses && (platform == PlatformKimi || platform == PlatformDeepseek)
+				slots := responses && (platform == PlatformKimi || platform == PlatformDeepseek || platform == PlatformMinimax)
 				require.Equal(t, slots, target.UsesResponsesEndpointSlots())
 				require.Equal(t, slots, target.UsesStatelessResponses())
-				require.Equal(t, responses && platform == PlatformDeepseek, target.RequiresResponsesClientToolEncoding())
+				require.Equal(t, responses && (platform == PlatformDeepseek || platform == PlatformMinimax), target.RequiresResponsesClientToolEncoding())
 			})
 		}
 	}
+}
+
+// TestMinimaxDisabledChatResolvesEnabledSlotBaseURL configures unified MiniMax
+// records that disable Chat Completions while keeping prefilled Mainland China
+// defaults on disabled slots. Usage and model-catalogue lookups must resolve
+// Global or custom relay roots from enabled Messages or Responses slots, while
+// Chat-enabled records continue reading the Chat slot directly.
+func TestMinimaxDisabledChatResolvesEnabledSlotBaseURL(t *testing.T) {
+	t.Parallel()
+
+	globalAnthropicOnly := &Record{
+		Platform: PlatformMinimax,
+		Type:     ProviderTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":       "sk-cp-test",
+			"provider_mode": ProviderModeCoding,
+			UpstreamProtocolsKey: []string{
+				string(capability.ProtocolAnthropicMessages),
+			},
+			"api_base_urls": map[string]any{
+				APIProtocolChatCompletions: DefaultMinimaxBaseURL,
+				APIProtocolAnthropic:       "https://api.minimax.io/anthropic",
+				APIProtocolResponses:       DefaultMinimaxBaseURL,
+			},
+		},
+	}
+	require.Equal(t, "https://api.minimax.io", (ProtocolTarget{Record: globalAnthropicOnly}).GetOpenAIBaseURL())
+	require.Equal(t, "https://api.minimax.io", (ProtocolTarget{Record: globalAnthropicOnly}).GetOpenAIFormatBaseURL())
+	require.NotEmpty(t, UsageMonitorIdentityFingerprint(globalAnthropicOnly))
+
+	globalResponsesOnly := &Record{
+		Platform: PlatformMinimax,
+		Type:     ProviderTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key": "sk-api-test",
+			UpstreamProtocolsKey: []string{
+				string(capability.ProtocolOpenAIResponses),
+			},
+			"api_base_urls": map[string]any{
+				APIProtocolChatCompletions: DefaultMinimaxBaseURL,
+				APIProtocolResponses:       "https://api.minimax.io/v1",
+			},
+		},
+	}
+	require.Equal(t, "https://api.minimax.io/v1", (ProtocolTarget{Record: globalResponsesOnly}).GetOpenAIBaseURL())
+	require.Equal(t, "https://api.minimax.io/v1", (ProtocolTarget{Record: globalResponsesOnly}).GetOpenAIFormatBaseURL())
+
+	chatEnabled := &Record{
+		Platform: PlatformMinimax,
+		Type:     ProviderTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key": "sk-api-test",
+			UpstreamProtocolsKey: []string{
+				string(capability.ProtocolOpenAIChatCompletions),
+				string(capability.ProtocolAnthropicMessages),
+			},
+			"api_base_urls": map[string]any{
+				APIProtocolChatCompletions: DefaultMinimaxBaseURL,
+				APIProtocolAnthropic:       "https://api.minimax.io/anthropic",
+			},
+		},
+	}
+	require.Equal(t, DefaultMinimaxBaseURL, (ProtocolTarget{Record: chatEnabled}).GetOpenAIBaseURL())
 }

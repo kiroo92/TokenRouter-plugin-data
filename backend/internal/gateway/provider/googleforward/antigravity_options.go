@@ -1,23 +1,20 @@
 package googleforward
 
 import (
-	"context"
 	"io"
 	"net/http"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
-	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
 // antigravity_options.go supplies bounded error inspection and Antigravity
-// model, project, and identity options.
-// Antigravity error inspection uses a bounded response prefix separately from
-// optional diagnostic logging. The read cap starts at 512 KiB and can grow to
-// the requested logging cap, while model mapping, project selection, and
-// identity options are delegated to their owning services.
+// project resolution options. Antigravity error inspection uses a bounded
+// response prefix separately from optional diagnostic logging; the read cap
+// starts at 512 KiB and can grow to the requested logging cap, while project
+// selection delegates to the shared provider resolver.
 
 // upstreamErrorBodyReadLimit returns the error inspection cap, starting at 512
 // KiB. Configured enabled body logging can enlarge that cap; a nil receiver
@@ -70,31 +67,10 @@ func (s *Antigravity) getUpstreamErrorDetail(body []byte) string {
 	return logredact.TruncateUTF8(string(body), maxBytes)
 }
 
-// getMappedModel delegates provider and default Antigravity model mapping for
-// this request. Provider mappings, including wildcard matches, take precedence
-// under MapAntigravityModel before its default model resolution.
-func (s *Antigravity) getMappedModel(provider *gatewayprovider.ExecutionProvider, requestedModel string) string {
-	return provideradapter.MapAntigravityModel(gatewayprovider.ExecutionRecord(provider), requestedModel)
-}
-
 // resolveAntigravityProjectID selects the provider project through the shared
 // Antigravity resolver. Missing project data returns ErrProjectIDRequired,
 // allowing forwarding to present a local configuration error before upstream
 // transport.
 func resolveAntigravityProjectID(provider *gatewayprovider.ExecutionProvider) (string, error) {
 	return providercore.ResolveAntigravityProjectID(gatewayprovider.ExecutionRecord(provider), antigravity.ErrProjectIDRequired)
-}
-
-// getClaudeTransformOptions returns platform transform defaults or current
-// gateway identity settings. A missing gateway reader returns the defaults, and
-// forwarding callers can enforce identity injection after this option
-// selection.
-func (s *Antigravity) getClaudeTransformOptions(ctx context.Context) antigravity.TransformOptions {
-	opts := antigravity.DefaultTransformOptions()
-	if s.Gateway == nil {
-		return opts
-	}
-	opts.EnableIdentityPatch = s.Gateway.IsIdentityPatchEnabled(ctx)
-	opts.IdentityPatch = s.Gateway.GetIdentityPatchPrompt(ctx)
-	return opts
 }

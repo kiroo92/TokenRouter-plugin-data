@@ -2,6 +2,9 @@ package openai
 
 import (
 	"github.com/tidwall/gjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // forward_usage.go extracts and combines token observations from Responses,
@@ -22,14 +25,16 @@ import (
 
 // ForwardUsage holds token, cache, and image observations for downstream accounting.
 type ForwardUsage struct {
-	ImageFrameCount          int `json:"-"`                                     // independently observed animation frame units
-	InputTokens              int `json:"input_tokens"`                          // reported input tokens
-	ImageInputTokens         int `json:"image_input_tokens,omitempty"`          // reported image-input tokens
-	ImageCacheReadTokens     int `json:"image_cache_read_tokens,omitempty"`     // explicit cached image token subset
-	OutputTokens             int `json:"output_tokens"`                         // reported output tokens
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"` // reported cache-write tokens
-	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`     // reported cache-read tokens
-	ImageOutputTokens        int `json:"image_output_tokens,omitempty"`         // reported image-output tokens
+	CacheWriteDetails        *CacheWriteTokensDetails `json:"-"`                                     // observed TTL write counters
+	ImageFrameCount          int                      `json:"-"`                                     // independently observed animation frame units
+	InputTokens              int                      `json:"input_tokens"`                          // reported input tokens
+	ImageInputTokens         int                      `json:"image_input_tokens,omitempty"`          // reported image-input tokens
+	ImageCacheReadTokens     int                      `json:"image_cache_read_tokens,omitempty"`     // explicit cached image token subset
+	OutputTokens             int                      `json:"output_tokens"`                         // reported output tokens
+	CacheCreationInputTokens int                      `json:"cache_creation_input_tokens,omitempty"` // reported cache-write tokens
+	CacheReadInputTokens     int                      `json:"cache_read_input_tokens,omitempty"`     // reported cache-read tokens
+	ImageOutputTokens        int                      `json:"image_output_tokens,omitempty"`         // reported image-output tokens
+	ServerToolUse            protocol.ServerToolUse   `json:"-"`                                     // reported server-side web tool calls
 }
 
 // CopyForwardUsage copies Responses input, output, and canonical cache-write
@@ -46,6 +51,9 @@ func CopyForwardUsage(usage *ResponsesUsage) ForwardUsage {
 	}
 	if usage.InputTokensDetails != nil {
 		result.CacheReadInputTokens = usage.InputTokensDetails.CachedTokens
+		if details := usage.InputTokensDetails.CacheWriteDetails; details.Matches(result.CacheCreationInputTokens) {
+			result.CacheWriteDetails = new(*details)
+		}
 	}
 	return result
 }
@@ -62,9 +70,15 @@ func AddForwardUsage(dst *ForwardUsage, usage ForwardUsage) {
 	dst.ImageInputTokens += usage.ImageInputTokens
 	dst.ImageCacheReadTokens += usage.ImageCacheReadTokens
 	dst.OutputTokens += usage.OutputTokens
-	dst.CacheCreationInputTokens += usage.CacheCreationInputTokens
+	dst.CacheCreationInputTokens, dst.CacheWriteDetails = combineCacheWriteObservations(
+		dst.CacheCreationInputTokens, dst.CacheWriteDetails,
+		usage.CacheCreationInputTokens, usage.CacheWriteDetails,
+	)
 	dst.CacheReadInputTokens += usage.CacheReadInputTokens
 	dst.ImageOutputTokens += usage.ImageOutputTokens
+	dst.ServerToolUse.Search += usage.ServerToolUse.Search
+	dst.ServerToolUse.Fetch += usage.ServerToolUse.Fetch
+	dst.ServerToolUse.ImageSearch += usage.ServerToolUse.ImageSearch
 }
 
 // ExtractEmbeddingsUsage reads a top-level usage object into forwarded counters.
@@ -77,6 +91,9 @@ func AddForwardUsage(dst *ForwardUsage, usage ForwardUsage) {
 // before input detail. Callers validate the complete body separately because
 // these gjson path reads can expose usage from partially parsed JSON.
 func ExtractEmbeddingsUsage(body []byte) ForwardUsage {
+	if len(body) == 0 || wirejson.ValidateUsageEnvelope(body) != nil {
+		return ForwardUsage{}
+	}
 	usage := gjson.GetBytes(body, "usage")
 	if !usage.Exists() || !usage.IsObject() {
 		return ForwardUsage{}

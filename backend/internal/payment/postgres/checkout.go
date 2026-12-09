@@ -72,7 +72,7 @@ func (s *OrderStore) CreateCheckout(ctx context.Context, draft payment.CheckoutD
 		if e != nil {
 			return nil, fmt.Errorf("query daily usage: %w", e)
 		}
-		if err = payment.ValidateCheckoutDaily(orderValues(rows), draft.LimitAmount, draft.DailyLimit); err != nil {
+		if err = payment.ValidateCheckoutDailyInBaseCurrency(orderValues(rows), draft.LimitAmount, draft.DailyLimit, draft.BaseCurrency, draft.ExchangeRates); err != nil {
 			return nil, err
 		}
 	}

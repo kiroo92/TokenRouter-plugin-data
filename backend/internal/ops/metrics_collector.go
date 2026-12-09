@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"strconv"
 	"strings"
@@ -12,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 )
 
 // metrics_collector.go collects and persists periodic system metrics under
@@ -65,10 +66,10 @@ type OpsMetricsCollector struct {
 	loopWG           sync.WaitGroup // started collection-loop join
 	// opsRepo receives metric rows and job heartbeats. collectOnce skips attempts
 	// when this dependency is absent.
-	opsRepo OpsRepository // metric and heartbeat writer
+	opsRepo MetricsCollectorRepository // metric and heartbeat writer
 	// settingRepo supplies interval and monitoring settings. An absent reader
 	// selects the minimum interval and permits monitoring.
-	settingRepo Settings // runtime collector settings reader
+	settingRepo SettingValueReader // runtime collector settings reader
 	// cfg is retained from construction. A nonnil Options with Ops.Enabled false
 	// suppresses collection before querying settings or leadership.
 	cfg *Options // process Ops switch source
@@ -84,8 +85,8 @@ type OpsMetricsCollector struct {
 	db MetricsSource // historical metric query source
 	// redisClient owns lease acquisition and release. When it is absent, the
 	// collector runs without selecting an advisory lock.
-	redisClient RuntimeCache // Redis leadership lease adapter
-	instanceID  string       // per-collector lease owner identity
+	redisClient LeaderLeaseCache // Redis leadership lease adapter
+	instanceID  string           // per-collector lease owner identity
 
 	// observer supplies live measurements after leadership succeeds. Collection
 	// requires a nonnil sampler whose returned system stats remain nonnil on
@@ -112,12 +113,12 @@ type OpsMetricsCollector struct {
 // stop channel inactive. A running collection requires a HostSampler that
 // returns nonnil system stats even when reporting a sampling error.
 func NewOpsMetricsCollector(
-	opsRepo OpsRepository,
-	settingRepo Settings,
+	opsRepo MetricsCollectorRepository,
+	settingRepo SettingValueReader,
 	providerRepo ProviderLoadSource,
 	concurrencyService ConcurrencyReader,
 	db MetricsSource,
-	redisClient RuntimeCache,
+	redisClient LeaderLeaseCache,
 	cfg *Options,
 	observer HostSampler,
 ) *OpsMetricsCollector {
@@ -339,7 +340,7 @@ func (c *OpsMetricsCollector) collectOnce() {
 			LastError:      &msg,
 			LastDurationMs: &dur,
 		})
-		log.Printf("[OpsMetricsCollector] collect failed: %v", err)
+		logger.LegacyPrintf("service.ops_metrics", "[OpsMetricsCollector] collect failed: %v", err)
 		return
 	}
 
@@ -422,7 +423,7 @@ func (c *OpsMetricsCollector) collectAndPersist(ctx context.Context) error {
 		// Keep the sampler's available fields when host observation fails;
 		// HostSampler requires a nonnil result because insertion reads that result
 		// below.
-		log.Printf("[OpsMetricsCollector] system stats error: %v", err)
+		logger.LegacyPrintf("service.ops_metrics", "[OpsMetricsCollector] system stats error: %v", err)
 	}
 
 	dbOK := c.observer.CheckDB(ctx)
@@ -701,7 +702,7 @@ func (c *OpsMetricsCollector) maybeLogSkip() {
 		return
 	}
 	c.skipLogAt = now
-	log.Printf("[OpsMetricsCollector] leader lock held by another instance; skipping")
+	logger.LegacyPrintf("service.ops_metrics", "[OpsMetricsCollector] leader lock held by another instance; skipping")
 }
 
 // float64Ptr returns a pointer to a copy of v.

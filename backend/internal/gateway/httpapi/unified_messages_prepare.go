@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
+	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
 
 // unified_messages_prepare.go prepares native Messages requests with client
@@ -79,9 +81,21 @@ func NativeMessageIntercepted(c *gin.Context) bool {
 // returning. Successful preparation publishes the parsed request for
 // synchronous execution.
 func (e *UnifiedTextExecutor) prepareNativeMessages(c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte) (*requeststate.ParsedRequest, func(), bool, error) {
-	parsed, err := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRef(body), "anthropic")
+	var parsed *requeststate.ParsedRequest
+	var err error
+	// Reuse the already parsed request via CloneForBody when admission published
+	// one on Gin context so unchanged multi-megabyte bodies skip a second parse.
+	if rawParsed, ok := c.Get("parsed_request"); ok {
+		if existing, ok := rawParsed.(*requeststate.ParsedRequest); ok && existing != nil {
+			parsed, err = existing.CloneForBody(body)
+		}
+	}
+	if parsed == nil && err == nil {
+		parsed, err = requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRefWithContext(c.Request.Context(), body), "anthropic")
+	}
 	if err != nil {
-		WriteAnthropicError(c, 400, "invalid_request_error", "", "Failed to parse request body")
+		MarkResponseCommitted(c)
+		WriteAnthropicStreamError(c, http.StatusBadRequest, "invalid_request_error", "", "Failed to parse request body", CommittedSSE(c), MarkOpsStreamError)
 		return nil, nil, false, err
 	}
 	key, ok := EffectiveAPIKey(c)
@@ -90,6 +104,20 @@ func (e *UnifiedTextExecutor) prepareNativeMessages(c *gin.Context, target *gate
 	}
 	if key != nil {
 		parsed.GroupID = key.GroupID
+		// Populate SessionContext when absent so native Messages forwarding
+		// scopes rejected-signature caching and OAuth session identity to the
+		// authenticated caller API Key.
+		if parsed.SessionContext == nil {
+			parsed.SessionContext = &requeststate.SessionContext{
+				ClientIP:  clientip.GetClientIP(c),
+				UserAgent: c.GetHeader("User-Agent"),
+				APIKeyID:  key.ID,
+			}
+		} else if parsed.SessionContext.APIKeyID <= 0 {
+			sc := *parsed.SessionContext
+			sc.APIKeyID = key.ID
+			parsed.SessionContext = &sc
+		}
 	}
 	requestedModel := ErrorRequestModel(c)
 	if requestedModel == "" {

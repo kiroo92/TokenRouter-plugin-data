@@ -19,12 +19,12 @@
 
       <!-- Collector session and captured profile observations. -->
       <div
-        class="rounded-surface border border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-800/60"
+        class="rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
       >
         <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <div class="flex items-center gap-2">
-              <Icon name="beaker" size="sm" class="text-primary-600 dark:text-primary-400" />
+              <Icon name="beaker" size="sm" class="text-gray-600 dark:text-dark-300" />
               <h4 class="text-sm font-medium text-gray-900 dark:text-white">
                 {{ t('admin.tlsFingerprintProfiles.collector.title') }}
               </h4>
@@ -33,7 +33,7 @@
                   'rounded-full px-2 py-0.5 text-xs font-medium',
                   isCollectorRunning
                     ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'
-                    : 'bg-gray-200 text-gray-600 dark:bg-dark-600 dark:text-gray-300',
+                    : 'bg-surface-strong text-gray-600 dark:text-gray-300',
                 ]"
               >
                 {{
@@ -145,7 +145,7 @@
 
           <div
             v-if="collectorSession"
-            class="space-y-3 rounded-surface border border-gray-200 bg-white p-3 dark:border-dark-600 dark:bg-dark-900/60"
+            class="space-y-3 rounded-surface border border-gray-200 bg-surface p-3 dark:border-dark-600"
           >
             <div class="grid gap-3 text-xs sm:grid-cols-2">
               <div>
@@ -182,7 +182,7 @@
                   </button>
                 </div>
                 <pre
-                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact bg-gray-900 p-2 text-xs leading-relaxed text-gray-100"
+                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact border border-transparent bg-surface-inverse p-2 text-xs leading-relaxed text-gray-100 dark:border-dark-600"
                   >{{ claudeCommand }}</pre>
               </div>
               <div class="min-w-0">
@@ -200,7 +200,7 @@
                   </button>
                 </div>
                 <pre
-                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact bg-gray-900 p-2 text-xs leading-relaxed text-gray-100"
+                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact border border-transparent bg-surface-inverse p-2 text-xs leading-relaxed text-gray-100 dark:border-dark-600"
                   >{{ codexCommand }}</pre>
               </div>
               <div class="min-w-0">
@@ -218,7 +218,7 @@
                   </button>
                 </div>
                 <pre
-                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact bg-gray-900 p-2 text-xs leading-relaxed text-gray-100"
+                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact border border-transparent bg-surface-inverse p-2 text-xs leading-relaxed text-gray-100 dark:border-dark-600"
                   >{{ codexConfigSnippet }}</pre>
               </div>
             </div>
@@ -248,16 +248,16 @@
                 }}
               </span>
             </div>
-            <div
+            <EmptyState
               v-if="collectorCaptures.length === 0"
-              class="rounded-control border border-dashed border-gray-300 px-3 py-4 text-center text-xs text-gray-500 dark:border-dark-600 dark:text-gray-400"
-            >
-              {{ t('admin.tlsFingerprintProfiles.collector.noCaptures') }}
-            </div>
+              compact
+              icon-name="inbox"
+              :title="t('admin.tlsFingerprintProfiles.collector.noCaptures')"
+            />
             <div
               v-for="record in collectorCaptures"
               :key="record.id"
-              class="rounded-surface border border-gray-200 bg-white p-3 dark:border-dark-600 dark:bg-dark-900/60"
+              class="rounded-surface border border-gray-200 bg-surface p-3 dark:border-dark-600"
             >
               <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div class="min-w-0 text-xs">
@@ -305,13 +305,10 @@
 
       <EmptyState
         v-if="!loading && profiles.length === 0"
+        icon-name="shield"
         :title="t('admin.tlsFingerprintProfiles.noProfiles')"
         :description="t('admin.tlsFingerprintProfiles.createFirstProfile')"
-      >
-        <template #icon>
-          <Icon name="shield" class="empty-state-icon h-10 w-10" />
-        </template>
-      </EmptyState>
+      />
 
       <div
         v-else
@@ -321,7 +318,7 @@
           :aria-busy="loading"
           class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
         >
-          <thead class="sticky top-0 bg-gray-50 dark:bg-dark-700">
+          <thead class="sticky top-0 bg-surface">
             <tr>
               <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">
                 {{ t('admin.tlsFingerprintProfiles.columns.name') }}
@@ -341,15 +338,8 @@
             </tr>
           </thead>
           <TableSkeletonBody v-if="loading" :columns="5" cell-class="px-3 py-2" />
-          <tbody
-            v-else
-            class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-800"
-          >
-            <tr
-              v-for="profile in profiles"
-              :key="profile.id"
-              class="hover:bg-gray-50 dark:hover:bg-dark-700"
-            >
+          <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+            <tr v-for="profile in profiles" :key="profile.id" class="hover:bg-surface-hover">
               <td class="px-3 py-2">
                 <div class="font-medium text-gray-900 dark:text-white text-sm">
                   {{ profile.name }}
@@ -376,7 +366,7 @@
                   <span
                     v-for="proto in profile.alpn_protocols.slice(0, 3)"
                     :key="proto"
-                    class="badge badge-primary text-xs"
+                    class="badge badge-gray text-xs"
                   >
                     {{ proto }}
                   </span>
@@ -390,7 +380,7 @@
                 <div class="flex items-center gap-1">
                   <button
                     @click="handleEdit(profile)"
-                    class="p-1 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400"
+                    class="rounded-compact p-1 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                     :title="t('common.edit')"
                   >
                     <Icon name="edit" size="sm" />
@@ -398,7 +388,7 @@
                   <button
                     type="button"
                     @click="handleCopyYaml(profile)"
-                    class="p-1 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400"
+                    class="rounded-compact p-1 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                     :title="t('admin.tlsFingerprintProfiles.copyYaml')"
                     :aria-label="t('admin.tlsFingerprintProfiles.copyYaml')"
                   >
@@ -678,6 +668,8 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { downloadBlob } from '@/utils/download'
+import { formatYamlString, parseTlsProfileYaml } from './tlsFingerprintYaml'
 
 /**
  * TLSFingerprintProfilesModal.vue manages TLS fingerprint profiles and collector sessions used
@@ -739,6 +731,19 @@ const collectorActionLoading = ref(false)
 const collectorSessionLoading = ref(false)
 const collectorCapturesLoading = ref(false)
 let collectorPollTimer: number | null = null
+let collectorPollGeneration = 0
+let yamlPasteTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * clearYamlPasteTimer cancels any deferred paste-to-parse callback before closing
+ * or unmounting the dialog.
+ */
+const clearYamlPasteTimer = () => {
+  if (yamlPasteTimer !== null) {
+    clearTimeout(yamlPasteTimer)
+    yamlPasteTimer = null
+  }
+}
 
 /**
  * fieldInputs keeps ordered TLS arrays as editable comma-separated strings; submission parses
@@ -821,6 +826,7 @@ watch(
       loadCollectorStatus()
     } else {
       stopCollectorPolling()
+      clearYamlPasteTimer()
     }
   },
   { immediate: true },
@@ -828,6 +834,7 @@ watch(
 
 onUnmounted(() => {
   stopCollectorPolling()
+  clearYamlPasteTimer()
 })
 
 /**
@@ -949,30 +956,35 @@ const createCollectorSession = async () => {
 }
 
 /**
- * refreshCollectorCaptures fetches captures for the currently available session token. Failures
- * are logged while prior captures remain visible; calls can overlap because the loading flag is
- * feedback rather than a dispatch lock.
+ * refreshCollectorCaptures fetches captures for the active session token while
+ * guarding completion with collectorPollGeneration and session identity so
+ * stopping the collector or switching sessions drops in-flight responses.
  */
 const refreshCollectorCaptures = async () => {
-  if (!collectorSession.value) return
+  const sessionToken = collectorSession.value?.token
+  if (!sessionToken) return
+  const pollGeneration = collectorPollGeneration
   collectorCapturesLoading.value = true
   try {
-    // Each response replaces the current capture list; the polling interval may have dispatched
-    // another request before this one settles.
-    collectorCaptures.value = await adminAPI.tlsFingerprintProfiles.listCollectorCaptures(
-      collectorSession.value.token,
-    )
+    const records = await adminAPI.tlsFingerprintProfiles.listCollectorCaptures(sessionToken)
+    if (
+      pollGeneration === collectorPollGeneration &&
+      collectorSession.value?.token === sessionToken
+    ) {
+      collectorCaptures.value = records
+    }
   } catch (error: any) {
     console.error('Error loading TLS fingerprint captures:', error)
   } finally {
-    collectorCapturesLoading.value = false
+    if (pollGeneration === collectorPollGeneration) {
+      collectorCapturesLoading.value = false
+    }
   }
 }
 
 /**
  * startCollectorPolling replaces the current interval and requests captures immediately, then
- * every three seconds. Interval cleanup stops future dispatch but does not cancel requests
- * already in progress or guard late responses.
+ * every three seconds under a fresh collectorPollGeneration.
  */
 const startCollectorPolling = () => {
   stopCollectorPolling()
@@ -985,14 +997,13 @@ const startCollectorPolling = () => {
 }
 
 /**
- * stopCollectorPolling clears the active interval and its handle when present. Hiding,
- * unmounting, and stopping the collector call it to prevent future polling ticks while
- * outstanding requests settle independently.
+ * stopCollectorPolling advances collectorPollGeneration and clears the active interval so
+ * hiding, unmounting, or stopping the collector rejects any in-flight capture responses.
  */
 function stopCollectorPolling() {
+  collectorPollGeneration++
+  collectorCapturesLoading.value = false
   if (collectorPollTimer) {
-    // Stop future capture requests when ownership ends; already dispatched promises still
-    // follow their normal response publication path.
     window.clearInterval(collectorPollTimer)
     collectorPollTimer = null
   }
@@ -1050,23 +1061,15 @@ const copyText = async (text: string) => {
 }
 
 /**
- * downloadCA downloads the currently selected collector CA as a PEM file. It creates a
- * temporary Blob URL and anchor, triggers the download, then removes the anchor and revokes the
- * URL.
+ * downloadCA downloads the currently selected collector CA as a PEM file using
+ * the shared browser Blob download helper.
  */
 const downloadCA = () => {
   if (!activeCAPEM.value) return
-  const blob = new Blob([activeCAPEM.value], { type: 'application/x-pem-file' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = 'tokenrouter-tls-collector-ca.pem'
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  // Release the temporary download resource after the synthetic click so repeated certificate
-  // downloads do not retain Blob URL allocations.
-  URL.revokeObjectURL(url)
+  downloadBlob(
+    new Blob([activeCAPEM.value], { type: 'application/x-pem-file' }),
+    'tokenrouter-tls-collector-ca.pem',
+  )
 }
 
 /**
@@ -1090,116 +1093,46 @@ const formatClientKind = (kind: string) => {
 }
 
 /**
- * parseYamlInput applies recognized flat profile fields from the pasted YAML-like text to the
- * current draft. It skips blank lines, comments, and unmatched structures, accepts inline
- * comma-separated arrays, and parses simple quoted scalars. A nonempty parsed name determines
- * the success toast.
- *
- * Assignments occur while lines are scanned, so a missing name can report failure after other
- * recognized fields have already changed. Numeric-array text is retained for later numeric
- * parsing during submission. This reader supports the profile exporter structure and simple
- * collector output, not arbitrary nested YAML, multiline scalars, or general quoted-array
- * parsing.
+ * parseYamlInput validates recognized flat TLS profile fields in an isolated
+ * draft first and commits them to form and fieldInputs only when a nonempty
+ * profile name was parsed, keeping invalid pastes from leaving half-modified
+ * form fields.
  */
 const parseYamlInput = () => {
   const text = yamlInput.value.trim()
   if (!text) return
 
-  // Read recognized flat field lines from the export shape; unsupported YAML structures are
-  // skipped instead of interpreted as nested configuration.
-  const lines = text.split('\n')
-
-  let foundName = false
-
-  for (const line of lines) {
-    const trimmed = line.trim()
-    // Empty lines and YAML comments contain no profile fields.
-    if (!trimmed || trimmed.startsWith('#')) continue
-
-    // Accept scalar or inline-array values on a single field line.
-    const match = trimmed.match(/^(\w+):\s*(.+)$/)
-    if (!match) continue
-
-    const [, key, rawValue] = match
-    const value = rawValue.trim()
-
-    switch (key) {
-      case 'name': {
-        // Decode the exported scalar before deciding whether a usable profile name was found,
-        // keeping quoted names in their editable text representation.
-        const unquoted = parseYamlScalar(value)
-        if (unquoted) {
-          form.name = unquoted
-          foundName = true
-        }
-        break
-      }
-      case 'description':
-        form.description = parseYamlScalar(value) || null
-        break
-      case 'enable_grease':
-        form.enable_grease = value === 'true'
-        break
-      case 'cipher_suites':
-      case 'curves':
-      case 'point_formats':
-      case 'signature_algorithms':
-      case 'supported_versions':
-      case 'key_share_groups':
-      case 'psk_modes':
-      case 'extensions': {
-        // Keep numeric array tokens as editor text here; submission later applies the decimal
-        // or hexadecimal parser to build the API array.
-        const arrMatch = value.match(/^\[(.*)?\]$/)
-        if (arrMatch) {
-          const inner = arrMatch[1] || ''
-          fieldInputs[key as keyof typeof fieldInputs] = inner
-            .split(',')
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0)
-            .join(', ')
-        }
-        break
-      }
-      case 'alpn_protocols': {
-        // Convert the simple inline protocol array to comma-separated editor text; this limited
-        // reader treats commas as separators even inside quoted values.
-        const arrMatch = value.match(/^\[(.*)?\]$/)
-        if (arrMatch) {
-          const inner = arrMatch[1] || ''
-          fieldInputs.alpn_protocols = inner
-            .split(',')
-            .map((s) => s.trim().replace(/^["']|["']$/g, ''))
-            .filter((s) => s.length > 0)
-            .join(', ')
-        }
-        break
-      }
-    }
-  }
-
-  if (foundName) {
-    appStore.showSuccess(t('admin.tlsFingerprintProfiles.form.yamlParsed'))
-  } else {
+  const parsed = parseTlsProfileYaml(text, form, fieldInputs)
+  if (!parsed) {
     appStore.showError(t('admin.tlsFingerprintProfiles.form.yamlParseFailed'))
+    return
   }
+
+  form.name = parsed.name
+  form.description = parsed.description
+  form.enable_grease = parsed.enable_grease
+  Object.assign(fieldInputs, parsed.fieldInputs)
+  appStore.showSuccess(t('admin.tlsFingerprintProfiles.form.yamlParsed'))
 }
 
 /**
- * handleYamlPaste schedules parsing fifty milliseconds after the paste event. The delay lets
- * v-model receive pasted text before the parser reads yamlInput; the timeout is not retained
- * for cancellation.
+ * handleYamlPaste schedules parsing fifty milliseconds after the paste event so
+ * v-model receives the pasted text, cancelling any prior pending paste timer.
  */
 const handleYamlPaste = () => {
-  setTimeout(() => parseYamlInput(), 50)
+  clearYamlPasteTimer()
+  yamlPasteTimer = setTimeout(() => {
+    yamlPasteTimer = null
+    parseYamlInput()
+  }, 50)
 }
 
 /**
- * closeFormModal closes both profile editors, clears edit selection, and resets their shared
- * draft. Successful writes invoke it before refreshing the profile list, while failed writes
- * leave the draft available.
+ * closeFormModal closes both profile editors, clears edit selection, cancels any
+ * pending YAML paste timer, and resets the shared draft.
  */
 const closeFormModal = () => {
+  clearYamlPasteTimer()
   showCreateModal.value = false
   showEditModal.value = false
   editingProfile.value = null
@@ -1253,37 +1186,6 @@ const formatNumericArray = (arr: number[] | null | undefined): string =>
  * numeric editing.
  */
 const formatPlainNumericArray = (arr: number[] | null | undefined): string => (arr ?? []).join(', ')
-
-/**
- * parseYamlScalar reads simple quoted or plain scalar text and treats empty, null, or tilde as
- * empty. Double quotes use JSON decoding with outer-quote removal on failure; single quotes
- * collapse doubled apostrophes.
- */
-const parseYamlScalar = (value: string): string => {
-  const trimmed = value.trim()
-  if (!trimmed || trimmed === 'null' || trimmed === '~') return ''
-
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      return JSON.parse(trimmed)
-    } catch {
-      // If quoted text is not valid JSON, keep its inner text available for manual correction
-      // instead of failing the entire paste.
-      return trimmed.replace(/^"|"$/g, '')
-    }
-  }
-
-  if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replace(/''/g, "'")
-  }
-
-  return trimmed
-}
-
-/**
- * formatYamlString encodes profile text as a JSON-quoted YAML scalar.
- */
-const formatYamlString = (value: string): string => JSON.stringify(value)
 
 /**
  * formatYamlNumericArray exports a numeric array with a caller-selected element formatter.

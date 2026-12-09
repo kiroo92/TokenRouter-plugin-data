@@ -45,7 +45,7 @@ func ChatForwardResult(result *openai.CompatResponseResult, billingModel string)
 	if result == nil {
 		return nil
 	}
-	return &forwardcore.OpenAIResult{RequestID: result.RequestID, ReasoningEffort: result.ReasoningEffort, ServiceTier: result.ResolvedTier, ResponseID: result.ResponseID, ClientDisconnect: result.ClientDisconnect, UpstreamHeaders: result.UpstreamHeaders, Usage: result.Usage, Model: result.Model, BillingModel: billingModel, UpstreamModel: result.UpstreamModel, UpstreamResponseServiceTier: result.ServiceTier, Stream: result.Stream, Duration: result.Duration, SearchCount: result.SearchCount}
+	return &forwardcore.OpenAIResult{RequestID: result.RequestID, ReasoningEffort: result.ReasoningEffort, ServiceTier: result.ResolvedTier, ResponseID: result.ResponseID, ClientDisconnect: result.ClientDisconnect, UpstreamHeaders: result.UpstreamHeaders, Usage: result.Usage, Model: result.Model, BillingModel: billingModel, UpstreamModel: result.UpstreamModel, UpstreamResponseServiceTier: result.ServiceTier, Stream: result.Stream, Duration: result.Duration, ProtocolConversion: result.ProtocolConversion, SearchCount: result.SearchCount}
 }
 
 // Candidates delegates model and alternate identities to the shared
@@ -64,9 +64,6 @@ func ProjectCompletionProvider(v *provider.Record) *completion.ProviderSnapshot 
 	}
 	out := &completion.ProviderSnapshot{
 		ID:                             v.ID,
-		CacheTTLOverrideEnabled:        v.IsCacheTTLOverrideEnabled(),
-		CacheTTLOverrideTarget:         v.GetCacheTTLOverrideTarget(),
-		AnthropicOAuthOrSetupToken:     v.IsAnthropicOAuthOrSetupToken(),
 		Type:                           v.Type,
 		Platform:                       v.Platform,
 		RateMultiplier:                 v.BillingRateMultiplier(),
@@ -113,11 +110,9 @@ func ProjectCompletionKey(v *apikey.APIKey) *completion.KeySnapshot {
 	}
 	if g := v.Group; g != nil {
 		out.Group = &completion.GroupSnapshot{
-			ID: g.ID,
-
-			RateMultiplier:     g.RateMultiplier,
-			Location:           time.Local,
-			SupportsOpenAIFast: true,
+			ID:             g.ID,
+			RateMultiplier: g.RateMultiplier,
+			Location:       time.Local,
 		}
 	}
 	return completion.SnapshotKey(out)
@@ -155,6 +150,7 @@ func ProjectMessagesCompletionResult(v *forwardcore.MessagesResult, a *provider.
 		Stream:                      v.Stream,
 		Duration:                    v.Duration,
 		Timings:                     v.Timings,
+		ProtocolConversion:          v.ProtocolConversion,
 		ImageCount:                  v.ImageCount,
 		ImageFrameCount:             v.ImageFrameCount,
 		ImageSize:                   v.ImageSize,
@@ -178,6 +174,10 @@ func ProjectMessagesCompletionResult(v *forwardcore.MessagesResult, a *provider.
 	}
 	if v.AudioUsage != nil {
 		out.AudioUsage = &completion.AudioUsage{Mode: v.AudioUsage.Mode, DurationOrUnits: v.AudioUsage.DurationOrUnits}
+	}
+	if a != nil && a.Platform == provider.PlatformDeepseek {
+		out.DeepSeekSearchCalls = v.Usage.ServerToolUse.Search + v.Usage.ServerToolUse.ImageSearch
+		out.DeepSeekFetchCalls = v.Usage.ServerToolUse.Fetch
 	}
 	return completion.SnapshotResult(out)
 }
@@ -211,6 +211,7 @@ func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Reco
 		OpenAIWSMode:                v.OpenAIWSMode,
 		Duration:                    v.Duration,
 		Timings:                     v.Timings,
+		ProtocolConversion:          v.ProtocolConversion,
 		ImageCount:                  v.ImageCount,
 		ImageFrameCount:             v.ImageFrameCount,
 		ImageSize:                   v.ImageSize,
@@ -224,6 +225,12 @@ func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Reco
 		VideoDurationSeconds:        v.VideoDurationSeconds,
 		SearchCount:                 v.SearchCount,
 		WebSearchCalls:              v.WebSearchCalls,
+		DeepSeekSearchCalls:         v.DeepSeekSearchCalls,
+		DeepSeekFetchCalls:          v.DeepSeekFetchCalls,
+		DeepSeekOCRPages:            v.DeepSeekOCRPages,
+		DeepSeekTTSChars:            v.DeepSeekTTSChars,
+		DeepSeekASRHours:            v.DeepSeekASRHours,
+		DeepSeekToolStandalone:      v.DeepSeekToolStandalone,
 
 		Usage: completion.TokenUsage{
 			InputTokens:              v.Usage.InputTokens,
@@ -238,11 +245,29 @@ func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Reco
 	if v.AudioUsage != nil {
 		out.AudioUsage = &completion.AudioUsage{Mode: v.AudioUsage.Mode, DurationOrUnits: v.AudioUsage.DurationOrUnits}
 	}
+	// Forward raw 30m and 12h counters whenever upstream supplied a lifetime
+	// detail object so SettleCacheWrite can reconcile partial, missing-total,
+	// or overreported splits and record administrator anomaly diagnostics.
+	if details := v.Usage.CacheWriteDetails; details != nil {
+		out.Usage.CacheCreation30mTokens = new(details.Tokens30m)
+		out.Usage.CacheCreation12hTokens = new(details.Tokens12h)
+	}
 	// Replace the token set together when the source was native Messages usage;
 	// its cache-duration and Speed fields must accompany that representation into billing.
 	if v.NativeUsage != nil {
 		out.NativeUsage = true
 		out.Usage = completion.TokenUsage{InputTokens: v.NativeUsage.InputTokens, OutputTokens: v.NativeUsage.OutputTokens, CacheCreationInputTokens: v.NativeUsage.CacheCreationInputTokens, CacheReadInputTokens: v.NativeUsage.CacheReadInputTokens, CacheCreation5mTokens: v.NativeUsage.CacheCreation5mTokens, CacheCreation1hTokens: v.NativeUsage.CacheCreation1hTokens, ImageOutputTokens: v.NativeUsage.ImageOutputTokens, Speed: v.NativeUsage.Speed}
+	}
+	if !out.DeepSeekToolStandalone && a != nil && a.Platform == provider.PlatformDeepseek {
+		// Model-API server-side tool counts come from whichever usage representation
+		// owns this attempt so converted Messages results are not counted twice.
+		if v.NativeUsage != nil {
+			out.DeepSeekSearchCalls += v.NativeUsage.ServerToolUse.Search + v.NativeUsage.ServerToolUse.ImageSearch
+			out.DeepSeekFetchCalls += v.NativeUsage.ServerToolUse.Fetch
+		} else {
+			out.DeepSeekSearchCalls += v.Usage.ServerToolUse.Search + v.Usage.ServerToolUse.ImageSearch
+			out.DeepSeekFetchCalls += v.Usage.ServerToolUse.Fetch
+		}
 	}
 	return completion.SnapshotResult(out)
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/backup"
 	bp "github.com/TokenFlux/TokenRouter/internal/backup/provider"
 	pg "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
 // A small compressed dump stays in one remote object, while a tiny configured
@@ -658,6 +659,48 @@ func TestBackupService_LoadRecords_Corrupted(t *testing.T) {
 	require.Nil(t, records)
 }
 
+// TestBackupService_LoadRecords_MissingSentinel returns the persistent settings
+// not-found error from GetValue. The loader must treat that sentinel as an empty
+// uninitialized list rather than a storage read failure.
+func TestBackupService_LoadRecords_MissingSentinel(t *testing.T) {
+	repo := newMockSettingRepo()
+	repo.getValueErr = apperror.NotFound("SETTING_NOT_FOUND", "setting not found")
+	svc := newTestBackupService(t, repo, &mockDumper{}, newMockObjectStore())
+
+	records, err := backup.AccessLoadRecords(svc, context.Background())
+	require.NoError(t, err)
+	require.Nil(t, records)
+}
+
+// TestBackupService_SaveRecord_PreservesHistoryOnReadError injects a transient
+// settings read failure after two backup records have been persisted. Saving a
+// third record must fail without overwriting the stored two-record history.
+func TestBackupService_SaveRecord_PreservesHistoryOnReadError(t *testing.T) {
+	repo := newMockSettingRepo()
+	svc := newTestBackupService(t, repo, &mockDumper{}, newMockObjectStore())
+
+	require.NoError(t, backup.AccessSaveRecord(svc, context.Background(), &backup.BackupRecord{ID: "b1", Status: "completed"}))
+	require.NoError(t, backup.AccessSaveRecord(svc, context.Background(), &backup.BackupRecord{ID: "b2", Status: "completed"}))
+
+	readErr := errors.New("transient database read timeout")
+	repo.mu.Lock()
+	repo.getValueErr = readErr
+	repo.mu.Unlock()
+
+	err := backup.AccessSaveRecord(svc, context.Background(), &backup.BackupRecord{ID: "b3", Status: "running"})
+	require.ErrorIs(t, err, readErr)
+
+	repo.mu.Lock()
+	repo.getValueErr = nil
+	repo.mu.Unlock()
+
+	records, err := backup.AccessLoadRecords(svc, context.Background())
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	require.Equal(t, "b1", records[0].ID)
+	require.Equal(t, "b2", records[1].ID)
+}
+
 // TestBackupService_CreateBackup_Streaming creates a small remote archive using
 // default upload settings. It checks completed status, positive compressed size,
 // a retained legacy key, and exactly one object in the fixture store.
@@ -929,10 +972,12 @@ func TestBackupService_ContentConfigDefaultsExcludeLargeHistory(t *testing.T) {
 	require.Contains(t, cfg.ExcludedTableData, "public.usage_user_activity")
 	require.Contains(t, cfg.ExcludedTableData, "public.usage_analytics_hourly")
 	require.Contains(t, cfg.ExcludedTableData, "public.usage_analytics_daily")
+	require.Contains(t, cfg.ExcludedTableData, "public.usage_group_model_metrics_hourly")
 	require.Contains(t, cfg.ExcludedTableData, "public.usage_analytics_aggregation_state")
 	require.Contains(t, cfg.ExcludedTableData, "public.pending_auth_sessions")
 	require.Contains(t, cfg.ExcludedTableData, "public.identity_adoption_decisions")
-	require.Len(t, cfg.ExcludedTableData, 37)
+	require.Contains(t, cfg.ExcludedTableData, "public.usage_export_tasks")
+	require.Len(t, cfg.ExcludedTableData, 39)
 	require.Contains(t, cfg.ExcludedTableData, "public.billing_system_usage_entries")
 	require.Contains(t, cfg.ExcludedTableData, "public.provider_balance_alert_states")
 	require.Contains(t, cfg.ExcludedTableData, "public.request_records")
@@ -942,6 +987,7 @@ func TestBackupService_ContentConfigDefaultsExcludeLargeHistory(t *testing.T) {
 	require.Contains(t, dumper.opts.ExcludeTableData, "public.ops_error_logs")
 	require.Contains(t, dumper.opts.ExcludeTableData, "public.usage_billing_dedup")
 	require.Contains(t, dumper.opts.ExcludeTableData, "public.identity_adoption_decisions")
+	require.Contains(t, dumper.opts.ExcludeTableData, "public.usage_export_tasks")
 }
 
 // TestBackupService_ContentConfigCanIncludeSelectedData enables usage and audit
@@ -963,6 +1009,7 @@ func TestBackupService_ContentConfigCanIncludeSelectedData(t *testing.T) {
 	require.NotContains(t, cfg.ExcludedTableData, "public.usage_user_activity")
 	require.NotContains(t, cfg.ExcludedTableData, "public.usage_analytics_hourly")
 	require.NotContains(t, cfg.ExcludedTableData, "public.usage_analytics_daily")
+	require.NotContains(t, cfg.ExcludedTableData, "public.usage_group_model_metrics_hourly")
 	require.NotContains(t, cfg.ExcludedTableData, "public.usage_analytics_aggregation_state")
 	require.NotContains(t, cfg.ExcludedTableData, "public.payment_audit_logs")
 	require.Contains(t, cfg.ExcludedTableData, "public.ops_error_logs")

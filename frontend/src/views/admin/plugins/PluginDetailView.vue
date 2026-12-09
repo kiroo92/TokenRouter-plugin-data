@@ -361,11 +361,23 @@ function uploaded(result: PluginChange): void {
         ><Icon name="chevronLeft" size="sm" />{{ t('admin.plugins.title') }}</RouterLink
       >
 
-      <div v-if="!ready" class="flex items-start gap-4" aria-busy="true">
-        <Skeleton width="64px" height="64px" />
-        <div class="flex-1 space-y-3 pt-1">
-          <Skeleton width="220px" height="28px" />
-          <Skeleton width="360px" height="14px" />
+      <div
+        v-if="!ready"
+        class="flex min-w-0 items-start gap-4"
+        role="status"
+        :aria-label="t('common.loading')"
+        aria-busy="true"
+        data-loading-skeleton
+      >
+        <Skeleton :width="64" :height="64" class="shrink-0 rounded-control" />
+        <div class="min-w-0 flex-1 space-y-2 pt-0.5">
+          <Skeleton :width="220" :height="26" class="max-w-full" />
+          <div class="flex flex-wrap gap-2">
+            <Skeleton :width="88" :height="14" />
+            <Skeleton :width="64" :height="14" />
+            <Skeleton :width="42" :height="14" />
+          </div>
+          <Skeleton :width="360" :height="14" class="max-w-full" />
         </div>
       </div>
 
@@ -494,7 +506,7 @@ function uploaded(result: PluginChange): void {
               <button
                 v-if="hasBackend(installation.manifest)"
                 type="button"
-                class="font-medium underline underline-offset-2"
+                class="font-medium underline-offset-2 hover:underline focus-visible:underline"
                 @click="selectTab('logs')"
                 >{{ t('admin.plugins.detail.viewLogs') }}</button
               >
@@ -507,7 +519,7 @@ function uploaded(result: PluginChange): void {
               }}</span>
               <button
                 type="button"
-                class="font-medium underline underline-offset-2"
+                class="font-medium underline-offset-2 hover:underline focus-visible:underline"
                 @click="selectTab('versions')"
                 >{{ t('admin.plugins.directory.reviewUpdate') }}</button
               >
@@ -554,7 +566,7 @@ function uploaded(result: PluginChange): void {
             class="shrink-0 border-b-2 px-4 py-3 text-sm font-medium"
             :class="
               tab === item.key
-                ? 'border-primary-500 text-primary-700 dark:text-primary-300'
+                ? 'border-primary-500 text-primary-700 dark:text-primary-400'
                 : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'
             "
             :aria-selected="tab === item.key"

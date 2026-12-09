@@ -70,6 +70,35 @@ describe('DataTable', () => {
     wrapper.unmount()
   })
 
+  // A pending mobile table shares field headings with its loaded cards. Values
+  // and interactive selection only appear once the parent supplies the result.
+  it('keeps the mobile card labels visible while row values load', async () => {
+    stubMobileMatchMedia()
+    const wrapper = mount(DataTable, {
+      props: {
+        columns: [
+          { key: 'name', label: 'Name' },
+          { key: 'status', label: 'Status' },
+        ],
+        data: [],
+        loading: true,
+        selectable: true,
+      },
+    })
+
+    const placeholder = wrapper.get('[data-loading-skeleton]')
+    expect(placeholder.text()).toBe('NameStatus')
+    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('empty.noData')
+
+    await wrapper.setProps({ data: [{ id: 1, name: 'Example', status: 'Ready' }], loading: false })
+
+    expect(wrapper.find('[data-loading-skeleton]').exists()).toBe(false)
+    expect(wrapper.get('[data-field="name"]').text()).toBe('NameExample')
+    expect(wrapper.get('[data-test="select-row"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   // A sortable column starts ascending and is clicked once. Both direction
   // arrows must remain visible while active color and accessible sort direction
   // switch to descending.
@@ -491,5 +520,40 @@ describe('DataTable', () => {
     await wrapper.get('[data-test="select-all-mobile"]').setValue(true)
 
     expect(wrapper.emitted('update:selectedKeys')?.at(-1)?.[0]).toEqual([99, 1, 2])
+  })
+
+  // A desktop table renders with one selected row and one unselected row. Header and body
+  // sections must share the primary surface class, while the selected row marks itself for
+  // sticky-column selected-surface styling.
+  it('applies unified primary and selected surface classes to desktop table rows', () => {
+    stubDesktopMatchMedia()
+    const wrapper = mount(DataTable, {
+      props: {
+        columns: [
+          { key: 'name', label: 'Name', sortable: true },
+          { key: 'actions', label: 'Actions' },
+        ],
+        data: [
+          { id: 1, name: 'Selected Row' },
+          { id: 2, name: 'Default Row' },
+        ],
+        rowKey: 'id',
+        selectable: true,
+        selectedKeys: [1],
+      },
+    })
+
+    expect(wrapper.get('thead').classes()).toContain('bg-surface')
+    expect(wrapper.get('tbody').classes()).toContain('bg-surface')
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows[0].classes()).toEqual(
+      expect.arrayContaining([
+        'hover:bg-surface-hover',
+        'table-row-selected',
+        'bg-surface-selected',
+      ]),
+    )
+    expect(rows[1].classes()).not.toContain('table-row-selected')
+    expect(rows[1].classes()).not.toContain('bg-surface-selected')
   })
 })

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue'
+import Skeleton from '@/components/common/Skeleton.vue'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -52,6 +54,11 @@ const selected = ref<AlertEvent | null>(null)
 const detailLoading = ref(false)
 const detailActionLoading = ref(false)
 const historyLoading = ref(false)
+const historyError = ref(false)
+
+// Detail and history counters invalidate responses after selection or range changes.
+let detailRequest = 0
+let historyRequest = 0
 const history = ref<AlertEvent[]>([])
 const historyRange = ref('7d')
 const historyRangeOptions = computed(() => [
@@ -256,8 +263,11 @@ function formatDimensionsSummary(event: AlertEvent): string {
   return parts.length ? parts.join(' ') : '-'
 }
 
-// closeDetail hides the event dialog and clears its selected row and history.
+// closeDetail hides the event dialog, clears its selection, and discards pending detail and history results.
 function closeDetail() {
+  // Closing invalidates both reads so reopening another event cannot show the closed event's data.
+  detailRequest += 1
+  historyRequest += 1
   showDetail.value = false
   selected.value = null
   history.value = []
@@ -267,24 +277,31 @@ function closeDetail() {
 // history. A detail failure keeps the supplied row visible and reports the
 // failure, then history loads for the current selection.
 async function openDetail(row: AlertEvent) {
+  // A new event owns both reads, so late responses cannot attach the previous
+  // event's details or history to the actions in this dialog.
+  const request = ++detailRequest
+  historyRequest += 1
   showDetail.value = true
   selected.value = row
   detailLoading.value = true
   historyLoading.value = true
+  historyError.value = false
 
   try {
     const detail = await opsAPI.getAlertEvent(row.id)
+    if (request !== detailRequest) return
     selected.value = detail
   } catch (err: any) {
+    if (request !== detailRequest) return
     // Keep the clicked row available when detail retrieval fails so the dialog
     // still identifies the event being investigated.
     console.error('[OpsAlertEventsCard] Failed to load alert detail', err)
     appStore.showError(err?.response?.data?.detail || t('admin.ops.alertEvents.detail.loadFailed'))
   } finally {
-    detailLoading.value = false
+    if (request === detailRequest) detailLoading.value = false
   }
 
-  await loadHistory()
+  if (request === detailRequest) await loadHistory()
 }
 
 // loadHistory fetches recent candidates for the selected event and narrows them
@@ -292,6 +309,10 @@ async function openDetail(row: AlertEvent) {
 // API query; missing selection or retrieval failure clears history.
 async function loadHistory() {
   const ev = selected.value
+  // Replacing the range captures a new owner before dispatch so an earlier
+  // history result cannot appear under the newly selected dates.
+  const request = ++historyRequest
+  historyError.value = false
   if (!ev) {
     history.value = []
     historyLoading.value = false
@@ -312,6 +333,7 @@ async function loadHistory() {
       status: '',
     })
 
+    if (request !== historyRequest) return
     // Best-effort: narrow to same rule_id + dimensions The candidate query is
     // broader than one rule, so keep matching rule, platform, and group
     // identities before showing event history.
@@ -327,10 +349,12 @@ async function loadHistory() {
   } catch (err: any) {
     // History failure clears this optional section while leaving the selected
     // alert detail available for inspection and later retry.
+    if (request !== historyRequest) return
     console.error('[OpsAlertEventsCard] Failed to load alert history', err)
     history.value = []
+    historyError.value = true
   } finally {
-    historyLoading.value = false
+    if (request === historyRequest) historyLoading.value = false
   }
 }
 
@@ -427,7 +451,7 @@ watch([timeRange, severity, status, emailSent], () => {
 // Reload the selected event history when its time window changes and the detail
 // dialog is currently visible.
 watch(historyRange, () => {
-  if (showDetail.value) loadHistory()
+  if (showDetail.value && !detailLoading.value) loadHistory()
 })
 
 // severityBadgeClass maps priority codes and descriptive severity aliases to
@@ -443,8 +467,8 @@ function severityBadgeClass(severity: string | undefined): string {
     return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
   if (s === 'p2' || s === 'info')
     return 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-  if (s === 'p3') return 'bg-gray-100 text-gray-700 dark:bg-dark-950 dark:text-gray-300'
-  return 'bg-gray-100 text-gray-700 dark:bg-dark-950 dark:text-gray-300'
+  if (s === 'p3') return 'bg-surface-subtle text-gray-700 dark:text-gray-300'
+  return 'bg-surface-subtle text-gray-700 dark:text-gray-300'
 }
 
 // statusBadgeClass selects a badge palette for firing or resolved events. Manual
@@ -459,8 +483,8 @@ function statusBadgeClass(status: string | undefined): string {
   if (s === 'resolved')
     return 'bg-green-50 text-green-700 ring-green-600/20 dark:bg-green-900/30 dark:text-green-300 dark:ring-green-500/30'
   if (s === 'manual_resolved')
-    return 'bg-slate-50 text-slate-700 ring-slate-600/20 dark:bg-slate-900/30 dark:text-slate-300 dark:ring-slate-500/30'
-  return 'bg-gray-50 text-gray-700 ring-gray-600/20 dark:bg-gray-900/30 dark:text-gray-300 dark:ring-gray-500/30'
+    return 'bg-surface-subtle text-gray-700 ring-gray-600/20 dark:text-dark-300 dark:ring-dark-500/30'
+  return 'bg-surface-subtle text-gray-700 ring-gray-600/20 dark:text-dark-300 dark:ring-dark-500/30'
 }
 
 // formatStatusLabel translates known event states and uppercases unknown state
@@ -483,9 +507,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
 </script>
 
 <template>
-  <div
-    class="rounded-surface bg-white p-6 shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700"
-  >
+  <div class="rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700">
     <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
       <div>
         <h3 class="text-sm font-bold text-gray-900 dark:text-white">{{
@@ -522,7 +544,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           @change="emailSent = String($event || '')"
         />
         <button
-          class="flex items-center gap-1.5 rounded-control bg-gray-100 px-3 py-1.5 text-xs font-bold text-gray-700 transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-dark-950 dark:text-gray-300 dark:hover:bg-dark-800"
+          class="flex items-center gap-1.5 rounded-control border border-gray-200 bg-surface px-3 py-1.5 text-xs font-bold text-gray-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600 dark:text-gray-300"
           :disabled="loading"
           @click="loadFirstPage"
         >
@@ -540,9 +562,9 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
 
     <div
       v-if="!loading && empty"
-      class="rounded-surface border border-dashed border-gray-200 p-8 text-center text-sm text-gray-500 dark:border-dark-700 dark:text-gray-400"
+      class="rounded-surface border border-dashed border-gray-200 dark:border-dark-700"
     >
-      {{ t('admin.ops.alertEvents.empty') }}
+      <EmptyState compact :title="t('admin.ops.alertEvents.empty')" />
     </div>
 
     <div v-else class="overflow-hidden rounded-surface border border-gray-200 dark:border-dark-700">
@@ -559,7 +581,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
             data-icon-trigger
             v-for="row in events"
             :key="row.id"
-            class="cursor-pointer space-y-2 p-4 hover:bg-gray-50 dark:hover:bg-dark-700/50"
+            class="cursor-pointer space-y-2 p-4 hover:bg-surface-hover"
             @click="openDetail(row)"
           >
             <div class="flex flex-wrap items-center gap-2">
@@ -622,7 +644,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           :aria-busy="loading || loadingMore"
           class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
         >
-          <thead class="sticky top-0 z-10 bg-gray-50 dark:bg-dark-950">
+          <thead class="sticky top-0 z-10 bg-surface">
             <tr>
               <th
                 class="px-4 py-3 text-left text-xs font-bold tracking-wider text-gray-500 dark:text-gray-400"
@@ -667,15 +689,12 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
             </tr>
           </thead>
           <TableSkeletonBody v-if="loading" :columns="8" />
-          <tbody
-            v-else
-            class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-900"
-          >
+          <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
             <tr
               data-icon-trigger
               v-for="row in events"
               :key="row.id"
-              class="cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/50"
+              class="cursor-pointer hover:bg-surface-hover"
               @click="openDetail(row)"
               :title="row.title || ''"
             >
@@ -767,17 +786,45 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
     >
       <div
         v-if="detailLoading"
-        class="flex items-center justify-center py-10 text-sm text-gray-500 dark:text-gray-400"
+        class="space-y-5"
+        role="status"
+        :aria-label="t('common.loading')"
+        aria-busy="true"
+        data-loading-skeleton
       >
-        {{ t('admin.ops.alertEvents.detail.loading') }}
+        <div
+          class="flex flex-col gap-2 rounded-surface bg-surface-subtle p-4 sm:flex-row sm:justify-between"
+          aria-hidden="true"
+        >
+          <div class="min-w-0 space-y-2">
+            <div class="flex gap-2">
+              <Skeleton :width="48" :height="22" class="rounded-full" />
+              <Skeleton :width="64" :height="22" class="rounded-full" />
+            </div>
+            <Skeleton :width="172" :height="16" class="max-w-full" />
+            <Skeleton :width="194" :height="12" class="max-w-full" />
+          </div>
+          <div class="flex gap-2">
+            <Skeleton :width="146" :height="36" class="rounded-control" />
+            <Skeleton :width="96" :height="36" class="rounded-control" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2" aria-hidden="true">
+          <div
+            v-for="item in 4"
+            :key="item"
+            class="space-y-2 rounded-surface bg-surface-subtle p-4"
+          >
+            <Skeleton :width="72" :height="12" />
+            <Skeleton :width="122" :height="16" class="max-w-full" />
+          </div>
+        </div>
       </div>
 
-      <div v-else-if="!selected" class="py-10 text-center text-sm text-gray-500 dark:text-gray-400">
-        {{ t('admin.ops.alertEvents.detail.empty') }}
-      </div>
+      <EmptyState v-else-if="!selected" compact :title="t('admin.ops.alertEvents.detail.empty')" />
 
       <div v-else class="space-y-5">
-        <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+        <div class="rounded-surface bg-surface-subtle p-4">
           <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <div class="flex flex-wrap items-center gap-2">
@@ -807,7 +854,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
 
             <div class="flex flex-wrap gap-2">
               <div
-                class="flex items-center gap-2 rounded-control bg-white px-2 py-1 ring-1 ring-gray-200 dark:bg-dark-900 dark:ring-dark-700"
+                class="flex items-center gap-2 rounded-control bg-surface px-2 py-1 ring-1 ring-gray-200 dark:ring-dark-700"
               >
                 <span class="text-xs font-bold text-gray-600 dark:text-gray-300">{{
                   t('admin.ops.alertEvents.detail.silence')
@@ -843,7 +890,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
         </div>
 
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+          <div class="rounded-surface bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{
               t('admin.ops.alertEvents.detail.firedAt')
             }}</div>
@@ -851,7 +898,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               formatDateTime(selected.fired_at || selected.created_at)
             }}</div>
           </div>
-          <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+          <div class="rounded-surface bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{
               t('admin.ops.alertEvents.detail.resolvedAt')
             }}</div>
@@ -859,7 +906,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               selected.resolved_at ? formatDateTime(selected.resolved_at) : '-'
             }}</div>
           </div>
-          <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+          <div class="rounded-surface bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{
               t('admin.ops.alertEvents.detail.ruleId')
             }}</div>
@@ -868,14 +915,14 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
                 >#{{ selected.rule_id }}</div
               >
               <a
-                class="inline-flex items-center gap-1 rounded-compact bg-white px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-gray-200 hover:bg-gray-50 dark:bg-dark-900 dark:text-gray-200 dark:ring-dark-700 dark:hover:bg-dark-700"
+                class="inline-flex items-center gap-1 rounded-compact bg-surface px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-gray-200 hover:bg-surface-hover dark:text-gray-200 dark:ring-dark-700"
                 :href="`/admin/ops?open_alert_rules=1&alert_rule_id=${selected.rule_id}`"
               >
                 <Icon name="externalLink" size="xs" />
                 {{ t('admin.ops.alertEvents.detail.viewRule') }}
               </a>
               <a
-                class="inline-flex items-center gap-1 rounded-compact bg-white px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-gray-200 hover:bg-gray-50 dark:bg-dark-900 dark:text-gray-200 dark:ring-dark-700 dark:hover:bg-dark-700"
+                class="inline-flex items-center gap-1 rounded-compact bg-surface px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-gray-200 hover:bg-surface-hover dark:text-gray-200 dark:ring-dark-700"
                 :href="`/admin/ops?platform=${encodeURIComponent(getDimensionString(selected, 'platform') || '')}&group_id=${selected.dimensions?.group_id || ''}&error_type=request&open_error_details=1`"
               >
                 <Icon name="externalLink" size="xs" />
@@ -883,7 +930,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               </a>
             </div>
           </div>
-          <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+          <div class="rounded-surface bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{
               t('admin.ops.alertEvents.detail.dimensions')
             }}</div>
@@ -901,9 +948,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           </div>
         </div>
 
-        <div
-          class="rounded-surface border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900"
-        >
+        <div class="rounded-surface border border-gray-200 bg-surface p-4 dark:border-dark-700">
           <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div class="text-sm font-bold text-gray-900 dark:text-white">{{
@@ -922,23 +967,28 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           </div>
 
           <div
-            v-if="historyLoading"
-            class="py-6 text-center text-xs text-gray-500 dark:text-gray-400"
+            v-if="historyError"
+            class="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
+            role="alert"
           >
-            {{ t('admin.ops.alertEvents.detail.historyLoading') }}
+            <p class="text-gray-600 dark:text-dark-300">{{
+              t('admin.ops.alertEvents.detail.historyFailed')
+            }}</p>
+            <button type="button" class="btn btn-secondary" @click="loadHistory">{{
+              t('common.retry')
+            }}</button>
           </div>
-          <div
-            v-else-if="history.length === 0"
-            class="py-6 text-center text-xs text-gray-500 dark:text-gray-400"
-          >
-            {{ t('admin.ops.alertEvents.detail.historyEmpty') }}
-          </div>
+          <EmptyState
+            v-else-if="!historyLoading && history.length === 0"
+            compact
+            :title="t('admin.ops.alertEvents.detail.historyEmpty')"
+          />
           <div
             v-else
             class="overflow-hidden rounded-control border border-gray-100 dark:border-dark-700"
           >
             <table class="min-w-full divide-y divide-gray-100 dark:divide-dark-700">
-              <thead class="bg-gray-50 dark:bg-dark-950">
+              <thead class="bg-surface">
                 <tr>
                   <th
                     class="px-3 py-2 text-left text-xs font-bold tracking-wider text-gray-500 dark:text-gray-400"
@@ -954,12 +1004,14 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
                   >
                 </tr>
               </thead>
-              <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
-                <tr
-                  v-for="it in history"
-                  :key="it.id"
-                  class="hover:bg-gray-50 dark:hover:bg-dark-700/50"
-                >
+              <TableSkeletonBody
+                v-if="historyLoading"
+                :columns="3"
+                :rows="4"
+                cell-class="px-3 py-2"
+              />
+              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-700">
+                <tr v-for="it in history" :key="it.id" class="hover:bg-surface-hover">
                   <td class="px-3 py-2 text-xs text-gray-600 dark:text-gray-300">{{
                     formatDateTime(it.fired_at || it.created_at)
                   }}</td>

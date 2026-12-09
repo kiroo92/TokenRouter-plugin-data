@@ -38,16 +38,42 @@
         aria-busy="true"
         data-loading-skeleton
       >
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4" aria-hidden="true">
-          <div v-for="card in 4" :key="card" class="card min-w-0 space-y-3 p-4">
-            <Skeleton width="55%" :height="12" />
-            <Skeleton width="75%" :height="28" />
-            <Skeleton width="65%" :height="12" />
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4" aria-hidden="true">
+          <div
+            v-for="card in 4"
+            :key="card"
+            class="flex min-w-0 items-center gap-3 rounded-control border border-gray-100 bg-surface px-4 py-3 shadow-sm dark:border-dark-700"
+          >
+            <Skeleton :width="36" :height="36" class="shrink-0 rounded-control" />
+            <div class="min-w-0 flex-1 space-y-2">
+              <Skeleton :width="96" :height="12" class="max-w-full" />
+              <Skeleton :width="72" :height="20" class="max-w-full" />
+            </div>
           </div>
         </div>
-        <div class="grid gap-4 xl:grid-cols-2">
-          <ContentSkeleton variant="form" :rows="4" class="card p-6" />
-          <ContentSkeleton variant="list" :rows="5" class="card p-6" />
+        <div class="card overflow-hidden" aria-hidden="true">
+          <div class="space-y-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+            <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+              <div class="min-w-0 flex-1 space-y-2">
+                <Skeleton :width="144" :height="20" />
+                <Skeleton :width="320" :height="14" class="max-w-full" />
+              </div>
+              <Skeleton :width="88" :height="36" class="shrink-0" />
+            </div>
+            <div class="flex gap-2">
+              <Skeleton v-for="tab in 3" :key="tab" :width="86" :height="32" />
+            </div>
+            <Skeleton :height="36" />
+          </div>
+          <div
+            v-for="row in 4"
+            :key="row"
+            class="flex justify-between gap-4 border-b border-gray-100 px-6 py-4 last:border-0 dark:border-dark-700"
+          >
+            <Skeleton width="28%" :height="14" />
+            <Skeleton width="18%" :height="14" />
+            <Skeleton width="25%" :height="14" />
+          </div>
         </div>
       </div>
 
@@ -56,7 +82,7 @@
           <div
             v-for="item in overviewItems"
             :key="item.key"
-            class="rounded-control border border-gray-100 bg-white px-4 py-3 shadow-sm dark:border-dark-700 dark:bg-dark-800"
+            class="rounded-control border border-gray-100 bg-surface px-4 py-3 shadow-sm dark:border-dark-700"
           >
             <div class="flex min-w-0 items-center gap-3">
               <div
@@ -79,7 +105,19 @@
                   </span>
                 </div>
                 <div class="mt-1 flex min-w-0 items-baseline gap-2">
+                  <Skeleton
+                    v-if="
+                      item.key === 'logs' &&
+                      activeRecordTab === 'cyber' &&
+                      logsLoading &&
+                      !cyberSummary
+                    "
+                    :width="48"
+                    :height="20"
+                    class="my-1"
+                  />
                   <p
+                    v-else
                     class="truncate text-xl font-semibold leading-7 text-gray-900 dark:text-white"
                     >{{ item.value }}</p
                   >
@@ -110,7 +148,7 @@
                 }}</p>
               </div>
               <span
-                class="inline-flex w-fit items-center rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                class="inline-flex w-fit items-center rounded-full bg-surface-subtle px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300"
               >
                 {{ modeLabel(status?.mode ?? configForm.mode) }}
               </span>
@@ -153,7 +191,7 @@
                 </p>
               </div>
               <span
-                class="inline-flex w-fit items-center rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                class="inline-flex w-fit items-center rounded-full bg-surface-subtle px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300"
               >
                 {{ preBlockAPIKeyLoadSummaryText }}
               </span>
@@ -168,7 +206,7 @@
                 <div
                   v-for="item in preBlockAPIKeyLoads"
                   :key="item.key_hash || item.index"
-                  class="rounded-control bg-gray-50 p-3 dark:bg-dark-700/50"
+                  class="rounded-control bg-surface-subtle p-3"
                 >
                   <div
                     class="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
@@ -233,7 +271,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-white dark:bg-dark-900">
+                  <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-strong">
                     <div
                       class="h-full rounded-full bg-sky-500"
                       :style="{ width: preBlockAPIKeyLoadWidth(item.total) }"
@@ -241,12 +279,7 @@
                   </div>
                 </div>
               </div>
-              <p
-                v-else
-                class="rounded-control bg-gray-50 p-4 text-sm text-gray-500 dark:bg-dark-700/50 dark:text-gray-400"
-              >
-                {{ t('admin.riskControl.preBlockAPIKeyLoadEmpty') }}
-              </p>
+              <EmptyState v-else compact :title="t('admin.riskControl.preBlockAPIKeyLoadEmpty')" />
             </div>
           </div>
         </div>
@@ -292,16 +325,16 @@
                     queueUsagePercent
                   }}</span>
                 </div>
-                <div class="mt-4 h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
+                <div class="mt-4 h-2 overflow-hidden rounded-full bg-surface-strong">
                   <div
-                    class="h-full rounded-full bg-primary-500 transition-[width,background-color] duration-layout"
+                    class="h-full rounded-full bg-gray-900 transition-[width,background-color] duration-layout dark:bg-dark-200"
                     :style="queueUsageStyle"
                   ></div>
                 </div>
               </div>
 
               <div class="grid grid-cols-2 gap-3">
-                <div class="rounded-control bg-gray-50 p-4 dark:bg-dark-700/50">
+                <div class="rounded-control bg-surface-subtle p-4">
                   <p class="text-xs text-gray-500 dark:text-gray-400">{{
                     t('admin.riskControl.activeWorkers')
                   }}</p>
@@ -317,7 +350,7 @@
                     status?.idle_workers ?? configForm.worker_count
                   }}</p>
                 </div>
-                <div class="rounded-control bg-gray-50 p-4 dark:bg-dark-700/50">
+                <div class="rounded-control bg-surface-subtle p-4">
                   <p class="text-xs text-gray-500 dark:text-gray-400">{{
                     t('admin.riskControl.processed')
                   }}</p>
@@ -325,7 +358,7 @@
                     formatNumber(status?.processed ?? 0)
                   }}</p>
                 </div>
-                <div class="rounded-control bg-gray-50 p-4 dark:bg-dark-700/50">
+                <div class="rounded-control bg-surface-subtle p-4">
                   <p class="text-xs text-gray-500 dark:text-gray-400">{{
                     t('admin.riskControl.droppedErrors')
                   }}</p>
@@ -353,7 +386,7 @@
                   </p>
                 </div>
                 <span
-                  class="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                  class="inline-flex items-center rounded-full bg-surface-subtle px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300"
                 >
                   {{ modeLabel(status?.mode ?? configForm.mode) }}
                 </span>
@@ -415,7 +448,7 @@
             </div>
 
             <div
-              class="flex flex-col gap-2 rounded-control border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30 sm:flex-row sm:items-center sm:justify-between"
+              class="flex flex-col gap-2 rounded-control border border-gray-100 bg-surface-subtle px-3 py-2 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
             >
               <div class="flex min-w-0 items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
                 <Icon name="filter" size="sm" class="flex-shrink-0 text-gray-400" />
@@ -428,13 +461,13 @@
                 <span
                   v-for="model in modelFilterPreviewModels"
                   :key="model"
-                  class="inline-flex max-w-[180px] items-center truncate rounded-compact bg-white px-2 py-1 font-mono text-xs text-gray-600 shadow-sm dark:bg-dark-800 dark:text-gray-300"
+                  class="inline-flex max-w-[180px] items-center truncate rounded-compact bg-surface px-2 py-1 font-mono text-xs text-gray-600 shadow-sm dark:text-gray-300"
                 >
                   {{ model }}
                 </span>
                 <span
                   v-if="hiddenModelFilterModelCount > 0"
-                  class="inline-flex rounded-compact bg-white px-2 py-1 text-xs text-gray-500 shadow-sm dark:bg-dark-800 dark:text-gray-400"
+                  class="inline-flex rounded-compact bg-surface px-2 py-1 text-xs text-gray-500 shadow-sm dark:text-gray-400"
                 >
                   +{{ hiddenModelFilterModelCount }}
                 </span>
@@ -494,51 +527,86 @@
             </div>
             <div v-if="activeRecordTab === 'cyber'" class="grid grid-cols-2 gap-3 md:grid-cols-4">
               <div
-                class="rounded-control border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30"
+                class="rounded-control border border-gray-100 bg-surface-subtle px-3 py-2 dark:border-dark-700"
               >
                 <p class="text-xs text-gray-500 dark:text-gray-400">{{
                   t('admin.riskControl.cyberEvents')
                 }}</p>
-                <p class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">{{
-                  formatNumber(cyberSummary?.events ?? 0)
-                }}</p>
+                <Skeleton
+                  v-if="logsLoading && !cyberSummary"
+                  :width="48"
+                  :height="20"
+                  class="my-1"
+                />
+                <p v-else class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                  {{ cyberSummary ? formatNumber(cyberSummary.events) : '—' }}
+                </p>
               </div>
               <div
-                class="rounded-control border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30"
+                class="rounded-control border border-gray-100 bg-surface-subtle px-3 py-2 dark:border-dark-700"
               >
                 <p class="text-xs text-gray-500 dark:text-gray-400">{{
                   t('admin.riskControl.cyberRequests')
                 }}</p>
-                <p class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">{{
-                  formatNumber(cyberSummary?.requests ?? 0)
-                }}</p>
+                <Skeleton
+                  v-if="logsLoading && !cyberSummary"
+                  :width="48"
+                  :height="20"
+                  class="my-1"
+                />
+                <p v-else class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                  {{ cyberSummary ? formatNumber(cyberSummary.requests) : '—' }}
+                </p>
               </div>
               <div
-                class="rounded-control border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30"
+                class="rounded-control border border-gray-100 bg-surface-subtle px-3 py-2 dark:border-dark-700"
               >
                 <p class="text-xs text-gray-500 dark:text-gray-400">{{
                   t('admin.riskControl.cyberUsers')
                 }}</p>
-                <p class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">{{
-                  formatNumber(cyberSummary?.users ?? 0)
-                }}</p>
+                <Skeleton
+                  v-if="logsLoading && !cyberSummary"
+                  :width="48"
+                  :height="20"
+                  class="my-1"
+                />
+                <p v-else class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                  {{ cyberSummary ? formatNumber(cyberSummary.users) : '—' }}
+                </p>
               </div>
               <div
-                class="rounded-control border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30"
+                class="rounded-control border border-gray-100 bg-surface-subtle px-3 py-2 dark:border-dark-700"
               >
                 <p class="text-xs text-gray-500 dark:text-gray-400">{{
                   t('admin.riskControl.cyberProviders')
                 }}</p>
-                <p class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">{{
-                  formatNumber(cyberSummary?.providers ?? 0)
-                }}</p>
+                <Skeleton
+                  v-if="logsLoading && !cyberSummary"
+                  :width="48"
+                  :height="20"
+                  class="my-1"
+                />
+                <p v-else class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                  {{ cyberSummary ? formatNumber(cyberSummary.providers) : '—' }}
+                </p>
               </div>
             </div>
           </div>
 
+          <div
+            v-if="recordsError"
+            class="flex flex-wrap items-center gap-3 px-6 py-3 text-sm"
+            role="alert"
+          >
+            <p class="flex-1 text-gray-600 dark:text-dark-300">{{ recordsError }}</p>
+            <button type="button" class="btn btn-secondary" @click="loadRecords">{{
+              t('common.retry')
+            }}</button>
+          </div>
+
           <div v-if="activeRecordTab === 'moderation'" class="overflow-x-auto">
             <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
-              <thead class="bg-gray-50 dark:bg-dark-800">
+              <thead class="bg-surface">
                 <tr>
                   <th
                     class="px-5 py-3 text-left text-xs font-medium tracking-wider text-gray-500 dark:text-gray-400"
@@ -582,29 +650,19 @@
                   >
                 </tr>
               </thead>
-              <tbody
-                class="divide-y divide-gray-100 bg-white dark:divide-dark-800 dark:bg-dark-800"
-              >
-                <tr v-if="logsLoading">
-                  <td
-                    colspan="10"
-                    class="px-5 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
-                    >{{ t('common.loading') }}</td
-                  >
-                </tr>
-                <tr v-else-if="logs.length === 0">
-                  <td
-                    colspan="10"
-                    class="px-5 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
-                    >{{ t('admin.riskControl.emptyLogs') }}</td
-                  >
+              <TableSkeletonBody
+                v-if="logsLoading && !logs.length"
+                :columns="10"
+                cell-class="px-5 py-3"
+              />
+              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
+                <tr v-if="logs.length === 0 && !recordsError">
+                  <td colspan="10">
+                    <EmptyState compact :title="t('admin.riskControl.emptyLogs')" />
+                  </td>
                 </tr>
                 <template v-else>
-                  <tr
-                    v-for="row in logs"
-                    :key="row.id"
-                    class="hover:bg-gray-50 dark:hover:bg-dark-700/60"
-                  >
+                  <tr v-for="row in logs" :key="row.id" class="hover:bg-surface-hover">
                     <td
                       class="whitespace-nowrap px-5 py-4 text-sm text-gray-700 dark:text-gray-300"
                       >{{ formatDateTime(row.created_at) }}</td
@@ -717,7 +775,7 @@
                       <button
                         type="button"
                         data-test="moderation-detail-button"
-                        class="group flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-gray-100 dark:hover:bg-dark-700"
+                        class="group flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-surface-hover"
                         :title="inputSummaryText(row)"
                         @click="openInputDetail(row)"
                       >
@@ -725,7 +783,7 @@
                         <Icon
                           name="eye"
                           size="xs"
-                          class="flex-shrink-0 text-gray-300 transition-colors group-hover:text-primary-500 dark:text-gray-500"
+                          class="flex-shrink-0 text-gray-300 transition-colors group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-white"
                         />
                       </button>
                     </td>
@@ -737,7 +795,7 @@
 
           <div v-else class="overflow-x-auto">
             <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
-              <thead class="bg-gray-50 dark:bg-dark-800">
+              <thead class="bg-surface">
                 <tr>
                   <th
                     class="px-5 py-3 text-left text-xs font-medium tracking-wider text-gray-500 dark:text-gray-400"
@@ -773,29 +831,19 @@
                   >
                 </tr>
               </thead>
-              <tbody
-                class="divide-y divide-gray-100 bg-white dark:divide-dark-800 dark:bg-dark-800"
-              >
-                <tr v-if="logsLoading">
-                  <td
-                    colspan="8"
-                    class="px-5 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
-                    >{{ t('common.loading') }}</td
-                  >
-                </tr>
-                <tr v-else-if="cyberWarnings.length === 0">
-                  <td
-                    colspan="8"
-                    class="px-5 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
-                    >{{ t('admin.riskControl.emptyCyberWarnings') }}</td
-                  >
+              <TableSkeletonBody
+                v-if="logsLoading && !cyberWarnings.length"
+                :columns="8"
+                cell-class="px-5 py-3"
+              />
+              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
+                <tr v-if="cyberWarnings.length === 0 && !recordsError">
+                  <td colspan="8">
+                    <EmptyState compact :title="t('admin.riskControl.emptyCyberWarnings')" />
+                  </td>
                 </tr>
                 <template v-else>
-                  <tr
-                    v-for="row in cyberWarnings"
-                    :key="row.id"
-                    class="hover:bg-gray-50 dark:hover:bg-dark-700/60"
-                  >
+                  <tr v-for="row in cyberWarnings" :key="row.id" class="hover:bg-surface-hover">
                     <td
                       class="whitespace-nowrap px-5 py-4 text-sm text-gray-700 dark:text-gray-300"
                       >{{ formatDateTime(row.created_at) }}</td
@@ -883,7 +931,7 @@
                       <button
                         type="button"
                         data-test="cyber-detail-button"
-                        class="group flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-gray-100 dark:hover:bg-dark-700"
+                        class="group flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-surface-hover"
                         :title="cyberSummaryText(row)"
                         @click="openCyberDetail(row)"
                       >
@@ -891,7 +939,7 @@
                         <Icon
                           name="eye"
                           size="xs"
-                          class="flex-shrink-0 text-gray-300 transition-colors group-hover:text-primary-500 dark:text-gray-500"
+                          class="flex-shrink-0 text-gray-300 transition-colors group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-white"
                         />
                       </button>
                     </td>
@@ -929,8 +977,8 @@
               class="inline-flex h-9 items-center whitespace-nowrap rounded-control px-3 py-1.5 text-sm font-medium transition-colors"
               :class="
                 activeSettingsTab === tab.id
-                  ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                  : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-dark-700 dark:hover:text-white'
+                  ? 'bg-surface-subtle text-gray-900 dark:bg-surface-strong dark:text-white'
+                  : 'text-gray-500 hover:bg-surface-hover hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
               "
               @click="activeSettingsTab = tab.id"
             >
@@ -1025,14 +1073,14 @@
             </div>
 
             <div
-              class="overflow-hidden rounded-surface border border-gray-100 bg-white shadow-sm dark:border-dark-700 dark:bg-dark-800"
+              class="overflow-hidden rounded-surface border border-gray-100 bg-surface shadow-sm dark:border-dark-700"
             >
               <div
-                class="flex flex-col gap-4 border-b border-gray-100 bg-gray-50 px-4 py-4 dark:border-dark-700 dark:bg-dark-800/60 lg:flex-row lg:items-center lg:justify-between"
+                class="flex flex-col gap-4 border-b border-gray-100 bg-surface-subtle px-4 py-4 dark:border-dark-700 lg:flex-row lg:items-center lg:justify-between"
               >
                 <div class="flex items-start gap-3">
                   <span
-                    class="mt-0.5 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control bg-primary-50 text-primary-600 dark:bg-primary-900/30 dark:text-primary-300"
+                    class="mt-0.5 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control border border-black/6 bg-surface text-gray-600 dark:border-dark-600 dark:text-dark-300"
                   >
                     <Icon name="key" size="md" />
                   </span>
@@ -1095,7 +1143,7 @@
               >
                 <div class="space-y-3">
                   <div
-                    class="flex flex-col gap-2 rounded-control border border-gray-100 bg-gray-50 p-2 dark:border-dark-700 dark:bg-dark-900/30 sm:flex-row sm:items-center sm:justify-between"
+                    class="flex flex-col gap-2 rounded-control border border-gray-100 bg-surface-subtle p-2 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div class="text-xs leading-5 text-gray-500 dark:text-gray-400">
                       <span class="font-medium text-gray-700 dark:text-gray-200">{{
@@ -1134,14 +1182,12 @@
                   <div
                     class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
                   >
-                    <span
-                      class="inline-flex rounded-compact bg-gray-100 px-2 py-1 dark:bg-dark-700"
-                    >
+                    <span class="inline-flex rounded-compact bg-surface-subtle px-2 py-1">
                       {{ t('admin.riskControl.inputApiKeyCount', { count: inputApiKeyCount }) }}
                     </span>
                     <span
                       v-if="configForm.api_key_configured"
-                      class="inline-flex rounded-compact bg-gray-100 px-2 py-1 dark:bg-dark-700"
+                      class="inline-flex rounded-compact bg-surface-subtle px-2 py-1"
                     >
                       {{
                         t('admin.riskControl.storedApiKeyCount', {
@@ -1174,7 +1220,7 @@
                   </div>
 
                   <div
-                    class="rounded-surface border border-gray-100 bg-gray-50 p-3 dark:border-dark-700 dark:bg-dark-900/30"
+                    class="rounded-surface border border-gray-100 bg-surface-subtle p-3 dark:border-dark-700"
                     @paste="handleModerationImagePaste"
                   >
                     <div class="mb-3 flex items-center justify-between gap-3">
@@ -1193,7 +1239,7 @@
                           moderationTestResult
                         "
                         type="button"
-                        class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-500 hover:bg-white hover:text-gray-900 dark:text-gray-400 dark:hover:bg-dark-800 dark:hover:text-white"
+                        class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-500 hover:bg-surface-strong hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
                         @click="clearModerationTestInput"
                       >
                         <Icon name="x" size="xs" />
@@ -1206,7 +1252,7 @@
                       :placeholder="t('admin.riskControl.auditTestPromptPlaceholder')"
                     ></textarea>
                     <div
-                      class="mt-3 rounded-surface border border-dashed border-gray-200 bg-white p-3 dark:border-dark-700 dark:bg-dark-800"
+                      class="mt-3 rounded-surface border border-dashed border-gray-200 bg-surface p-3 dark:border-dark-700"
                       @dragover.prevent
                       @drop.prevent="handleModerationImageDrop"
                     >
@@ -1245,7 +1291,7 @@
                         <div
                           v-for="(image, index) in moderationTestImages"
                           :key="image.slice(0, 64) + index"
-                          class="group relative aspect-square overflow-hidden rounded-control border border-gray-100 bg-gray-100 dark:border-dark-700 dark:bg-dark-700"
+                          class="group relative aspect-square overflow-hidden rounded-control border border-gray-100 bg-surface-subtle dark:border-dark-700"
                         >
                           <img :src="image" alt="" class="h-full w-full object-cover" />
                           <button
@@ -1262,7 +1308,7 @@
                 </div>
 
                 <div
-                  class="rounded-surface border border-gray-100 bg-gray-50 p-3 dark:border-dark-700 dark:bg-dark-900/30"
+                  class="rounded-surface border border-gray-100 bg-surface-subtle p-3 dark:border-dark-700"
                 >
                   <div class="mb-3 flex items-start justify-between gap-3">
                     <div class="min-w-0">
@@ -1274,7 +1320,7 @@
                       }}</p>
                     </div>
                     <span
-                      class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-white px-2 py-0.5 text-xs font-medium leading-5 text-gray-600 shadow-sm dark:bg-dark-800 dark:text-gray-300"
+                      class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-surface px-2 py-0.5 text-xs font-medium leading-5 text-gray-600 shadow-sm dark:text-gray-300"
                     >
                       {{ t('admin.riskControl.apiKeyRows', { count: apiKeyRows.length }) }}
                     </span>
@@ -1282,22 +1328,21 @@
 
                   <div
                     v-if="apiKeyRows.length === 0"
-                    class="flex min-h-32 flex-col items-center justify-center rounded-control border border-dashed border-gray-200 bg-white px-4 py-6 text-center dark:border-dark-700 dark:bg-dark-800"
+                    class="rounded-control border border-dashed border-gray-200 bg-surface dark:border-dark-700"
                   >
-                    <Icon name="infoCircle" size="lg" class="text-gray-300 dark:text-dark-500" />
-                    <p class="mt-2 text-sm font-medium text-gray-700 dark:text-gray-200">{{
-                      t('admin.riskControl.apiKeyHealthEmpty')
-                    }}</p>
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{
-                      t('admin.riskControl.apiKeyHealthEmptyHint')
-                    }}</p>
+                    <EmptyState
+                      compact
+                      icon-name="infoCircle"
+                      :title="t('admin.riskControl.apiKeyHealthEmpty')"
+                      :description="t('admin.riskControl.apiKeyHealthEmptyHint')"
+                    />
                   </div>
                   <div v-else class="space-y-2">
                     <div class="space-y-2" :class="apiKeyRowsExpanded ? 'overflow-visible' : ''">
                       <div
                         v-for="(row, index) in visibleApiKeyRows"
                         :key="apiKeyRowKey(row, index)"
-                        class="rounded-control border bg-white p-2.5 shadow-sm dark:bg-dark-800"
+                        class="rounded-control border bg-surface p-2.5 shadow-sm"
                         :class="
                           isStoredApiKeyPendingDelete(row)
                             ? 'border-amber-200 opacity-70 dark:border-amber-800/60'
@@ -1315,7 +1360,7 @@
                                 class="inline-flex rounded-compact px-1.5 py-0.5 text-xs font-medium"
                                 :class="
                                   row.configured
-                                    ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300'
+                                    ? 'border border-black/6 bg-surface-subtle text-gray-700 dark:border-dark-700 dark:text-dark-200'
                                     : 'bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300'
                                 "
                               >
@@ -1346,7 +1391,7 @@
                             <button
                               v-if="row.configured && !configForm.clear_api_key"
                               type="button"
-                              class="inline-flex h-7 w-7 items-center justify-center rounded-control text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-dark-700 dark:hover:text-gray-200"
+                              class="inline-flex h-7 w-7 items-center justify-center rounded-control text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-700 dark:hover:text-gray-200"
                               :title="
                                 isStoredApiKeyPendingDelete(row)
                                   ? t('admin.riskControl.undoDeleteApiKey')
@@ -1409,7 +1454,7 @@
 
                     <div
                       v-if="canToggleApiKeyRows"
-                      class="flex items-center justify-between gap-3 rounded-control border border-dashed border-gray-200 bg-white px-3 py-2 text-xs text-gray-500 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-400"
+                      class="flex items-center justify-between gap-3 rounded-control border border-dashed border-gray-200 bg-surface px-3 py-2 text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400"
                     >
                       <span class="min-w-0 truncate">
                         {{
@@ -1424,7 +1469,7 @@
                       </span>
                       <button
                         type="button"
-                        class="inline-flex shrink-0 items-center gap-1 rounded-compact px-2 py-1 font-medium text-primary-600 transition-colors hover:bg-primary-50 hover:text-primary-700 dark:text-primary-300 dark:hover:bg-primary-900/20"
+                        class="inline-flex shrink-0 items-center gap-1 rounded-compact px-2 py-1 font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-white"
                         @click="apiKeyRowsExpanded = !apiKeyRowsExpanded"
                       >
                         <Icon
@@ -1445,7 +1490,7 @@
 
                   <div
                     v-if="moderationTestResult"
-                    class="mt-4 rounded-surface border border-gray-100 bg-white p-3 dark:border-dark-700 dark:bg-dark-800"
+                    class="mt-4 rounded-surface border border-gray-100 bg-surface p-3 dark:border-dark-700"
                   >
                     <div class="flex items-start justify-between gap-3">
                       <div>
@@ -1485,7 +1530,7 @@
                           percent(moderationTestResult.composite_score)
                         }}</span>
                       </div>
-                      <div class="h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
+                      <div class="h-2 overflow-hidden rounded-full bg-surface-strong">
                         <div
                           class="h-full rounded-full"
                           :class="moderationTestResult.flagged ? 'bg-red-500' : 'bg-emerald-500'"
@@ -1503,12 +1548,10 @@
                             >{{ percent(score.score) }} / {{ percent(score.threshold) }}</span
                           >
                         </div>
-                        <div
-                          class="h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700"
-                        >
+                        <div class="h-1.5 overflow-hidden rounded-full bg-surface-strong">
                           <div
                             class="h-full rounded-full"
-                            :class="score.hit ? 'bg-red-500' : 'bg-primary-500'"
+                            :class="score.hit ? 'bg-red-500' : 'bg-gray-900 dark:bg-dark-200'"
                             :style="{ width: percentWidth(score.score) }"
                           ></div>
                         </div>
@@ -1570,8 +1613,8 @@
                   class="flex min-h-20 items-center justify-between rounded-control border p-4 text-left transition-colors"
                   :class="
                     isGroupSelected(group.id)
-                      ? 'border-primary-300 bg-primary-50 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                      : 'border-gray-100 hover:bg-gray-50 dark:border-dark-700 dark:hover:bg-dark-700/60'
+                      ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      : 'border-gray-100 hover:bg-surface-hover dark:border-dark-700'
                   "
                   @click="toggleGroup(group.id)"
                 >
@@ -1585,7 +1628,7 @@
                     class="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border"
                     :class="
                       isGroupSelected(group.id)
-                        ? 'border-primary-700 bg-primary-700 text-white dark:border-primary-600 dark:bg-primary-600'
+                        ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
                         : 'border-gray-300 text-transparent dark:border-dark-500'
                     "
                   >
@@ -1611,7 +1654,7 @@
                   }}</p>
                 </div>
                 <span
-                  class="inline-flex w-fit rounded-compact bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                  class="inline-flex w-fit rounded-compact bg-surface-subtle px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300"
                 >
                   {{ modelFilterSummary }}
                 </span>
@@ -1625,8 +1668,8 @@
                   class="rounded-control border p-3 text-left transition-colors"
                   :class="
                     configForm.model_filter_type === option.value
-                      ? 'border-primary-300 bg-primary-50 text-primary-900 shadow-sm dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                      : 'border-gray-100 hover:bg-gray-50 dark:border-dark-700 dark:hover:bg-dark-700/60'
+                      ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      : 'border-gray-100 hover:bg-surface-hover dark:border-dark-700'
                   "
                   @click="setModelFilterType(option.value)"
                 >
@@ -1636,7 +1679,7 @@
                       class="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border"
                       :class="
                         configForm.model_filter_type === option.value
-                          ? 'border-primary-700 bg-primary-700 text-white dark:border-primary-600 dark:bg-primary-600'
+                          ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
                           : 'border-gray-300 text-transparent dark:border-dark-500'
                       "
                     >
@@ -1787,7 +1830,7 @@
                 </div>
                 <Toggle v-model="configForm.pre_hash_check_enabled" />
               </div>
-              <div class="rounded-control bg-gray-50 p-3 dark:bg-dark-900/30">
+              <div class="rounded-control bg-surface-subtle p-3">
                 <div class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
                   <div>
                     <p class="text-sm font-medium text-gray-900 dark:text-white">
@@ -1985,7 +2028,7 @@
               <div
                 v-for="row in riskThresholdRows"
                 :key="row.category"
-                class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-900/30"
+                class="rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700"
               >
                 <div class="flex items-start justify-between gap-3">
                   <div class="min-w-0">
@@ -2004,7 +2047,7 @@
                     </p>
                   </div>
                   <span
-                    class="inline-flex shrink-0 rounded-compact bg-white px-2 py-1 font-mono text-xs font-medium text-gray-600 shadow-sm dark:bg-dark-800 dark:text-gray-300"
+                    class="inline-flex shrink-0 rounded-compact bg-surface px-2 py-1 font-mono text-xs font-medium text-gray-600 shadow-sm dark:text-gray-300"
                   >
                     {{ formatThresholdPercent(row.value) }}
                   </span>
@@ -2060,8 +2103,8 @@
                   class="rounded-control border p-3 text-left transition-colors"
                   :class="
                     configForm.keyword_blocking_mode === option.value
-                      ? 'border-primary-300 bg-primary-50 text-primary-900 shadow-sm dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                      : 'border-gray-100 hover:bg-gray-50 dark:border-dark-700 dark:hover:bg-dark-700/60'
+                      ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      : 'border-gray-100 hover:bg-surface-hover dark:border-dark-700'
                   "
                   @click="configForm.keyword_blocking_mode = option.value"
                 >
@@ -2071,7 +2114,7 @@
                       class="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border"
                       :class="
                         configForm.keyword_blocking_mode === option.value
-                          ? 'border-primary-700 bg-primary-700 text-white dark:border-primary-600 dark:bg-primary-600'
+                          ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
                           : 'border-gray-300 text-transparent dark:border-dark-500'
                       "
                     >
@@ -2089,7 +2132,7 @@
               <div class="mb-2 flex items-center justify-between">
                 <label class="input-label mb-0">{{ t('admin.riskControl.blockedKeywords') }}</label>
                 <span
-                  class="inline-flex rounded-compact bg-gray-100 px-2 py-1 text-xs text-gray-500 dark:bg-dark-700 dark:text-gray-300"
+                  class="inline-flex rounded-compact bg-surface-subtle px-2 py-1 text-xs text-gray-500 dark:text-gray-300"
                 >
                   {{ t('admin.riskControl.blockedKeywordCount', { count: blockedKeywordCount }) }}
                 </span>
@@ -2168,375 +2211,19 @@
         </template>
       </BaseDialog>
 
-      <BaseDialog
-        :show="inputDetailRow !== null"
-        :title="t('admin.riskControl.inputDetailTitle')"
-        width="wide"
+      <RiskControlInputDetailModal
+        :row="inputDetailRow"
+        :loading="inputDetailLoading"
+        :media-object-u-r-ls="mediaObjectURLs"
         @close="closeInputDetail"
-      >
-        <div v-if="inputDetailRow" class="space-y-5">
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div
-              class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
-            >
-              <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
-                t('admin.riskControl.table.time')
-              }}</p>
-              <p class="mt-1 truncate text-sm font-semibold text-gray-900 dark:text-white">{{
-                formatDateTime(inputDetailRow.created_at)
-              }}</p>
-            </div>
-            <div
-              class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
-            >
-              <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
-                t('admin.riskControl.table.user')
-              }}</p>
-              <p class="mt-1 truncate text-sm font-semibold text-gray-900 dark:text-white">{{
-                inputDetailRow.user_email || '-'
-              }}</p>
-              <p
-                v-if="inputDetailRow.team_id"
-                class="mt-1 text-xs text-gray-500 dark:text-gray-400"
-                data-test="moderation-detail-team-attribution"
-              >
-                {{
-                  t('admin.riskControl.teamAttribution', {
-                    teamId: inputDetailRow.team_id,
-                    billingUserId: inputDetailRow.billing_user_id ?? '-',
-                  })
-                }}
-              </p>
-            </div>
-            <div
-              class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
-            >
-              <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
-                t('admin.riskControl.table.result')
-              }}</p>
-              <span
-                class="mt-1 inline-flex rounded-compact px-2 py-1 text-xs font-medium"
-                :class="resultBadgeClass(inputDetailRow)"
-              >
-                {{ resultLabel(inputDetailRow) }}
-              </span>
-            </div>
-            <div
-              class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
-            >
-              <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
-                t('admin.riskControl.table.highest')
-              }}</p>
-              <p class="mt-1 truncate text-sm font-semibold text-gray-900 dark:text-white">
-                {{ inputDetailRow.highest_category || '-' }} /
-                {{ percent(inputDetailRow.highest_score) }}
-              </p>
-            </div>
-            <div
-              v-if="inputDetailRow.matched_keyword"
-              class="rounded-control border border-red-100 bg-red-50 p-4 dark:border-red-900/60 dark:bg-red-900/20"
-            >
-              <p class="text-xs font-medium text-red-500 dark:text-red-300">{{
-                t('admin.riskControl.matchedKeyword')
-              }}</p>
-              <p
-                class="mt-1 truncate text-sm font-semibold text-red-700 dark:text-red-200"
-                :title="inputDetailRow.matched_keyword"
-                >{{ inputDetailRow.matched_keyword }}</p
-              >
-            </div>
-          </div>
+      />
 
-          <ContentSkeleton v-if="inputDetailLoading" variant="article" :rows="2" class="py-4" />
-
-          <div v-else class="space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p class="text-sm font-semibold text-gray-900 dark:text-white">{{
-                  t('admin.riskControl.inputDetailContent')
-                }}</p>
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  {{ inputDetailRow.endpoint || '-' }} · {{ inputDetailRow.provider || '-' }} /
-                  {{ inputDetailRow.model || '-' }}
-                </p>
-                <RequestIdLink
-                  v-if="inputDetailRow.request_id"
-                  :value="inputDetailRow.request_id"
-                  class="mt-1.5"
-                />
-              </div>
-              <span
-                v-if="inputDetailRow.group_name"
-                class="inline-flex rounded-compact bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 dark:bg-sky-900/20 dark:text-sky-300"
-              >
-                {{ inputDetailRow.group_name }}
-              </span>
-            </div>
-
-            <div
-              v-if="!inputDetailRow.content_complete"
-              class="border-l-4 border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200"
-            >
-              {{ t('admin.riskControl.historicalContentTruncated') }}
-            </div>
-            <div
-              v-if="inputDetailRow.audit_complete === false"
-              class="border-l-4 border-red-400 bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-900/20 dark:text-red-200"
-            >
-              {{
-                t('admin.riskControl.auditIncomplete', {
-                  count: inputDetailRow.failed_unit_count || 0,
-                })
-              }}
-            </div>
-
-            <div
-              v-if="inputDetailRow.input_items?.length"
-              class="divide-y divide-gray-200 border-y border-gray-200 dark:divide-dark-700 dark:border-dark-700"
-            >
-              <section v-for="item in inputDetailRow.input_items" :key="item.index" class="py-4">
-                <div
-                  class="mb-2 flex items-center gap-2 text-xs font-semibold uppercase text-gray-500 dark:text-gray-400"
-                >
-                  <span>{{ detailSourceLabel(item.source) }}</span>
-                  <span>·</span>
-                  <span>{{ detailTypeLabel(item.type) }}</span>
-                </div>
-                <pre
-                  class="max-h-panel overflow-auto whitespace-pre-wrap break-words bg-gray-950 p-4 text-sm leading-6 text-gray-100"
-                  >{{ detailItemContent(item) }}</pre>
-              </section>
-            </div>
-            <pre
-              v-else
-              class="max-h-panel overflow-auto whitespace-pre-wrap break-words bg-gray-950 p-4 text-sm leading-6 text-gray-100"
-              >{{ inputDetailText }}</pre>
-
-            <div v-if="inputDetailRow.media?.length" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <figure
-                v-for="media in inputDetailRow.media"
-                :key="media.id"
-                class="overflow-hidden border border-gray-200 dark:border-dark-700"
-              >
-                <img
-                  v-if="mediaObjectURLs[media.id]"
-                  :src="mediaObjectURLs[media.id]"
-                  :alt="t('admin.riskControl.reviewImage')"
-                  class="aspect-video w-full bg-gray-100 object-contain dark:bg-dark-900"
-                />
-                <div
-                  v-else
-                  class="flex aspect-video items-center justify-center bg-gray-100 px-4 text-center text-xs text-gray-500 dark:bg-dark-900 dark:text-gray-400"
-                >
-                  {{ media.snapshot_error || t('admin.riskControl.mediaUnavailable') }}
-                </div>
-                <figcaption
-                  class="border-t border-gray-200 px-3 py-2 text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400"
-                >
-                  {{ detailSourceLabel(media.source) }} · {{ formatByteSize(media.byte_size) }}
-                </figcaption>
-              </figure>
-            </div>
-
-            <div v-if="inputDetailRow.failed_units?.length" class="space-y-2">
-              <p class="text-sm font-semibold text-gray-900 dark:text-white">{{
-                t('admin.riskControl.failedUnits')
-              }}</p>
-              <div
-                v-for="unit in inputDetailRow.failed_units"
-                :key="`${unit.type}-${unit.index}`"
-                class="border-l-2 border-red-400 pl-3 text-sm text-gray-700 dark:text-gray-300"
-              >
-                {{ unit.type }}[{{ unit.index }}]: {{ unit.error }}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <template #footer>
-          <div class="flex justify-end">
-            <button type="button" class="btn btn-secondary" @click="closeInputDetail">{{
-              t('common.close')
-            }}</button>
-          </div>
-        </template>
-      </BaseDialog>
-
-      <BaseDialog
-        :show="cyberDetailRow !== null"
-        :title="t('admin.riskControl.cyberDetailTitle')"
-        width="wide"
+      <RiskControlCyberDetailModal
+        :row="cyberDetailRow"
+        :loading="cyberDetailLoading"
+        :media-object-u-r-ls="mediaObjectURLs"
         @close="closeCyberDetail"
-      >
-        <div v-if="cyberDetailRow" class="space-y-5">
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div
-              class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
-            >
-              <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
-                t('admin.riskControl.table.time')
-              }}</p>
-              <p class="mt-1 truncate text-sm font-semibold text-gray-900 dark:text-white">{{
-                formatDateTime(cyberDetailRow.created_at)
-              }}</p>
-            </div>
-            <div
-              class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
-            >
-              <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
-                t('admin.riskControl.table.user')
-              }}</p>
-              <p class="mt-1 truncate text-sm font-semibold text-gray-900 dark:text-white">{{
-                cyberDetailRow.user_email || '-'
-              }}</p>
-              <p
-                v-if="cyberDetailRow.team_id"
-                class="mt-1 text-xs text-gray-500 dark:text-gray-400"
-                data-test="cyber-detail-team-attribution"
-              >
-                {{
-                  t('admin.riskControl.teamAttribution', {
-                    teamId: cyberDetailRow.team_id,
-                    billingUserId: cyberDetailRow.billing_user_id ?? '-',
-                  })
-                }}
-              </p>
-            </div>
-            <div
-              class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
-            >
-              <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
-                t('admin.riskControl.cyberProvider')
-              }}</p>
-              <p class="mt-1 truncate text-sm font-semibold text-gray-900 dark:text-white">{{
-                cyberDetailRow.provider_name || '-'
-              }}</p>
-            </div>
-            <div
-              class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
-            >
-              <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
-                t('admin.riskControl.cyberStatus')
-              }}</p>
-              <p class="mt-1 truncate text-sm font-semibold text-gray-900 dark:text-white"
-                >HTTP {{ cyberDetailRow.upstream_status || '-' }}</p
-              >
-            </div>
-          </div>
-
-          <ContentSkeleton v-if="cyberDetailLoading" variant="article" :rows="2" class="py-4" />
-
-          <div v-else class="space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p class="text-sm font-semibold text-gray-900 dark:text-white">{{
-                  t('admin.riskControl.cyberPrompt')
-                }}</p>
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  {{ cyberDetailRow.endpoint || '-' }} · openai / {{ cyberDetailRow.model || '-' }}
-                </p>
-                <RequestIdLink
-                  v-if="cyberDetailRow.request_id"
-                  :value="cyberDetailRow.request_id"
-                  class="mt-1.5"
-                />
-              </div>
-              <span
-                v-if="cyberDetailRow.group_name"
-                class="inline-flex rounded-compact bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 dark:bg-sky-900/20 dark:text-sky-300"
-              >
-                {{ cyberDetailRow.group_name }}
-              </span>
-            </div>
-            <div
-              v-if="!cyberDetailRow.content_complete"
-              class="border-l-4 border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200"
-            >
-              {{ t('admin.riskControl.historicalContentTruncated') }}
-            </div>
-            <div
-              v-if="cyberDetailRow.input_items?.length"
-              class="divide-y divide-gray-200 border-y border-gray-200 dark:divide-dark-700 dark:border-dark-700"
-            >
-              <section v-for="item in cyberDetailRow.input_items" :key="item.index" class="py-4">
-                <div
-                  class="mb-2 flex items-center gap-2 text-xs font-semibold uppercase text-gray-500 dark:text-gray-400"
-                >
-                  <span>{{ detailSourceLabel(item.source) }}</span>
-                  <span>·</span>
-                  <span>{{ detailTypeLabel(item.type) }}</span>
-                </div>
-                <pre
-                  class="max-h-panel overflow-auto whitespace-pre-wrap break-words bg-gray-950 p-4 text-sm leading-6 text-gray-100"
-                  >{{ detailItemContent(item) }}</pre>
-              </section>
-            </div>
-            <pre
-              v-else
-              class="max-h-menu overflow-auto whitespace-pre-wrap break-words bg-gray-950 p-4 text-sm leading-6 text-gray-100"
-              >{{ cyberPromptText }}</pre>
-
-            <div v-if="cyberDetailRow.media?.length" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <figure
-                v-for="media in cyberDetailRow.media"
-                :key="media.id"
-                class="overflow-hidden border border-gray-200 dark:border-dark-700"
-              >
-                <img
-                  v-if="mediaObjectURLs[media.id]"
-                  :src="mediaObjectURLs[media.id]"
-                  :alt="t('admin.riskControl.reviewImage')"
-                  class="aspect-video w-full bg-gray-100 object-contain dark:bg-dark-900"
-                />
-                <div
-                  v-else
-                  class="flex aspect-video items-center justify-center bg-gray-100 px-4 text-center text-xs text-gray-500 dark:bg-dark-900 dark:text-gray-400"
-                >
-                  {{ media.snapshot_error || t('admin.riskControl.mediaUnavailable') }}
-                </div>
-                <figcaption
-                  class="border-t border-gray-200 px-3 py-2 text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400"
-                >
-                  {{ detailSourceLabel(media.source) }} · {{ formatByteSize(media.byte_size) }}
-                </figcaption>
-              </figure>
-            </div>
-          </div>
-
-          <div
-            v-if="!cyberDetailLoading"
-            class="border-t border-gray-200 pt-4 dark:border-dark-700"
-          >
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p class="text-sm font-semibold text-gray-900 dark:text-white">{{
-                  t('admin.riskControl.cyberWarning')
-                }}</p>
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                  {{ cyberDetailRow.endpoint || '-' }} · openai / {{ cyberDetailRow.model || '-' }}
-                </p>
-              </div>
-              <span
-                v-if="cyberDetailRow.group_name"
-                class="inline-flex rounded-compact bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 dark:bg-sky-900/20 dark:text-sky-300"
-              >
-                {{ cyberDetailRow.group_name }}
-              </span>
-            </div>
-            <pre
-              class="mt-4 max-h-panel overflow-auto whitespace-pre-wrap break-words rounded-control bg-gray-950 p-4 text-sm leading-6 text-gray-100 shadow-inner dark:bg-black/50"
-              >{{ cyberDetailText }}</pre>
-          </div>
-        </div>
-
-        <template #footer>
-          <div class="flex justify-end">
-            <button type="button" class="btn btn-secondary" @click="closeCyberDetail">{{
-              t('common.close')
-            }}</button>
-          </div>
-        </template>
-      </BaseDialog>
+      />
     </div>
   </AppLayout>
 </template>
@@ -2558,15 +2245,36 @@ import {
   parseBlockedKeywords,
 } from './risk-control/configDraft'
 import type { APIKeysWriteMode, APIKeyMetadataDraft } from './risk-control/configDraft'
+import RiskControlCyberDetailModal from './risk-control/RiskControlCyberDetailModal.vue'
+import RiskControlInputDetailModal from './risk-control/RiskControlInputDetailModal.vue'
+import {
+  apiKeyRowKey,
+  apiKeyStatusBadgeClass,
+  apiKeyStatusDotClass,
+  apiKeyStatusLabel as formatApiKeyStatusLabel,
+  apiKeyStatusMeta as formatApiKeyStatusMeta,
+  formatNumber,
+  formatRiskDateTime as formatDateTime,
+  latencyText,
+  normalizeDateTimeLocal,
+  percent,
+  percentWidth,
+  resultBadgeClass,
+  resultLabel as formatResultLabel,
+  violationCountText as formatViolationCountText,
+  workerDotClass,
+  workerSlotClass,
+  type WorkerSlotState,
+} from './risk-control/riskControlPresentation'
 import { useRiskControlDetails } from './risk-control/useRiskControlDetails'
-import RequestIdLink from '@/components/common/RequestIdLink.vue'
 import { vSegmented } from '@/directives/segmented'
+import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
-import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
@@ -2579,8 +2287,6 @@ import type {
   ContentModerationAPIKeyStatus,
   ContentModerationConfig,
   ContentModerationCyberWarning,
-  ContentModerationInputItem,
-  ContentModerationMedia,
   CyberSummary,
   ContentModerationLog,
   ContentModerationModelFilterType,
@@ -2594,7 +2300,6 @@ import type { Proxy } from '@/api/admin/proxies.types'
 import type { SelectOption } from '@/types/ui'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import { formatDateTime as formatDateTimeValue } from '@/utils/format'
 
 /**
  * RiskControlView.vue presents moderation configuration, audit records, and
@@ -2617,8 +2322,6 @@ type SettingsTab =
   'basic' | 'scope' | 'runtime' | 'response' | 'riskThresholds' | 'keywords' | 'retention'
 /** RecordTab identifies which audit record list currently owns the shared pagination controls. */
 type RecordTab = 'moderation' | 'cyber'
-/** WorkerSlotState describes whether a displayed runtime worker is active, idle, or disabled. */
-type WorkerSlotState = 'active' | 'idle' | 'disabled'
 /** OverviewIcon restricts summary card icons to the supported risk overview symbols. */
 type OverviewIcon = 'shield' | 'key' | 'users' | 'document'
 /** OverviewItem contains labels, values, and styling for one risk summary card. */
@@ -2673,6 +2376,10 @@ const appStore = useAppStore()
 const loading = ref(true)
 const saving = ref(false)
 const logsLoading = ref(false)
+const recordsError = ref('')
+
+// recordsRequest identifies the latest record query across the moderation and cyber tabs.
+let recordsRequest = 0
 const statusLoading = ref(false)
 const apiKeyTesting = ref(false)
 const hashActionLoading = ref(false)
@@ -2831,10 +2538,9 @@ const modelFilterOptions = computed<
 const keywordNoticeTones = {
   info: {
     icon: 'infoCircle' as const,
-    toneClass:
-      'border-primary-100 bg-primary-50/60 dark:border-primary-900/40 dark:bg-primary-900/10',
-    iconClass: 'mt-0.5 flex-shrink-0 text-primary-500 dark:text-primary-300',
-    titleClass: 'text-primary-700 dark:text-primary-200',
+    toneClass: 'border-black/8 bg-surface-subtle dark:border-dark-600',
+    iconClass: 'mt-0.5 flex-shrink-0 text-gray-600 dark:text-dark-300',
+    titleClass: 'text-gray-900 dark:text-white',
   },
   warning: {
     icon: 'exclamationTriangle' as const,
@@ -3070,7 +2776,7 @@ const overviewItems = computed<OverviewItem[]>(() => [
     icon: 'shield',
     iconClass: configForm.enabled
       ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-300'
-      : 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400',
+      : 'bg-surface-subtle text-gray-500 dark:text-gray-400',
     badge: runtimeBadgeText.value,
     badgeClass: runtimeBadgeClass.value,
   },
@@ -3097,18 +2803,21 @@ const overviewItems = computed<OverviewItem[]>(() => [
   {
     key: 'logs',
     label: t('admin.riskControl.overview.logs'),
-    value: formatNumber(
+    value:
       activeRecordTab.value === 'cyber'
-        ? (cyberSummary.value?.events ?? pagination.total)
-        : pagination.total,
-    ),
+        ? cyberSummary.value
+          ? formatNumber(cyberSummary.value.events)
+          : '—'
+        : formatNumber(pagination.total),
     meta:
       activeRecordTab.value === 'cyber'
-        ? t('admin.riskControl.cyberSummaryMeta', {
-            requests: formatNumber(cyberSummary.value?.requests ?? 0),
-            users: formatNumber(cyberSummary.value?.users ?? 0),
-            providers: formatNumber(cyberSummary.value?.providers ?? 0),
-          })
+        ? cyberSummary.value
+          ? t('admin.riskControl.cyberSummaryMeta', {
+              requests: formatNumber(cyberSummary.value.requests),
+              users: formatNumber(cyberSummary.value.users),
+              providers: formatNumber(cyberSummary.value.providers),
+            })
+          : ''
         : t('admin.riskControl.overview.currentFilter'),
     icon: 'document',
     iconClass: 'bg-amber-50 text-amber-600 dark:bg-amber-900/20 dark:text-amber-300',
@@ -3143,25 +2852,6 @@ const riskThresholdRows = computed<RiskThresholdRow[]>(() =>
   })),
 )
 
-// Detail summary text keeps moderation excerpts, upstream warnings, and submitted
-// cyber prompts in separate visible sections.
-const inputDetailText = computed(() => {
-  if (!inputDetailRow.value) return '-'
-  return inputDetailRow.value.input_excerpt || inputDetailRow.value.error || '-'
-})
-
-const cyberDetailText = computed(() => {
-  if (!cyberDetailRow.value) return '-'
-  return cyberDetailRow.value.warning_text || '-'
-})
-
-// Cyber prompts and upstream warning text are separate fields because the submitted
-// input and refusal explain different parts of the record.
-const cyberPromptText = computed(() => {
-  if (!cyberDetailRow.value) return '-'
-  return cyberDetailRow.value.prompt_excerpt || '-'
-})
-
 // Runtime cards derive bounded queue widths, mode visibility, worker counts, and
 // per-credential call load from current status.
 const queueUsagePercent = computed(
@@ -3192,7 +2882,7 @@ const preBlockMetricItems = computed(() => [
     label: t('admin.riskControl.preBlockChecked'),
     value: formatNumber(status.value?.pre_block_checked ?? 0),
     meta: t('admin.riskControl.preBlockCheckedHint'),
-    class: 'bg-gray-50 dark:bg-dark-700/50',
+    class: 'bg-surface-subtle',
     valueClass: 'text-gray-900 dark:text-white',
   },
   {
@@ -3284,7 +2974,7 @@ const runtimeBadgeText = computed(() => {
 
 const runtimeBadgeClass = computed(() => {
   if (!status.value?.risk_control_enabled || !configForm.enabled || configForm.mode === 'off') {
-    return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+    return 'bg-surface-subtle text-gray-600 dark:text-gray-300'
   }
   return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300'
 })
@@ -3458,79 +3148,67 @@ async function saveConfig() {
 }
 
 /**
- * loadLogs requests the current moderation page using its applicable filters.
- * Empty filter values are omitted, invalid dates are omitted, and successful
- * responses replace both the displayed rows and pagination metadata.
+ * loadRecords requests the selected tab's records and publishes their pagination.
+ * A later request takes ownership of the table, its error, and loading indicator,
+ * even when the two requests belong to different tabs. Cyber warnings and their
+ * summary publish together so the counters describe the same query as the rows.
+ * Failed reads do not publish a successful empty result.
  */
-async function loadLogs() {
+async function loadRecords() {
+  // Claim the shared table state before dispatching so a completion from
+  // another tab cannot clear the indicator or replace the selected page's totals.
+  const request = ++recordsRequest
+  const tab = activeRecordTab.value
   logsLoading.value = true
+  recordsError.value = ''
+  const params = {
+    page: pagination.page,
+    page_size: pagination.page_size,
+    request_id: filters.request_id || undefined,
+    search: filters.search || undefined,
+    from: normalizeDateTimeLocal(filters.from),
+    to: normalizeDateTimeLocal(filters.to),
+  }
   try {
-    const params = {
-      page: pagination.page,
-      page_size: pagination.page_size,
+    if (tab === 'cyber') {
+      const [result, summary] = await Promise.all([
+        adminAPI.riskControl.listCyberWarnings(params),
+        adminAPI.riskControl.getCyberSummary(params),
+      ])
+      if (request !== recordsRequest) return
+      cyberWarnings.value = result.items
+      cyberSummary.value = summary
+      Object.assign(pagination, {
+        total: result.total,
+        page: result.page,
+        page_size: result.page_size,
+        pages: result.pages,
+      })
+      return
+    }
+    const result = await adminAPI.riskControl.listLogs({
+      ...params,
       result: filters.result || undefined,
       group_id: filters.group_id || undefined,
       endpoint: filters.endpoint || undefined,
-      request_id: filters.request_id || undefined,
-      search: filters.search || undefined,
-      from: normalizeDateTimeLocal(filters.from),
-      to: normalizeDateTimeLocal(filters.to),
-    }
-    const result = await adminAPI.riskControl.listLogs(params)
+    })
+    if (request !== recordsRequest) return
     logs.value = result.items
-    pagination.total = result.total
-    pagination.page = result.page
-    pagination.page_size = result.page_size
-    pagination.pages = result.pages
+    Object.assign(pagination, {
+      total: result.total,
+      page: result.page,
+      page_size: result.page_size,
+      pages: result.pages,
+    })
   } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.logsFailed')))
+    if (request !== recordsRequest) return
+    recordsError.value = extractApiErrorMessage(
+      err,
+      t(tab === 'cyber' ? 'admin.riskControl.cyberFailed' : 'admin.riskControl.logsFailed'),
+    )
   } finally {
-    logsLoading.value = false
+    if (request === recordsRequest) logsLoading.value = false
   }
-}
-
-/**
- * loadCyberWarnings requests cyber rows and their aggregate summary together.
- * Both results must succeed before either is published, so a failed summary
- * request leaves the previous displayed rows and summary available.
- */
-async function loadCyberWarnings() {
-  logsLoading.value = true
-  try {
-    const params = {
-      page: pagination.page,
-      page_size: pagination.page_size,
-      request_id: filters.request_id || undefined,
-      search: filters.search || undefined,
-      from: normalizeDateTimeLocal(filters.from),
-      to: normalizeDateTimeLocal(filters.to),
-    }
-    const [result, summary] = await Promise.all([
-      adminAPI.riskControl.listCyberWarnings(params),
-      adminAPI.riskControl.getCyberSummary(params),
-    ])
-    cyberWarnings.value = result.items
-    cyberSummary.value = summary
-    pagination.total = result.total
-    pagination.page = result.page
-    pagination.page_size = result.page_size
-    pagination.pages = result.pages
-  } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.cyberFailed')))
-  } finally {
-    logsLoading.value = false
-  }
-}
-
-/**
- * loadRecords refreshes the currently selected moderation or cyber record tab.
- */
-async function loadRecords() {
-  if (activeRecordTab.value === 'cyber') {
-    await loadCyberWarnings()
-    return
-  }
-  await loadLogs()
 }
 
 /**
@@ -3563,44 +3241,6 @@ function inputSummaryText(row: ContentModerationLog): string {
  */
 function cyberSummaryText(row: ContentModerationCyberWarning): string {
   return row.prompt_excerpt || row.warning_text || '-'
-}
-
-/**
- * detailSourceLabel returns the localized user or tool audit source label.
- */
-function detailSourceLabel(
-  source: ContentModerationInputItem['source'] | ContentModerationMedia['source'],
-): string {
-  return source === 'tool' ? t('admin.riskControl.sourceTool') : t('admin.riskControl.sourceUser')
-}
-
-/**
- * detailTypeLabel returns the localized image or text input label.
- */
-function detailTypeLabel(type: ContentModerationInputItem['type']): string {
-  return type === 'image' ? t('admin.riskControl.typeImage') : t('admin.riskControl.typeText')
-}
-
-/**
- * detailItemContent selects the image reference or text for one input item.
- * An empty selected value displays a dash, allowing the detail list to retain the
- * item's source and type metadata.
- */
-function detailItemContent(item: ContentModerationInputItem): string {
-  return item.type === 'image' ? item.image_ref || '-' : item.text || '-'
-}
-
-/**
- * formatByteSize formats stored media size using bytes, kilobytes, or megabytes.
- * Nonpositive and nonfinite values display zero bytes, while larger units use one
- * decimal place with base-1024 conversion.
- */
-function formatByteSize(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '0 B'
-  // Media sizes use binary multiples for the displayed units.
-  if (value < 1024) return `${value} B`
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-  return `${(value / (1024 * 1024)).toFixed(1)} MB`
 }
 
 /**
@@ -3737,6 +3377,9 @@ function onPageSizeChange(pageSize: number) {
 function switchRecordTab(tab: RecordTab) {
   if (activeRecordTab.value === tab) return
   activeRecordTab.value = tab
+  // The outbound tab's pagination and summary cannot describe the incoming tab's first request.
+  pagination.total = 0
+  pagination.pages = 0
   pagination.page = 1
   void loadRecords()
 }
@@ -4032,169 +3675,21 @@ function modeDescription(mode: ModerationMode): string {
 }
 
 /**
- * resultLabel describes a moderation row using action precedence before flagged state.
- * Keyword, hash, and standard blocks remain distinguishable; errors precede ordinary
- * hits, and unflagged rows use the pass label.
+ * resultLabel delegates localized moderation action labels to riskControlPresentation.
  */
-function resultLabel(row: ContentModerationLog): string {
-  if (row.action === 'keyword_block') return t('admin.riskControl.action.keywordBlock')
-  if (row.action === 'hash_block') return t('admin.riskControl.action.hashBlock')
-  if (row.action === 'block') return t('admin.riskControl.action.block')
-  if (row.action === 'error' || row.error) return t('admin.riskControl.action.error')
-  if (row.flagged) return t('admin.riskControl.result.hit')
-  return t('admin.riskControl.result.pass')
-}
+const resultLabel = (row: ContentModerationLog): string => formatResultLabel(row, t)
 
 /**
- * resultBadgeClass selects colors for the moderation row's effective action.
- * Blocked actions share red styling, errors use amber, ordinary hits use pink,
- * and remaining rows use the green pass styling.
+ * apiKeyStatusLabel delegates localized API-key health status labels to riskControlPresentation.
  */
-function resultBadgeClass(row: ContentModerationLog): string {
-  if (row.action === 'keyword_block')
-    return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-  if (row.action === 'hash_block')
-    return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-  if (row.action === 'block') return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-  if (row.action === 'error' || row.error)
-    return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-  if (row.flagged) return 'bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-300'
-  return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-}
+const apiKeyStatusLabel = (statusValue: ContentModerationAPIKeyStatus['status']): string =>
+  formatApiKeyStatusLabel(statusValue, t)
 
 /**
- * workerSlotClass returns the card colors for one displayed worker state.
+ * apiKeyStatusMeta delegates API-key health detail formatting to riskControlPresentation.
  */
-function workerSlotClass(state: WorkerSlotState): string {
-  if (state === 'active') {
-    return 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900/60 dark:bg-sky-900/20 dark:text-sky-300'
-  }
-  if (state === 'idle') {
-    return 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-900/20 dark:text-emerald-300'
-  }
-  return 'border-gray-100 bg-white text-gray-400 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-500'
-}
-
-/**
- * workerDotClass returns the indicator color for one displayed worker state.
- */
-function workerDotClass(state: WorkerSlotState): string {
-  if (state === 'active') return 'bg-sky-500'
-  if (state === 'idle') return 'bg-emerald-500'
-  return 'bg-gray-300 dark:bg-dark-500'
-}
-
-/**
- * percent formats an audit score ratio as a one-decimal percentage label.
- * Nonfinite scores display a dash, while finite values remain unclamped so the
- * label reflects the value returned by the audit.
- */
-function percent(value: number): string {
-  if (!Number.isFinite(value)) return '-'
-  // Audit score ratios become one-decimal percentage labels.
-  return `${(value * 100).toFixed(1)}%`
-}
-
-/**
- * percentWidth formats an audit score ratio as a bounded bar width.
- * Nonfinite scores use zero width, and finite ratios are constrained to the
- * zero-to-one-hundred percentage range supported by the bar.
- */
-function percentWidth(value: number): string {
-  if (!Number.isFinite(value)) return '0%'
-  // Score ratios are clamped before becoming percentage bar widths.
-  return `${Math.min(100, Math.max(0, value * 100)).toFixed(1)}%`
-}
-
-/**
- * latencyText formats a measured moderation latency with its millisecond unit.
- * Null and undefined measurements display a dash, while zero remains a measured
- * value that can be shown as zero milliseconds.
- */
-function latencyText(value: number | null): string {
-  if (value === null || value === undefined) return '-'
-  return `${value} ms`
-}
-
-/**
- * apiKeyRowKey distinguishes saved and test rows using hash or row index.
- * When a row has no hash, its position supplies the suffix within that row kind
- * so the displayed collections can coexist.
- */
-function apiKeyRowKey(row: ContentModerationAPIKeyStatus, index: number): string {
-  return `${row.configured ? 'saved' : 'test'}-${row.key_hash || index}`
-}
-
-/**
- * apiKeyStatusLabel returns the localized label for a credential health status.
- * Unrecognized status values use the unknown label so the table can still render
- * a row with unexpected runtime data.
- */
-function apiKeyStatusLabel(statusValue: ContentModerationAPIKeyStatus['status']): string {
-  const labels: Record<ContentModerationAPIKeyStatus['status'], string> = {
-    ok: t('admin.riskControl.apiKeyStatusOk'),
-    error: t('admin.riskControl.apiKeyStatusError'),
-    frozen: t('admin.riskControl.apiKeyStatusFrozen'),
-    unknown: t('admin.riskControl.apiKeyStatusUnknown'),
-  }
-  return labels[statusValue] ?? labels.unknown
-}
-
-/**
- * apiKeyStatusBadgeClass returns badge colors for a credential health status.
- * Unrecognized statuses use the unknown styling, matching the label used when
- * runtime data does not contain one of the supported statuses.
- */
-function apiKeyStatusBadgeClass(statusValue: ContentModerationAPIKeyStatus['status']): string {
-  const classes: Record<ContentModerationAPIKeyStatus['status'], string> = {
-    ok: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300',
-    error: 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300',
-    frozen: 'bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300',
-    unknown: 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300',
-  }
-  return classes[statusValue] ?? classes.unknown
-}
-
-/**
- * apiKeyStatusDotClass returns the dot color for a credential health status.
- * Unrecognized statuses use the gray unknown color, matching the status badge's
- * handling of values outside the supported status set.
- */
-function apiKeyStatusDotClass(statusValue: ContentModerationAPIKeyStatus['status']): string {
-  const classes: Record<ContentModerationAPIKeyStatus['status'], string> = {
-    ok: 'bg-emerald-500',
-    error: 'bg-amber-500',
-    frozen: 'bg-red-500',
-    unknown: 'bg-gray-400',
-  }
-  return classes[statusValue] ?? classes.unknown
-}
-
-/**
- * apiKeyStatusMeta builds the credential health detail line for the settings table.
- * Positive latency and HTTP status appear when available; freeze expiry takes
- * precedence over last-check time, with untested text otherwise.
- */
-function apiKeyStatusMeta(row: ContentModerationAPIKeyStatus): string {
-  const parts: string[] = []
-  parts.push(t('admin.riskControl.apiKeyFailureCount', { count: row.failure_count || 0 }))
-  if (row.last_latency_ms > 0) {
-    parts.push(t('admin.riskControl.apiKeyLatency', { ms: row.last_latency_ms }))
-  }
-  if (row.last_http_status > 0) {
-    parts.push(t('admin.riskControl.apiKeyHTTPStatus', { status: row.last_http_status }))
-  }
-  if (row.frozen_until) {
-    parts.push(t('admin.riskControl.apiKeyFrozenUntil', { time: formatDateTime(row.frozen_until) }))
-  } else if (row.last_checked_at) {
-    parts.push(
-      t('admin.riskControl.apiKeyLastChecked', { time: formatDateTime(row.last_checked_at) }),
-    )
-  } else {
-    parts.push(t('admin.riskControl.apiKeyNotTested'))
-  }
-  return parts.join(' / ')
-}
+const apiKeyStatusMeta = (row: ContentModerationAPIKeyStatus): string =>
+  formatApiKeyStatusMeta(row, t)
 
 /**
  * resetAPIKeyMetadataDrafts replaces editable metadata from configured credential rows.
@@ -4231,8 +3726,6 @@ function ensureAPIKeyMetadataDraft(row: ContentModerationAPIKeyStatus): APIKeyMe
 
 /**
  * apiKeyDraftPriority returns the stored row's editable priority by credential hash.
- * Access initializes a missing draft from the row, while later reads retain
- * the administrator's unsaved priority edits.
  */
 function apiKeyDraftPriority(row: ContentModerationAPIKeyStatus): number {
   return ensureAPIKeyMetadataDraft(row).priority
@@ -4240,8 +3733,6 @@ function apiKeyDraftPriority(row: ContentModerationAPIKeyStatus): number {
 
 /**
  * apiKeyDraftNote returns the stored row's editable note by credential hash.
- * Access initializes a missing draft from the row, while later reads retain
- * the administrator's unsaved annotation text.
  */
 function apiKeyDraftNote(row: ContentModerationAPIKeyStatus): string {
   return ensureAPIKeyMetadataDraft(row).note
@@ -4249,8 +3740,6 @@ function apiKeyDraftNote(row: ContentModerationAPIKeyStatus): string {
 
 /**
  * setApiKeyDraftPriority normalizes the input value into the row's metadata draft.
- * The numeric conversion uses the shared priority defaults and limits, and the
- * resulting value remains unsaved until configuration submission.
  */
 function setApiKeyDraftPriority(row: ContentModerationAPIKeyStatus, event: Event) {
   ensureAPIKeyMetadataDraft(row).priority = normalizeAPIKeyPriority(
@@ -4260,11 +3749,8 @@ function setApiKeyDraftPriority(row: ContentModerationAPIKeyStatus, event: Event
 
 /**
  * setApiKeyDraftNote copies the note input into its credential metadata draft.
- * The draft is limited to two hundred characters immediately, and request
- * construction trims surrounding whitespace before saving the annotation.
  */
 function setApiKeyDraftNote(row: ContentModerationAPIKeyStatus, event: Event) {
-  // The metadata field stores at most two hundred characters.
   ensureAPIKeyMetadataDraft(row).note = (event.target as HTMLInputElement).value.slice(0, 200)
 }
 
@@ -4276,51 +3762,16 @@ function resetRiskThresholds() {
 }
 
 /**
- * formatThresholdPercent formats a bounded threshold percentage with one decimal
- * place. Nonfinite input becomes zero through the shared clamp, so the threshold
- * label remains valid while its editor value is incomplete.
+ * formatThresholdPercent formats a bounded threshold percentage with one decimal place.
  */
 function formatThresholdPercent(value: number): string {
   return `${clampPercent(value).toFixed(1)}%`
 }
 
 /**
- * violationCountText returns the localized count for a flagged moderation record.
- * An unflagged record displays a dash; flagged rows with an absent or zero count
- * use one as the displayed count.
+ * violationCountText delegates flagged violation count formatting to riskControlPresentation.
  */
-function violationCountText(row: ContentModerationLog): string {
-  if (!row.flagged) return '-'
-  return t('admin.riskControl.violationCount', { count: row.violation_count || 1 })
-}
-
-/**
- * normalizeDateTimeLocal converts a browser date input into an ISO timestamp.
- * Empty or invalid values return undefined so list requests omit those filters;
- * valid values use the Date parser's local-time interpretation.
- */
-function normalizeDateTimeLocal(value: string): string | undefined {
-  if (!value) return undefined
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return undefined
-  return date.toISOString()
-}
-
-/**
- * formatDateTime formats stored timestamps with the shared date presentation helper.
- * An empty formatted result displays a dash so optional timestamps keep a visible
- * placeholder in audit rows and credential metadata.
- */
-function formatDateTime(value: string): string {
-  return formatDateTimeValue(value) || '-'
-}
-
-/**
- * formatNumber renders a numeric count using the browser's default number locale.
- */
-function formatNumber(value: number): string {
-  return new Intl.NumberFormat().format(value)
-}
+const violationCountText = (row: ContentModerationLog): string => formatViolationCountText(row, t)
 
 // Start initialization and periodic health refresh for this page instance; polling
 // continues while settings or detail dialogs are open.
@@ -4334,6 +3785,7 @@ onMounted(() => {
 // Navigation invalidates pending detail generations and releases media before
 // clearing the status timer, preventing previews from outliving this page.
 onUnmounted(() => {
+  recordsRequest += 1
   disposeDetails()
   if (statusTimer !== null) {
     window.clearInterval(statusTimer)

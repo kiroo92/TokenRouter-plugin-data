@@ -36,7 +36,7 @@
           </button>
         </div>
         <MotionTransition name="pop-float">
-          <div v-if="settingsOpen" class="settings-pop-float dropdown left-0 top-12 w-56 py-0">
+          <div v-if="settingsOpen" class="settings-pop-float dropdown left-0 top-12 w-56 p-0">
             <div class="menu-section">
               <button type="button" class="menu-item" @click="onResetCanvas">
                 <Icon name="trash" size="sm" />
@@ -81,7 +81,7 @@
               class="canvas-island empty-guide-chip"
               @click="useExamplePrompt(example)"
             >
-              <Icon name="sparkles" size="sm" class="text-primary-600 dark:text-primary-500" />
+              <Icon name="sparkles" size="sm" class="text-gray-500 dark:text-dark-400" />
               {{ t(`creative.empty.examples.${example}.label`) }}
             </button>
           </div>
@@ -405,15 +405,16 @@ function onClearRequested(): void {
 }
 
 /**
- * onClearLocalData clears studio storage before resetting the displayed canvas.
- * Success shows confirmation feedback; failures leave the studio error
- * available and show an error toast after the confirmation closes.
+ * onClearLocalData clears studio storage before resetting the displayed canvas
+ * without writing an empty scene back into IndexedDB. Success shows
+ * confirmation feedback; failures leave the studio error available and show an
+ * error toast after the confirmation closes.
  */
 async function onClearLocalData(): Promise<void> {
   showClearConfirm.value = false
   try {
     await studio.clearLocalData()
-    canvasRef.value?.resetCanvas()
+    canvasRef.value?.resetScene()
     appStore.showSuccess(t('creative.history.clearSuccess'))
   } catch {
     /**

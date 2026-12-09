@@ -54,7 +54,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/dashboard",
-		Input:       adminapi.Arguments("/api/v1/admin/dashboard/groups", []string{"api_key_id", "billing_type", "end_date", "group_id", "provider_id", "request_source", "request_type", "start_date", "stream", "team_id", "timezone", "user_id"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/dashboard/groups", []string{"api_key_id", "billing_type", "end_date", "group_id", "native_compaction_v2", "provider_id", "request_source", "request_type", "start_date", "stream", "team_id", "timezone", "user_id"}, nil),
 	}),
 	"dashboard.models.list": adminapi.Define(adminapi.Operation{
 		ID:     "dashboard.models.list",
@@ -69,7 +69,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/dashboard",
-		Input:       adminapi.Arguments("/api/v1/admin/dashboard/models", []string{"api_key_id", "billing_type", "end_date", "group_id", "model_source", "provider_id", "request_source", "request_type", "start_date", "stream", "team_id", "timezone", "user_id"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/dashboard/models", []string{"api_key_id", "billing_type", "end_date", "group_id", "model_source", "native_compaction_v2", "provider_id", "request_source", "request_type", "start_date", "stream", "team_id", "timezone", "user_id"}, nil),
 	}),
 	"dashboard.realtime.list": adminapi.Define(adminapi.Operation{
 		ID:     "dashboard.realtime.list",
@@ -103,7 +103,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/dashboard",
-		Input:       adminapi.Arguments("/api/v1/admin/dashboard/snapshot-v2", []string{"api_key_id", "billing_type", "end_date", "granularity", "group_id", "include_group_stats", "include_model_stats", "include_stats", "include_trend", "include_users_trend", "model", "provider_id", "request_source", "request_type", "start_date", "stream", "team_id", "timezone", "user_id", "users_trend_limit"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/dashboard/snapshot-v2", []string{"api_key_id", "billing_type", "end_date", "granularity", "group_id", "include_group_stats", "include_model_stats", "include_stats", "include_trend", "include_users_trend", "model", "native_compaction_v2", "provider_id", "request_source", "request_type", "start_date", "stream", "team_id", "timezone", "user_id", "users_trend_limit"}, nil),
 	}),
 	"dashboard.stats.list": adminapi.Define(adminapi.Operation{
 		ID:     "dashboard.stats.list",
@@ -133,7 +133,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/dashboard",
-		Input:       adminapi.Arguments("/api/v1/admin/dashboard/trend", []string{"api_key_id", "billing_type", "end_date", "granularity", "group_id", "model", "provider_id", "request_source", "request_type", "start_date", "stream", "team_id", "timezone", "user_id"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/dashboard/trend", []string{"api_key_id", "billing_type", "end_date", "granularity", "group_id", "model", "native_compaction_v2", "provider_id", "request_source", "request_type", "start_date", "stream", "team_id", "timezone", "user_id"}, nil),
 	}),
 	"dashboard.user_breakdown.list": adminapi.Define(adminapi.Operation{
 		ID:     "dashboard.user_breakdown.list",
@@ -147,7 +147,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/dashboard",
-		Input:       adminapi.Arguments("/api/v1/admin/dashboard/user-breakdown", []string{"api_key_id", "billing_type", "end_date", "endpoint", "endpoint_type", "group_id", "limit", "model", "model_source", "provider_id", "request_type", "sort_by", "start_date", "stream", "timezone", "user_id"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/dashboard/user-breakdown", []string{"api_key_id", "billing_type", "end_date", "endpoint", "endpoint_type", "group_id", "limit", "model", "model_source", "native_compaction_v2", "provider_id", "request_type", "sort_by", "start_date", "stream", "timezone", "user_id"}, nil),
 	}),
 	"dashboard.users_ranking.list": adminapi.Define(adminapi.Operation{
 		ID:     "dashboard.users_ranking.list",
@@ -239,6 +239,74 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Response:    "json",
 		BrowserPath: "/admin/usage",
 		Input:       adminapi.Arguments("/api/v1/admin/usage/cleanup-tasks", []string{"page", "page_size"}, nil),
+	}),
+	"usage.export_tasks.cancel.create": adminapi.Define(adminapi.Operation{
+		ID:     "usage.export_tasks.cancel.create",
+		Module: "usage",
+		Title:  "Cancel Export Task",
+		Description: "CancelExportTask cancels a pending or running administrator usage export task and returns " +
+			"the updated task state. Terminal tasks return conflict and missing tasks return not found.",
+		Method:      "POST",
+		Path:        "/api/v1/admin/usage/export-tasks/:id/cancel",
+		Response:    "json",
+		BrowserPath: "/admin/usage",
+		Input:       adminapi.Arguments("/api/v1/admin/usage/export-tasks/:id/cancel", []string{}, nil),
+	}),
+	"usage.export_tasks.create": adminapi.Define(adminapi.Operation{
+		ID:     "usage.export_tasks.create",
+		Module: "usage",
+		Title:  "Create Export Task",
+		Description: "CreateExportTask validates explicit half-open timestamps, an IANA timezone, and optional " +
+			"administrator usage filters before persisting a background CSV export task through the " +
+			"idempotency executor. Start and end bounds accept RFC3339 or local YYYY-MM-DDTHH:mm:ss " +
+			"timestamps interpreted in timezone as [start_time, end_time). Omitted body fields follow " +
+			"the HTTP handler defaults.",
+		Method:      "POST",
+		Path:        "/api/v1/admin/usage/export-tasks",
+		Response:    "json",
+		BrowserPath: "/admin/usage",
+		Idempotent:  true,
+		Input:       adminapi.Arguments("/api/v1/admin/usage/export-tasks", []string{}, (*CreateAdminUsageExportTaskRequest)(nil)),
+	}),
+	"usage.export_tasks.download.get": adminapi.Define(adminapi.Operation{
+		ID:     "usage.export_tasks.download.get",
+		Module: "usage",
+		Title:  "Download Export Task CSV",
+		Description: "DownloadExportTask streams the committed UTF-8 BOM CSV file for a succeeded administrator " +
+			"export task. Expired files return HTTP 410 and unfinished tasks return conflict. This " +
+			"operation is available through read_operation and delivers a protected file artifact.",
+		Method:      "GET",
+		Path:        "/api/v1/admin/usage/export-tasks/:id/download",
+		ReadOnly:    true,
+		Response:    adminapi.ResponseFile,
+		BrowserPath: "/admin/usage",
+		Input:       adminapi.Arguments("/api/v1/admin/usage/export-tasks/:id/download", []string{}, nil),
+	}),
+	"usage.export_tasks.download_ticket.create": adminapi.Define(adminapi.Operation{
+		ID:     "usage.export_tasks.download_ticket.create",
+		Module: "usage",
+		Title:  "Create Export Download Ticket",
+		Description: "CreateExportDownloadTicket issues a 60-second signed ticket and relative download URL for " +
+			"streaming a succeeded administrator CSV export directly in the browser.",
+		Method:      "POST",
+		Path:        "/api/v1/admin/usage/export-tasks/:id/download-ticket",
+		Response:    "json",
+		BrowserPath: "/admin/usage",
+		Input:       adminapi.Arguments("/api/v1/admin/usage/export-tasks/:id/download-ticket", []string{}, nil),
+	}),
+	"usage.export_tasks.list": adminapi.Define(adminapi.Operation{
+		ID:     "usage.export_tasks.list",
+		Module: "usage",
+		Title:  "List Export Tasks",
+		Description: "ListExportTasks returns a paginated list of administrator usage export tasks ordered newest " +
+			"first, including row progress and committed CSV metadata. This operation is available " +
+			"through read_operation.",
+		Method:      "GET",
+		Path:        "/api/v1/admin/usage/export-tasks",
+		ReadOnly:    true,
+		Response:    "json",
+		BrowserPath: "/admin/usage",
+		Input:       adminapi.Arguments("/api/v1/admin/usage/export-tasks", []string{"page", "page_size", "watch_ids"}, nil),
 	}),
 	"usage.list": adminapi.Define(adminapi.Operation{
 		ID:     "usage.list",

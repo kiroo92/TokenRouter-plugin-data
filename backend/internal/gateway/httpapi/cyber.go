@@ -131,11 +131,13 @@ func (h *CyberHandler) GroupInScope(c *gin.Context, key *apikey.APIKey) bool {
 // Missing dependencies, disabled runtime, absent group scope, or no matching key
 // returns false, allowing the caller's ordinary request preparation to continue.
 //
-// A found block stops heartbeats before choosing output. Started heartbeat
-// framing first attempts a Responses failure event with intended forbidden
-// status; an unclaimed event path proceeds to the requested local JSON shape.
-// Dedicated Ops submission follows either claimed rejection path. True reports
-// handling of that block response, leaving further forwarding to the caller to stop.
+// A found block stops heartbeats before choosing output. Started Compact
+// heartbeat framing first attempts a Responses failure event with intended
+// forbidden status; another already committed event stream emits a terminal SSE
+// error in the requested client format, while an uncommitted writer receives
+// the local JSON shape. Dedicated Ops submission follows every claimed
+// rejection path. True reports handling of that block response, leaving further
+// forwarding to the caller to stop.
 func (h *CyberHandler) RejectSession(c *gin.Context, key *apikey.APIKey, body []byte, model string, format CyberBlockFormat) bool {
 	if h == nil || !h.backend.Available() || key == nil || c == nil {
 		return false
@@ -157,6 +159,15 @@ func (h *CyberHandler) RejectSession(c *gin.Context, key *apikey.APIKey, body []
 			return true
 		}
 	}
+	if CommittedSSE(c) {
+		if format == CyberBlockAnthropic {
+			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusForbidden, "permission_error", message, true)
+		} else {
+			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusForbidden, "permission_error", "session_blocked_by_cyber_policy", message, true, false)
+		}
+		h.EnqueueBlocked(c, key, model, blockKey)
+		return true
+	}
 	if format == CyberBlockAnthropic {
 		c.JSON(http.StatusForbidden, gin.H{"type": "error", "error": gin.H{"type": "permission_error", "message": message}})
 	} else {
@@ -174,7 +185,7 @@ func (h *CyberHandler) EnqueueBlocked(c *gin.Context, key *apikey.APIKey, model,
 	if h == nil || h.runtime.Ops == nil || c == nil {
 		return
 	}
-	c.Set("ops_dedicated_error_recorded", true)
+	MarkOpsDedicatedErrorRecorded(c)
 	h.runtime.Ops.Enqueue(moderationflow.BuildSessionBlockedOpsEntry(h.Meta(c, key, nil, model, "openai", false, blockKey)))
 }
 
@@ -211,7 +222,7 @@ func (h *CyberHandler) RecordPolicy(c *gin.Context, in CyberPolicyCall) bool {
 	if in.Provider != nil && strings.TrimSpace(in.Provider.Platform) != "" {
 		platform = in.Provider.Platform
 	}
-	meta := h.Meta(c, in.Key, in.Provider, in.Model, platform, c.GetBool("ops_stream"), blockKey)
+	meta := h.Meta(c, in.Key, in.Provider, in.Model, platform, GetOpsStream(c), blockKey)
 	excerpt := CurrentOpenAICyberWarningPromptExcerpt(c)
 	warning := BuildOpenAICyberWarningInput(h.endpoints, c, in.Key, in.Provider, in.Model, mark.UpstreamStatus, []byte(mark.Body), mark.Message, excerpt)
 	if h.moderator != nil {
@@ -236,12 +247,18 @@ func (h *CyberHandler) RecordPolicy(c *gin.Context, in CyberPolicyCall) bool {
 	return true
 }
 
-// Meta captures scalar request and provider observations for cyber Ops work.
-// Callers supply a request-bearing context. The current API-key user ID is
-// recorded as provided, and GroupID receives a copied pointer; warning identity
-// is resolved independently by the moderation input builder.
+// Meta captures scalar request, committed HTTP status, and provider
+// observations for cyber Ops work. Callers supply a request-bearing context.
+// ClientStatus is recorded only for non-WebSocket HTTP writers that have
+// committed headers. The current API-key user ID is recorded as provided,
+// and GroupID receives a copied pointer.
 func (h *CyberHandler) Meta(c *gin.Context, key *apikey.APIKey, provider *moderationflow.Provider, model, platform string, stream bool, blockKey string) moderationflow.OpsMeta {
 	meta := moderationflow.OpsMeta{RequestID: telemetry.RequestIDValue(c.Request.Context()), ClientRequestID: telemetry.RequestIDValue(c.Request.Context()), Platform: platform, Model: strings.TrimSpace(model), Stream: stream, InboundEndpoint: h.endpoints.Inbound(c), UpstreamEndpoint: h.backend.UpstreamEndpoint(c, platform), UserAgent: c.GetHeader("User-Agent"), ClientIP: clientip.GetClientIP(c), CreatedAt: time.Now(), SessionBlockKey: blockKey}
+	if c.Writer != nil && GetOpenAIClientTransport(c) != OpenAIClientTransportWS && c.Writer.Written() {
+		if status := c.Writer.Status(); status >= http.StatusOK {
+			meta.ClientStatus = status
+		}
+	}
 	if c.Request != nil && c.Request.URL != nil {
 		meta.RequestPath = c.Request.URL.Path
 	}

@@ -3,9 +3,9 @@ package usage
 import (
 	"context"
 	"errors"
-	"log"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	p "github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 )
@@ -18,9 +18,22 @@ import (
 // keep scheduling, singleton acquisition, and reporting with their application
 // owners.
 
-// ErrCleanupTaskNotFound marks a missing persisted cleanup task so service
-// cancellation and worker status checks can distinguish absence from storage failure.
-var ErrCleanupTaskNotFound = errors.New("usage cleanup task not found")
+// Usage task and artifact sentinels distinguish missing persisted rows or
+// removed export files from ordinary storage failures during status and download checks.
+var (
+	// ErrCleanupTaskNotFound marks a missing persisted cleanup task so service
+	// cancellation and worker status checks can distinguish absence from storage failure.
+	ErrCleanupTaskNotFound = errors.New("usage cleanup task not found")
+	// ErrExportTaskNotFound marks a missing persisted export task so cancellation,
+	// worker polling, and download checks can distinguish absence from storage failure.
+	ErrExportTaskNotFound = errors.New("usage export task not found")
+	// ErrExportArtifactNotFound marks a missing local CSV artifact so download
+	// handlers and expiry sweeps can distinguish removed files from read errors.
+	ErrExportArtifactNotFound = errors.New("usage export artifact not found")
+	// ErrExportActiveLimitExceeded marks an admission rejection when creating a
+	// pending export task would exceed the caller's active-task quota.
+	ErrExportActiveLimitExceeded = errors.New("usage export active task limit exceeded")
+)
 
 // Options carries application-owned dependencies and deployment settings for
 // usage services.
@@ -32,10 +45,10 @@ type Options struct {
 	RunBackground func(string, func()) bool  // tracked background dispatch callback
 	DashboardAgg  DashboardAggregationConfig // dashboard rollup deployment settings
 	UsageCleanup  UsageCleanupConfig         // administrator cleanup deployment settings
+	UsageExport   UsageExportConfig          // background CSV export deployment settings
 	Dashboard     DashboardConfig            // dashboard snapshot deployment settings
-	// Logf receives component, format, and arguments. Nil selects the service's
-	// standard logger path, whose logUsage helper forwards the format and
-	// arguments to log.Printf.
+	// Logf receives component, format, and arguments. Nil selects logUsage, which
+	// forwards the component, format, and arguments to logging.LegacyPrintf.
 	Logf func(string, string, ...any) // usage component reporting callback
 }
 
@@ -78,6 +91,23 @@ type (
 		// WorkerIntervalSeconds sets polling, and TaskTimeoutSeconds bounds one
 		// claimed task. The cleanup service selects defaults for nonpositive values.
 		MaxRangeDays, BatchSize, WorkerIntervalSeconds, TaskTimeoutSeconds int // days rows seconds seconds
+	}
+	// UsageExportConfig controls background CSV export admission, worker pool
+	// concurrency, keyset batch sizes, and artifact retention sweeps.
+	UsageExportConfig struct {
+		// Enabled gates export task creation, cancellation, download ticket exchange,
+		// and Start's registration of worker goroutines and sweep callbacks.
+		Enabled bool // export task admission gate
+		// RetentionHours sets post-completion CSV retention, MaxActivePerUser bounds
+		// concurrent pending/running user exports, and MaxActivePerAdmin bounds
+		// concurrent pending/running administrator exports. Nonpositive values select
+		// service defaults.
+		RetentionHours, MaxActivePerUser, MaxActivePerAdmin int // hours tasks tasks
+		// BatchSize bounds each keyset scan batch, WorkerConcurrency sets worker count,
+		// WorkerIntervalSeconds sets recurring poll/sweep cadence, and TaskTimeoutSeconds
+		// bounds one claimed export task and stale-running reclamation. Nonpositive
+		// values select service defaults.
+		BatchSize, WorkerConcurrency, WorkerIntervalSeconds, TaskTimeoutSeconds int // rows workers seconds seconds
 	}
 )
 
@@ -139,8 +169,10 @@ type (
 	SingletonLocker func(context.Context, string, string, time.Duration) (func(), bool)
 )
 
-// logUsage writes format and arguments through the standard Go logger.
-func logUsage(component, format string, args ...any) { log.Printf(format, args...) }
+// logUsage forwards component-tagged usage service diagnostics to logging.LegacyPrintf when no custom reporter is configured.
+func logUsage(component, format string, args ...any) {
+	logging.LegacyPrintf(component, format, args...)
+}
 
 // usageReporter returns the supplied component-aware logging callback for
 // service construction. Nil options or nil Logf leave the result nil so each

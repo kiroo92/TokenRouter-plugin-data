@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"log"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -29,6 +28,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	openaiws "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 	usagepostgres "github.com/TokenFlux/TokenRouter/internal/usage/postgres"
 )
 
@@ -70,7 +70,7 @@ func provideUsageMonitor(store *providerpostgres.ProviderStore, queries *provide
 // provideOAuthUsageStats binds local provider statistics and display cache to
 // the calendar.
 func provideOAuthUsageStats(store *usagepostgres.Store, cache *provider.OAuthUsageCache, calendar timezone.Calendar) *provider.LocalUsageStatistics {
-	return provider.NewLocalUsageStatistics(newProviderLocalUsageStats(store), cache, provider.LocalUsageStatisticsOptions{Now: time.Now, Today: calendar.Today, Log: log.Printf})
+	return provider.NewLocalUsageStatistics(newProviderLocalUsageStats(store), cache, provider.LocalUsageStatisticsOptions{Now: time.Now, Today: calendar.Today, Log: func(format string, args ...any) { logging.LegacyPrintf("service.oauth_usage", format, args...) }})
 }
 
 // provideOAuthUsageCore assembles OAuth platform readers and registers the
@@ -109,7 +109,7 @@ func provideOAuthUsageCore(store *providerpostgres.ProviderStore, usageStore *us
 	qoderOptions := qoderQuery.Options()
 	qoderOptions.Enrich = provideradapter.EnrichUsageWithProviderError
 	options := provider.OAuthUsageOptions{
-		Now: time.Now, Jitter: rand.Int64N, Log: log.Printf, Warn: slog.Warn,
+		Now: time.Now, Jitter: rand.Int64N, Log: func(format string, args ...any) { logging.LegacyPrintf("service.oauth_usage", format, args...) }, Warn: slog.Warn,
 		Qoder: qoderOptions,
 		Anthropic: func(ctx context.Context, value *provider.Record) (*provider.ClaudeUsageResponse, error) {
 			return requests.FetchAnthropic(ctx, value, fetcher)
@@ -136,9 +136,33 @@ func provideOAuthUsageCore(store *providerpostgres.ProviderStore, usageStore *us
 				if result == nil {
 					return nil, err
 				}
+				if err == nil && result.UsageInfo != nil {
+					provider.PersistAntigravityObservedPlan(ctx, store, value, provider.ObservedAntigravityPlanType(result.UsageInfo), slog.Info, slog.Warn)
+				}
 				return result.UsageInfo, err
 			},
 			Degrade: provideradapter.AntigravityDegradedUsage, Enrich: provideradapter.EnrichUsageWithProviderError,
+			ModelTotals: func(ctx context.Context, id int64, start, end time.Time) ([]provider.AntigravityModelUsage, error) {
+				if usageStore == nil {
+					return nil, nil
+				}
+				rows, err := usageStore.GetModelStatsWithFiltersBySource(ctx, start, end, 0, 0, id, 0, nil, nil, nil, usage.ModelSourceUpstream)
+				if err != nil {
+					return nil, err
+				}
+				out := make([]provider.AntigravityModelUsage, len(rows))
+				for i, row := range rows {
+					out[i] = provider.AntigravityModelUsage{
+						Model:        row.Model,
+						Requests:     row.Requests,
+						TotalTokens:  row.TotalTokens,
+						ProviderCost: row.ProviderCost,
+						StandardCost: row.Cost,
+						UserCost:     row.ActualCost,
+					}
+				}
+				return out, nil
+			},
 		},
 		Gemini: provider.GeminiUsageOptions{
 			Location: geminiQuotaLocation, Quota: gemini.QuotaForProvider,

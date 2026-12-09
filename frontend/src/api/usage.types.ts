@@ -1,12 +1,14 @@
 import type { User } from '@/api/identity.types'
 import type { ApiKey } from '@/api/keys.types'
+import type { PaginatedResponse } from '@/api/common.types'
 import type { Group } from '@/api/groups.types'
 import type { UserSubscription } from '@/api/subscriptions.types'
 
-// usage.types.ts describes request usage, failure records, and aggregated consumption
-// reports. Timing fields distinguish stage durations from offsets measured at request
-// ingress, and optional observations remain absent when historical records did not
-// collect the corresponding measurement.
+// usage.types.ts describes request usage, failure records, aggregated consumption
+// reports, and background CSV export task contracts. Timing fields distinguish stage
+// durations from offsets measured at request ingress, optional observations remain
+// absent when historical records lack measurements, and export task models capture
+// half-open second-precision time bounds with explicit IANA timezones.
 
 // UsageRequestType identifies the transport or execution mode recorded for a request.
 export type UsageRequestType = 'unknown' | 'sync' | 'stream' | 'ws_v2' | 'cyber' | 'live'
@@ -45,6 +47,8 @@ export interface UsageLog {
   cache_read_tokens: number // Reused cache tokens.
   cache_creation_5m_tokens: number // Cache creation 5m tokens.
   cache_creation_1h_tokens: number // Cache creation 1h tokens.
+  cache_creation_30m_tokens?: number // Reported thirty-minute write tokens.
+  cache_creation_12h_tokens?: number // Reported twelve-hour write tokens.
 
   input_cost: number // Input token cost.
   output_cost: number // Output token cost.
@@ -97,6 +101,36 @@ export interface UsageLog {
   subscription?: UserSubscription // Expanded subscription details.
 }
 
+// CacheWriteAnomalyKind classifies upstream cache-write counter discrepancies recorded for
+// administrator diagnostics.
+export type CacheWriteAnomalyKind = 'partial_breakdown' | 'exceeds_total' | 'missing_total'
+
+// CacheWriteAnomaly captures raw upstream cache-write counts when reported TTL buckets did not
+// cleanly partition the reported aggregate.
+export interface CacheWriteAnomaly {
+  kind: CacheWriteAnomalyKind // Discrepancy category label.
+  reported_total: number // Raw aggregate cache-creation count.
+  reported_5m?: number // Raw five-minute count when nonzero.
+  reported_1h?: number // Raw one-hour count when nonzero.
+  reported_30m?: number | null // Raw thirty-minute count when supplied.
+  reported_12h?: number | null // Raw twelve-hour count when supplied.
+}
+
+// ProtocolConversionMode identifies the protocol transformation depth recorded on an
+// administrator usage log or upstream request attempt.
+export type ProtocolConversionMode = 'ir_converted' | 'tool_adapted' | 'native_replay'
+
+// ProtocolConversion summarizes bounded, redacted protocol transformation metadata for
+// administrator usage and request diagnostics.
+export interface ProtocolConversion {
+  mode: ProtocolConversionMode // Recorded transformation depth mode.
+  client_protocol: string // Inbound client wire protocol identifier.
+  upstream_protocol: string // Outbound upstream wire protocol identifier.
+  dialect?: string // Target endpoint capability dialect name.
+  replay_scheme?: string // Active continuity carrier scheme name.
+  loss_counts?: Record<string, number> // Positive occurrence counts keyed by LossKind.
+}
+
 // UsageLogProviderSummary supplies the provider identifier and name displayed in usage
 // rows.
 export interface UsageLogProviderSummary {
@@ -108,6 +142,8 @@ export interface UsageLogProviderSummary {
 // observations.
 export interface AdminUsageLog extends UsageLog {
   request_source?: string // Customer or internal request source.
+  cache_write_anomaly?: CacheWriteAnomaly | null // Administrator cache-write discrepancy details.
+  protocol_conversion?: ProtocolConversion | null // Administrator protocol transformation diagnostics.
   system_usage?: {
     parent_request_id: string // Owning internal test run.
     operator_user_id?: number // Initiating administrator, when available.
@@ -156,10 +192,15 @@ export interface UsageLogTiming {
   upstream_completed_ms?: number | null // Milliseconds from request ingress.
   upstream_finished_ms?: number | null // Milliseconds from request ingress.
   attempt_number?: number | null // Usage-producing exchange ordinal.
-  // request_content_length, timing_stream, and timing_admitted retain missing
-  // observations for older requests. Absence indicates an unknown body length or mode,
-  // while zero remains an observed value.
-  request_content_length?: number | null // Observed request body bytes.
+  // request_content_length, request_raw_bytes, request_decoded_bytes,
+  // request_compressed, upstream_request_bytes, timing_stream, and timing_admitted
+  // retain missing observations for older requests. Absence indicates an unrecorded
+  // size or mode, while zero remains an observed value.
+  request_content_length?: number | null // Declared ingress request bytes.
+  request_raw_bytes?: number | null // Wire request bytes read.
+  request_decoded_bytes?: number | null // Decoded normalized JSON bytes.
+  request_compressed?: number | null // Request compression flag, zero or one.
+  upstream_request_bytes?: number | null // Serialized upstream request bytes.
   timing_stream?: number | null // Client streaming flag, zero or one.
   timing_admitted?: number | null // Initial admission flag, zero or one.
 
@@ -170,6 +211,18 @@ export interface UsageLogTiming {
   preprocess_ms?: number | null // Milliseconds spent in stage.
   user_slot_wait_ms?: number | null // Milliseconds spent in stage.
   provider_slot_wait_ms?: number | null // Milliseconds spent in stage.
+  // request_body_decode_ms, ingress_validate_ms, bootstrap_ms, moderation_extract_ms,
+  // moderation_external_ms, session_ms, scheduler_select_ms, and provider_prepare_ms
+  // break down gateway preparation and attempt setup without changing the four-part
+  // initial admission sum; unrecorded sub-stages remain absent.
+  request_body_decode_ms?: number | null // Milliseconds spent decoding body.
+  ingress_validate_ms?: number | null // Milliseconds spent validating ingress.
+  bootstrap_ms?: number | null // Milliseconds spent normalizing bootstrap.
+  moderation_extract_ms?: number | null // Milliseconds spent extracting audit input.
+  moderation_external_ms?: number | null // Milliseconds spent awaiting audit API.
+  session_ms?: number | null // Milliseconds spent resolving session.
+  scheduler_select_ms?: number | null // Milliseconds spent selecting provider.
+  provider_prepare_ms?: number | null // Milliseconds spent preparing attempt.
   // Later attempts accumulate this duration without changing the four initial admission
   // measurements.
   retry_provider_slot_wait_ms?: number | null // Milliseconds spent in stage.
@@ -277,7 +330,8 @@ export interface UserErrorRequest {
   created_at: string // Record creation timestamp.
   model: string // Requested model identifier.
   inbound_endpoint: string // Client request endpoint.
-  status_code: number // Observed HTTP status.
+  status_code: number // Effective client status, including legacy fallback.
+  client_status_code?: number | null // Observed client HTTP status.
   category: string // Request failure category.
   platform: string // Upstream service platform.
   message: string // Human-readable result message.
@@ -336,4 +390,107 @@ export interface UsageQueryParams {
   timezone?: string // IANA timezone name.
   sort_by?: string // Server sorting field.
   sort_order?: 'asc' | 'desc' // Server sorting direction.
+}
+
+// UsageExportScope identifies whether an export task belongs to a regular user or an administrator.
+export type UsageExportScope = 'user' | 'admin'
+
+// UsageExportTaskStatus enumerates persisted lifecycle states for background CSV export tasks.
+export type UsageExportTaskStatus =
+  'pending' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'expired'
+
+// UsageExportFilters snapshots the half-open time window, IANA timezone, locale, and
+// query selectors persisted on a background CSV export task.
+export interface UsageExportFilters {
+  // start_time and end_time define the persisted half-open [start_time, end_time)
+  // interval matched against usage_logs.created_at.
+  start_time: string // Inclusive export start RFC3339 timestamp.
+  end_time: string // Exclusive export end RFC3339 timestamp.
+  timezone: string // Validated IANA timezone identifier.
+  locale?: string // Normalized zh or en CSV header locale.
+  balance_unit_name?: string // Snapshotted user charge currency unit label.
+  // request_source, user_id, and provider_id appear only on administrator-scoped tasks.
+  request_source?: string // Administrator customer or system source selector.
+  user_id?: number // Administrator owning user selector.
+  api_key_id?: number // API key record selector.
+  provider_id?: number // Administrator upstream provider selector.
+  group_id?: number // Routing group record selector.
+  team_id?: number // Team record selector.
+  personal_only?: boolean // Restricts export to personal non-team usage.
+  request_id?: string // Canonical local or upstream request identifier.
+  model?: string // Requested or mapped model selector.
+  model_filter_source?: string // Model dimension: requested, upstream, or mapping.
+  request_type?: UsageRequestType // Normalized request execution category.
+  stream?: boolean // Legacy streaming request selector.
+  native_compaction_v2?: boolean // Remote compaction v2 activation selector.
+  billing_type?: number // Funding category selector.
+  billing_mode?: string // Pricing mode selector.
+}
+
+// UsageExportTask describes a persisted background CSV export job, its row progress,
+// and its downloadable file metadata.
+export interface UsageExportTask {
+  id: number // Persisted export task identifier.
+  scope: UsageExportScope // Authorization scope: user or admin.
+  status: UsageExportTaskStatus // Current lifecycle status.
+  filters: UsageExportFilters // Snapshotted time window and query filters.
+  created_by: number // Initiating actor user identifier.
+  total_rows: number // Initial matching row count snapshot.
+  exported_rows: number // Cumulative rows written to the CSV artifact.
+  file_name?: string // Download attachment filename once succeeded.
+  file_size_bytes: number // Committed CSV file byte length.
+  error_message?: string // Recorded diagnostic message when status is failed.
+  canceled_by?: number // Canceling actor user identifier.
+  canceled_at?: string // Cancellation recording RFC3339 timestamp.
+  started_at?: string // Worker claim RFC3339 timestamp.
+  finished_at?: string // Terminal completion RFC3339 timestamp.
+  expires_at?: string // Artifact retention expiration RFC3339 timestamp.
+  created_at: string // Task creation RFC3339 timestamp.
+  updated_at: string // Latest state update RFC3339 timestamp.
+}
+
+// UsageExportTaskListResponse extends standard pagination with scope-wide active task
+// counts, active IDs, and optional watched task records so progress tracking survives
+// when older active exports move past page one.
+export interface UsageExportTaskListResponse extends PaginatedResponse<UsageExportTask> {
+  active_count?: number // Total pending or running tasks across all pages in scope.
+  active_ids?: number[] // Identifiers of all pending or running tasks across all pages.
+  watched_items?: UsageExportTask[] // Latest scoped records matching requested watch_ids.
+}
+
+// UsageExportDownloadTicket carries a short-lived signed download token and streaming URL.
+export interface UsageExportDownloadTicket {
+  ticket: string // Signed 60-second HMAC download token.
+  download_url: string // Relative public streaming download path.
+  expires_at: string // Ticket expiration RFC3339 timestamp.
+}
+
+// CreateUserUsageExportTaskRequest defines the user-scoped background export creation payload.
+export interface CreateUserUsageExportTaskRequest {
+  // start_time and end_time accept RFC3339 or offset-free YYYY-MM-DDTHH:mm:ss bounds
+  // interpreted as [start_time, end_time) in timezone.
+  start_time: string // Required inclusive start timestamp.
+  end_time: string // Required exclusive end timestamp.
+  timezone: string // Required IANA timezone identifier.
+  locale?: string // Optional zh or en CSV header locale.
+  api_key_id?: number // Optional API key selector.
+  group_id?: number // Optional routing group selector.
+  team_id?: number // Optional team selector.
+  personal_only?: boolean // Restricts export to personal non-team usage.
+  request_id?: string // Optional canonical request identifier.
+  model?: string // Optional requested model selector.
+  request_type?: UsageRequestType // Optional request execution mode.
+  stream?: boolean // Optional legacy streaming flag.
+  native_compaction_v2?: boolean // Optional remote compaction v2 flag.
+  billing_type?: number // Optional funding category selector.
+  billing_mode?: string // Optional pricing mode selector.
+}
+
+// CreateAdminUsageExportTaskRequest extends export creation with administrator ownership
+// and upstream routing selectors.
+export interface CreateAdminUsageExportTaskRequest extends CreateUserUsageExportTaskRequest {
+  request_source?: string // Optional customer or system request source.
+  user_id?: number // Optional acting user selector.
+  provider_id?: number // Optional upstream provider selector.
+  model_filter_source?: 'requested' | 'upstream' | 'mapping' // Optional model matching dimension.
 }

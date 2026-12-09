@@ -1332,89 +1332,162 @@ func TestComputeCacheCreationCost_CapsContradictoryBreakdownAtAggregate(t *testi
 		"billed cache-creation token equivalent must not exceed the positive aggregate")
 }
 
-// TestNormalizeCacheCreationBreakdown_BillingSafetyInvariant checks supplied
-// ratio caps, missing/negative details, host-integer extremes and zero
-// aggregates. Both normalized TTL counts must match their expected values,
-// protecting the specific integer and aggregate cases in this table.
-func TestNormalizeCacheCreationBreakdown_BillingSafetyInvariant(t *testing.T) {
+// TestSettleCacheWrite_BillingSafetyInvariant verifies SettleCacheWrite across
+// exact, untagged, partial, missing-total, negative, integer-boundary, and
+// overreported subdivisions. Every case must conserve the authoritative total,
+// assign every billed token to a concrete TTL bucket, and flag anomalies.
+func TestSettleCacheWrite_BillingSafetyInvariant(t *testing.T) {
+	splitRates := billingpricing.CacheWriteRates{
+		Default: 2.5e-6,
+		TTL5m:   new(2.5e-6),
+		TTL1h:   new(4.0e-6),
+	}
+	equalRates := billingpricing.CacheWriteRates{
+		Default: 2.5e-6,
+		TTL5m:   new(2.5e-6),
+		TTL1h:   new(2.5e-6),
+	}
+
 	tests := []struct {
-		name   string                     // cache normalization case label
-		tokens billingpricing.UsageTokens // supplied aggregate and TTL counts
-		// want5m and want1h check normalized TTL details together against tokens. A
-		// positive aggregate caps their combined output; zero aggregate permits the
-		// existing positive details.
-		want5m int // expected five-minute token count
-		want1h int // expected hourly token count
+		name        string                         // cache settlement scenario label
+		rates       billingpricing.CacheWriteRates // resolved write rates under test
+		tokens      billingpricing.UsageTokens     // supplied aggregate and TTL counts
+		want5m      int                            // expected billed five-minute tokens
+		want1h      int                            // expected billed hourly tokens
+		wantCost    float64                        // expected USD cache-creation cost
+		wantAnomaly string                         // expected anomaly kind or empty
 	}{
 		{
-			name:   "preserves ratio when capping",
-			tokens: billingpricing.UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: 90, CacheCreation1hTokens: 60},
-			want5m: 60,
-			want1h: 40,
+			name:     "untagged writes use default 5m bucket",
+			rates:    splitRates,
+			tokens:   billingpricing.UsageTokens{CacheCreationTokens: 311},
+			want5m:   311,
+			want1h:   0,
+			wantCost: 311 * 2.5e-6,
 		},
 		{
-			name:   "details below aggregate unchanged",
-			tokens: billingpricing.UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: 30, CacheCreation1hTokens: 60},
-			want5m: 30,
-			want1h: 60,
+			name:     "exact split billed per bucket",
+			rates:    splitRates,
+			tokens:   billingpricing.UsageTokens{CacheCreationTokens: 311, CacheCreation5mTokens: 211, CacheCreation1hTokens: 100},
+			want5m:   211,
+			want1h:   100,
+			wantCost: 211*2.5e-6 + 100*4.0e-6,
 		},
 		{
-			name:   "absent 5m detail unchanged",
-			tokens: billingpricing.UsageTokens{CacheCreationTokens: 100, CacheCreation1hTokens: 60},
-			want5m: 0,
-			want1h: 60,
+			name:        "partial 5m detail bills remainder at default 5m",
+			rates:       splitRates,
+			tokens:      billingpricing.UsageTokens{CacheCreationTokens: 311, CacheCreation5mTokens: 211},
+			want5m:      311,
+			want1h:      0,
+			wantCost:    311 * 2.5e-6,
+			wantAnomaly: billingpricing.CacheWriteAnomalyPartialBreakdown,
 		},
 		{
-			name:   "absent 1h detail unchanged",
-			tokens: billingpricing.UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: 30},
-			want5m: 30,
-			want1h: 0,
+			name:        "partial 1h detail retains 1h and bills remainder at default 5m",
+			rates:       splitRates,
+			tokens:      billingpricing.UsageTokens{CacheCreationTokens: 311, CacheCreation1hTokens: 211},
+			want5m:      100,
+			want1h:      211,
+			wantCost:    100*2.5e-6 + 211*4.0e-6,
+			wantAnomaly: billingpricing.CacheWriteAnomalyPartialBreakdown,
 		},
 		{
-			name:   "negative detail clamped",
-			tokens: billingpricing.UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: -50, CacheCreation1hTokens: 60},
-			want5m: 0,
-			want1h: 60,
+			name:        "overreported details cap at aggregate and prioritize pricier 1h",
+			rates:       splitRates,
+			tokens:      billingpricing.UsageTokens{CacheCreationTokens: 10, CacheCreation5mTokens: 10, CacheCreation1hTokens: 10},
+			want5m:      0,
+			want1h:      10,
+			wantCost:    10 * 4.0e-6,
+			wantAnomaly: billingpricing.CacheWriteAnomalyExceedsTotal,
 		},
 		{
-			name:   "negative detail cannot hide oversized positive detail",
-			tokens: billingpricing.UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: -50, CacheCreation1hTokens: 150},
-			want5m: 0,
-			want1h: 100,
+			name:        "overreported details with equal rates prefer default 5m",
+			rates:       equalRates,
+			tokens:      billingpricing.UsageTokens{CacheCreationTokens: 10, CacheCreation5mTokens: 10, CacheCreation1hTokens: 10},
+			want5m:      10,
+			want1h:      0,
+			wantCost:    10 * 2.5e-6,
+			wantAnomaly: billingpricing.CacheWriteAnomalyExceedsTotal,
 		},
 		{
-			// Use the host integer maximum as oversized detail input while keeping a
-			// small aggregate. Expected normalized counts therefore expose proportional
-			// capping at that representable limit.
-			name:   "integer boundary details capped without overflow",
-			tokens: billingpricing.UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: int(^uint(0) >> 1), CacheCreation1hTokens: int(^uint(0) >> 1)},
-			want5m: 50,
-			want1h: 50,
+			name:        "negative detail clamped and remainder billed at default 5m",
+			rates:       splitRates,
+			tokens:      billingpricing.UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: -50, CacheCreation1hTokens: 60},
+			want5m:      40,
+			want1h:      60,
+			wantCost:    40*2.5e-6 + 60*4.0e-6,
+			wantAnomaly: billingpricing.CacheWriteAnomalyExceedsTotal,
 		},
 		{
-			// Keep the aggregate at the host integer ceiling with one extra detail
-			// token. The expected pair retains the bounded aggregate while discarding
-			// the tiny proportional remainder.
-			name:   "integer boundary aggregate avoids float conversion overflow",
-			tokens: billingpricing.UsageTokens{CacheCreationTokens: int(^uint(0) >> 1), CacheCreation5mTokens: int(^uint(0) >> 1), CacheCreation1hTokens: 1},
-			want5m: int(^uint(0) >> 1),
-			want1h: 0,
+			name:        "negative detail cannot hide oversized positive detail",
+			rates:       splitRates,
+			tokens:      billingpricing.UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: -50, CacheCreation1hTokens: 150},
+			want5m:      0,
+			want1h:      100,
+			wantCost:    100 * 4.0e-6,
+			wantAnomaly: billingpricing.CacheWriteAnomalyExceedsTotal,
 		},
 		{
-			name:   "zero aggregate unchanged",
-			tokens: billingpricing.UsageTokens{CacheCreation5mTokens: 90, CacheCreation1hTokens: 60},
-			want5m: 90,
-			want1h: 60,
+			name:        "integer boundary details capped without overflow",
+			rates:       splitRates,
+			tokens:      billingpricing.UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: int(^uint(0) >> 1), CacheCreation1hTokens: int(^uint(0) >> 1)},
+			want5m:      0,
+			want1h:      100,
+			wantCost:    100 * 4.0e-6,
+			wantAnomaly: billingpricing.CacheWriteAnomalyExceedsTotal,
+		},
+		{
+			name:        "integer boundary aggregate avoids overflow",
+			rates:       splitRates,
+			tokens:      billingpricing.UsageTokens{CacheCreationTokens: int(^uint(0) >> 1), CacheCreation5mTokens: int(^uint(0) >> 1), CacheCreation1hTokens: 1},
+			want5m:      int(^uint(0)>>1) - 1,
+			want1h:      1,
+			wantCost:    float64(int(^uint(0)>>1)-1)*2.5e-6 + 4.0e-6,
+			wantAnomaly: billingpricing.CacheWriteAnomalyExceedsTotal,
+		},
+		{
+			name:        "zero aggregate promotes positive details",
+			rates:       splitRates,
+			tokens:      billingpricing.UsageTokens{CacheCreation5mTokens: 90, CacheCreation1hTokens: 60},
+			want5m:      90,
+			want1h:      60,
+			wantCost:    90*2.5e-6 + 60*4.0e-6,
+			wantAnomaly: billingpricing.CacheWriteAnomalyMissingTotal,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got5m, got1h := billingpricing.NormalizeCacheCreationBreakdown(tt.tokens)
-			require.Equal(t, tt.want5m, got5m)
-			require.Equal(t, tt.want1h, got1h)
+			got := billingpricing.SettleCacheWrite(tt.rates, tt.tokens, billingpricing.CacheWriteFamilyClaude, 1)
+			require.Equal(t, tt.want5m, got.Billed5m)
+			require.Equal(t, tt.want1h, got.Billed1h)
+			require.Equal(t, tt.want5m+tt.want1h, got.BilledTotal)
+			require.InDelta(t, tt.wantCost, got.Cost, 1e-12)
+			if tt.wantAnomaly == "" {
+				require.Nil(t, got.Anomaly)
+			} else {
+				require.NotNil(t, got.Anomaly)
+				require.Equal(t, tt.wantAnomaly, got.Anomaly.Kind)
+			}
 		})
 	}
+}
+
+// TestGetModelPricingWithConfig_CacheWrite5mPricePreserves1h verifies that an
+// independent five-minute card override updates 5m and fallback rates without
+// overwriting the catalog hourly cache-write price.
+func TestGetModelPricingWithConfig_CacheWrite5mPricePreserves1h(t *testing.T) {
+	svc := newTestCalculator()
+
+	pricing, err := svc.GetModelPricingWithConfig("claude-fable-5-1", &routing.ModelPricingEntry{
+		CacheWrite5mPrice: testPtrFloat64(7e-6),
+	})
+	require.NoError(t, err)
+	require.True(t, pricing.SupportsCacheBreakdown)
+	require.True(t, pricing.CacheCreation5mPriceExplicit)
+	require.InDelta(t, 7e-6, pricing.CacheCreationPricePerToken, 1e-12)
+	require.InDelta(t, 7e-6, pricing.CacheCreation5mPrice, 1e-12)
+	require.InDelta(t, 20e-6, pricing.CacheCreation1hPrice, 1e-12)
 }
 
 // TestComputeCacheCreationCost_PreservesZeroDetailFallback supplies positive
@@ -1467,24 +1540,23 @@ func TestCalculateCost_LargeTokenCount(t *testing.T) {
 	require.False(t, math.IsInf(cost.TotalCost, 0))
 }
 
-// TestCalculateCostWithServiceTier_PricingConfigFlexMultiplier calculates
-// identical usage with a configured quarter-price Flex factor. Flex total must
-// equal one quarter of the standard total selected after those manual token
-// rates.
-func TestCalculateCostWithServiceTier_PricingConfigFlexMultiplier(t *testing.T) {
+// TestCalculateCostWithServiceTier_PricingConfigUltrafastMultiplier calculates
+// identical usage with a configured 4x Ultrafast factor. Ultrafast total must
+// equal four times the standard total selected after those manual token rates.
+func TestCalculateCostWithServiceTier_PricingConfigUltrafastMultiplier(t *testing.T) {
 	svc := newTestCalculator()
 	configPricing := &routing.ModelPricingEntry{
-		FlexMultiplier: testPtrFloat64(0.25),
-		InputPrice:     testPtrFloat64(10e-6),
-		OutputPrice:    testPtrFloat64(20e-6),
+		UltrafastMultiplier: testPtrFloat64(4),
+		InputPrice:          testPtrFloat64(10e-6),
+		OutputPrice:         testPtrFloat64(20e-6),
 	}
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50}
 	standard, err := svc.CalculateCostInternal("claude-sonnet-4", tokens, 1, "", configPricing)
 	require.NoError(t, err)
-	flex, err := svc.CalculateCostInternal("claude-sonnet-4", tokens, 1, "flex", configPricing)
+	ultrafast, err := svc.CalculateCostInternal("claude-sonnet-4", tokens, 1, "ultrafast", configPricing)
 	require.NoError(t, err)
 	// Allow float multiplication residue in these scaled component comparisons.
-	require.InDelta(t, standard.TotalCost*0.25, flex.TotalCost, 1e-12)
+	require.InDelta(t, standard.TotalCost*4, ultrafast.TotalCost, 1e-12)
 }
 
 // TestCalculateCostWithServiceTier_OpenAIPriorityUsesPriorityPricing compares
@@ -1508,10 +1580,10 @@ func TestCalculateCostWithServiceTier_OpenAIPriorityUsesPriorityPricing(t *testi
 	require.InDelta(t, baseCost.TotalCost*2, priorityCost.TotalCost, 1e-10)
 }
 
-// TestCalculateCostWithServiceTier_FlexAppliesHalfMultiplier compares standard
-// and Flex usage for GPT-5.4 fixture pricing. All checked text/cache
-// components and total must halve under the fixture's declared factor.
-func TestCalculateCostWithServiceTier_FlexAppliesHalfMultiplier(t *testing.T) {
+// TestCalculateCostWithServiceTier_FlexUsesStandardPricing confirms that the
+// removed flex service tier no longer applies any discount multiplier and
+// settles at the standard rate.
+func TestCalculateCostWithServiceTier_FlexUsesStandardPricing(t *testing.T) {
 	svc := newTestCalculator()
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50, CacheCreationTokens: 40, CacheReadTokens: 20}
 
@@ -1521,12 +1593,11 @@ func TestCalculateCostWithServiceTier_FlexAppliesHalfMultiplier(t *testing.T) {
 	flexCost, err := svc.CalculateCostWithServiceTier("gpt-5.4", tokens, 1.0, "flex")
 	require.NoError(t, err)
 
-	// Allow float multiplication residue in these scaled component comparisons.
-	require.InDelta(t, baseCost.InputCost*0.5, flexCost.InputCost, 1e-10)
-	require.InDelta(t, baseCost.OutputCost*0.5, flexCost.OutputCost, 1e-10)
-	require.InDelta(t, baseCost.CacheCreationCost*0.5, flexCost.CacheCreationCost, 1e-10)
-	require.InDelta(t, baseCost.CacheReadCost*0.5, flexCost.CacheReadCost, 1e-10)
-	require.InDelta(t, baseCost.TotalCost*0.5, flexCost.TotalCost, 1e-10)
+	require.InDelta(t, baseCost.InputCost, flexCost.InputCost, 1e-10)
+	require.InDelta(t, baseCost.OutputCost, flexCost.OutputCost, 1e-10)
+	require.InDelta(t, baseCost.CacheCreationCost, flexCost.CacheCreationCost, 1e-10)
+	require.InDelta(t, baseCost.CacheReadCost, flexCost.CacheReadCost, 1e-10)
+	require.InDelta(t, baseCost.TotalCost, flexCost.TotalCost, 1e-10)
 }
 
 // TestCalculateCostWithServiceTier_Gpt54MiniPriorityFallsBackToTierMultiplier
@@ -1551,10 +1622,10 @@ func TestCalculateCostWithServiceTier_Gpt54MiniPriorityFallsBackToTierMultiplier
 	require.InDelta(t, baseCost.TotalCost*2, priorityCost.TotalCost, 1e-10)
 }
 
-// TestCalculateCostWithServiceTier_Gpt54NanoFlexAppliesHalfMultiplier compares
-// standard and Flex charges for the nano fixture. Each text/cache component
-// and total must receive the supplied half-price factor.
-func TestCalculateCostWithServiceTier_Gpt54NanoFlexAppliesHalfMultiplier(t *testing.T) {
+// TestCalculateCostWithServiceTier_Gpt54NanoFlexUsesStandardPricing confirms
+// that the nano fixture bills the removed flex tier at standard rates rather
+// than applying a discount factor.
+func TestCalculateCostWithServiceTier_Gpt54NanoFlexUsesStandardPricing(t *testing.T) {
 	svc := newTestCalculator()
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50, CacheCreationTokens: 40, CacheReadTokens: 20}
 
@@ -1564,12 +1635,11 @@ func TestCalculateCostWithServiceTier_Gpt54NanoFlexAppliesHalfMultiplier(t *test
 	flexCost, err := svc.CalculateCostWithServiceTier("gpt-5.4-nano", tokens, 1.0, "flex")
 	require.NoError(t, err)
 
-	// Allow float multiplication residue in these scaled component comparisons.
-	require.InDelta(t, baseCost.InputCost*0.5, flexCost.InputCost, 1e-10)
-	require.InDelta(t, baseCost.OutputCost*0.5, flexCost.OutputCost, 1e-10)
-	require.InDelta(t, baseCost.CacheCreationCost*0.5, flexCost.CacheCreationCost, 1e-10)
-	require.InDelta(t, baseCost.CacheReadCost*0.5, flexCost.CacheReadCost, 1e-10)
-	require.InDelta(t, baseCost.TotalCost*0.5, flexCost.TotalCost, 1e-10)
+	require.InDelta(t, baseCost.InputCost, flexCost.InputCost, 1e-10)
+	require.InDelta(t, baseCost.OutputCost, flexCost.OutputCost, 1e-10)
+	require.InDelta(t, baseCost.CacheCreationCost, flexCost.CacheCreationCost, 1e-10)
+	require.InDelta(t, baseCost.CacheReadCost, flexCost.CacheReadCost, 1e-10)
+	require.InDelta(t, baseCost.TotalCost, flexCost.TotalCost, 1e-10)
 }
 
 // TestCalculateCostWithServiceTier_PriorityFallsBackToTierMultiplierWithoutExplicitPriorityPrice

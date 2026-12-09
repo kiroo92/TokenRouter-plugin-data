@@ -24,9 +24,13 @@ import (
 // timezone before evaluating those clock values.
 //
 // WebSearchPricePerCall, SearchPricePer1k, AudioRealtimePricePerMin,
-// AudioTTSPricePerMillionChars, and AudioSTTPricePerHour retain optional amount
-// presence. Billing consumers resolve nil prices from operation defaults;
-// supplied zero remains free.
+// AudioTTSPricePerMillionChars, AudioSTTPricePerHour, DeepSeekSearchPricePer1k,
+// DeepSeekFetchPricePer1k, DeepSeekOCRPricePer1kPages,
+// DeepSeekTTSPricePer10kChars, and DeepSeekASRPricePerHour retain optional
+// amount presence. Billing consumers resolve nil prices from operation
+// defaults; supplied zero remains free. DeepSeekModelToolBillingEnabled
+// controls whether DeepSeek model server-side search and fetch tool calls
+// incur additional per-call fees.
 type BillingSettings struct {
 	// daily peak-window selection flag
 	PeakRateEnabled bool `json:"peak_rate_enabled"`
@@ -43,11 +47,6 @@ type BillingSettings struct {
 	// because they are card prices.
 	// built-in context-pricing selection flag
 	LongContextPricingEnabled bool `json:"long_context_pricing_enabled"`
-	// FreeOpenAIFast lets eligible OpenAI Fast funding use Standard amounts in
-	// billing consumers. Fast total-cost reporting and provider-cost calculation
-	// retain their own prices.
-	// eligible OpenAI Fast funding policy
-	FreeOpenAIFast bool `json:"free_openai_fast"`
 	// batch-image estimated cost discount factor
 	BatchImageDiscountMultiplier float64 `json:"batch_image_discount_multiplier"`
 	// batch-image reservation scaling factor
@@ -62,12 +61,25 @@ type BillingSettings struct {
 	AudioTTSPricePerMillionChars *float64 `json:"audio_tts_price_per_million_chars"`
 	// USD per STT hour
 	AudioSTTPricePerHour *float64 `json:"audio_stt_price_per_hour"`
+	// USD per thousand DeepSeek search calls
+	DeepSeekSearchPricePer1k *float64 `json:"deepseek_search_price_per_1k"`
+	// USD per thousand DeepSeek fetch calls
+	DeepSeekFetchPricePer1k *float64 `json:"deepseek_fetch_price_per_1k"`
+	// USD per thousand DeepSeek OCR pages
+	DeepSeekOCRPricePer1kPages *float64 `json:"deepseek_ocr_price_per_1k_pages"`
+	// USD per ten thousand DeepSeek TTS characters
+	DeepSeekTTSPricePer10kChars *float64 `json:"deepseek_tts_price_per_10k_chars"`
+	// USD per DeepSeek ASR audio hour
+	DeepSeekASRPricePerHour *float64 `json:"deepseek_asr_price_per_hour"`
+	// DeepSeekModelToolBillingEnabled activates per-call surcharges on DeepSeek
+	// model server-side web tool calls; default false matches official zero-fee billing.
+	DeepSeekModelToolBillingEnabled bool `json:"deepseek_model_tool_billing_enabled"`
 }
 
 // DefaultBillingSettings returns policy values for an unconfigured billing
-// group. Long-context pricing is enabled, peak and free-Fast policy are
-// disabled, and batch-image discount and hold factors are 0.5 and 0.6. Optional
-// operation prices remain absent.
+// group. Long-context pricing is enabled, peak-rate pricing is disabled, and
+// batch-image discount and hold factors are 0.5 and 0.6. Optional operation
+// prices remain absent.
 func DefaultBillingSettings() BillingSettings {
 	return BillingSettings{
 		PeakRateMultiplier:           1,
@@ -77,7 +89,7 @@ func DefaultBillingSettings() BillingSettings {
 	}
 }
 
-// Clone returns settings with separate storage for all five optional prices.
+// Clone returns settings with separate storage for all ten optional prices.
 // Nil and explicit zero amounts retain their meanings, so callers can modify
 // copied amounts without altering the cached settings they read.
 func (s BillingSettings) Clone() BillingSettings {
@@ -100,6 +112,26 @@ func (s BillingSettings) Clone() BillingSettings {
 	if s.AudioSTTPricePerHour != nil {
 		v := *s.AudioSTTPricePerHour
 		s.AudioSTTPricePerHour = &v
+	}
+	if s.DeepSeekSearchPricePer1k != nil {
+		v := *s.DeepSeekSearchPricePer1k
+		s.DeepSeekSearchPricePer1k = &v
+	}
+	if s.DeepSeekFetchPricePer1k != nil {
+		v := *s.DeepSeekFetchPricePer1k
+		s.DeepSeekFetchPricePer1k = &v
+	}
+	if s.DeepSeekOCRPricePer1kPages != nil {
+		v := *s.DeepSeekOCRPricePer1kPages
+		s.DeepSeekOCRPricePer1kPages = &v
+	}
+	if s.DeepSeekTTSPricePer10kChars != nil {
+		v := *s.DeepSeekTTSPricePer10kChars
+		s.DeepSeekTTSPricePer10kChars = &v
+	}
+	if s.DeepSeekASRPricePerHour != nil {
+		v := *s.DeepSeekASRPricePerHour
+		s.DeepSeekASRPricePerHour = &v
 	}
 	return s
 }

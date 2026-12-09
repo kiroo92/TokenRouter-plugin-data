@@ -16,10 +16,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	catalogtest "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
@@ -340,7 +341,7 @@ func newGatewayModelsPricingConfigServiceForTest(groupID int64, platform string,
 	}
 	return testkit.NewPricingConfigService(repo, nil, routing.PricingConfigOptions{
 		Warn: slog.Warn,
-		Now:  time.Now, LoadLocation: pricingprovider.
+		Now:  time.Now, LoadLocation: pricing.
 			LoadPricingLocation,
 	},
 	)
@@ -657,11 +658,13 @@ func TestGatewayModels_AntigravityConfiguredModelMetadata(t *testing.T) {
 // DeepSeek and Claude names from Qoder execution model choices.
 func TestGatewayModels_QoderUsesExecutionModels(t *testing.T) {
 	groupID := int64(28)
+	qoderProvider := provider.Record{ID: 1, Platform: capability.PlatformQoder, Type: capability.ProviderTypeCosy, Credentials: map[string]any{}}
+	gatewaytestkit.SetQoderCatalog(&qoderProvider)
 	h := newGatewayModelsHandlerForTest(
 		&gatewayModelsProviderRepoStub{
 			byGroup: map[int64][]provider.Record{
 				groupID: {
-					{ID: 1, Platform: capability.PlatformQoder},
+					qoderProvider,
 				},
 			},
 		},
@@ -682,7 +685,7 @@ func TestGatewayModels_QoderUsesExecutionModels(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, "list", got.Object)
 	require.Contains(t, modelIDsForTest(got.Data), "deepseek-v4-pro")
-	require.Contains(t, modelIDsForTest(got.Data), "claude-opus-4-6")
+	require.Contains(t, modelIDsForTest(got.Data), "ultimate")
 }
 
 // TestGatewayModels_Grok45AdvertisesReasoningEffortForGrokBuild lists one
@@ -1324,14 +1327,17 @@ func TestGatewayModels_OpenAIEmptyListKeepsOpenAIResponseShape(t *testing.T) {
 
 // TestGatewayModels_QoderCustomModelsListFiltersConfiguredModels supplies three
 // whitelisted Qoder names and the same custom order. It checks the local
-// response returns those configured choices in that exact order.
+// response lists only the route still enabled in the account observation.
 func TestGatewayModels_QoderCustomModelsListFiltersConfiguredModels(t *testing.T) {
 	groupID := int64(29)
+	qoderProvider := provider.Record{ID: 1, Platform: capability.PlatformQoder, Type: capability.ProviderTypeCosy, Credentials: map[string]any{}}
+	qoderProvider.Credentials["model_whitelist"] = []string{"deepseek-v4-pro", "claude-sonnet-4-6", "lite"}
+	gatewaytestkit.SetQoderCatalog(&qoderProvider)
 	h := newGatewayModelsHandlerForTest(
 		&gatewayModelsProviderRepoStub{
 			byGroup: map[int64][]provider.Record{
 				groupID: {
-					{ID: 1, Platform: capability.PlatformQoder, Credentials: map[string]any{"model_whitelist": []string{"deepseek-v4-pro", "claude-sonnet-4-6", "lite"}}},
+					qoderProvider,
 				},
 			},
 		},
@@ -1356,7 +1362,7 @@ func TestGatewayModels_QoderCustomModelsListFiltersConfiguredModels(t *testing.T
 
 	var got gatewayModelsResponseForTest
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, []string{"deepseek-v4-pro", "claude-sonnet-4-6", "lite"}, modelIDsForTest(got.Data))
+	require.Equal(t, []string{"deepseek-v4-pro"}, modelIDsForTest(got.Data))
 }
 
 // TestGatewayModels_GroupRestrictionEmptyDoesNotFallBackToDefaults combines an

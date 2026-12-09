@@ -17,9 +17,12 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	openaicore "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -30,11 +33,11 @@ import (
 
 // openai_ws_passthrough_execution_adapter.go adapts dedicated WebSocket
 // requests and upstream failures to provider execution policy.
-// Dedicated Responses WS sessions prepare provider-scoped request frames
-// before forwarding them and inspect failure events before client delivery.
-// Authentication headers are refreshed for each dial attempt, while the
-// session core owns any single Agent Identity repair and decides whether an
-// initial failure can select another provider.
+// Dedicated Responses WS sessions prepare provider-scoped request frames,
+// resolve native continuity-carrier dialects, and inspect failure events before
+// client delivery. Authentication headers are refreshed for each dial attempt,
+// while the session core owns any single Agent Identity repair and decides
+// whether an initial failure can select another provider.
 //
 // Model and tool restoration share the HTTP request's captured state. Provider
 // policy runs before close or failover presentation; response.failed can
@@ -80,6 +83,70 @@ func (p *wsPassthroughAdapter) ModelAttributes(ctx context.Context, turn int, mo
 	}
 	p.attributeContext = ctx
 	return gatewayprovider.PrepareModelAttributeParameters(ctx, p.provider, model, body, service)
+}
+
+// ResolveNativeReplayDialect builds the target convert.Dialect for native
+// continuity-carrier replay on an outbound Responses WebSocket frame. It reuses
+// the turn's captured attribute context when present, resolves model catalog
+// rules under the openai_responses wire family so protocol-scoped rules do not
+// fall back to Chat Completions, and specializes conditional attributes against
+// body before constructing the dialect.
+func (p *wsPassthroughAdapter) ResolveNativeReplayDialect(ctx context.Context, model string, body []byte) (convert.Dialect, error) {
+	if p == nil || p.provider == nil {
+		return convert.Dialect{}, nil
+	}
+	resolvedCtx := p.attributeContext
+	if resolvedCtx == nil {
+		resolvedCtx = ctx
+	}
+	if resolvedCtx == nil && p.request != nil && p.request.Request != nil {
+		resolvedCtx = p.request.Request.Context()
+	}
+	if resolvedCtx == nil {
+		resolvedCtx = context.Background()
+	}
+	var service *routing.ModelAttributeService
+	if p.service != nil && p.service.Requests != nil && p.service.Requests.Readers != nil {
+		service = p.service.Requests.Readers.Attributes
+	}
+	if routing.ModelAttributesFromContext(resolvedCtx) == nil {
+		resolvedCtx = routing.WithModelAttributes(resolvedCtx, service)
+	}
+	result, err := gatewayprovider.ResolveModelAttributes(resolvedCtx, p.provider, model, service, string(protocol.ProtocolOpenAIResponses))
+	if err != nil {
+		return convert.Dialect{}, err
+	}
+	resolved := result.ForRequest(gatewayprovider.ModelRequestState(body))
+	return gatewayprovider.ConversionDialect(resolvedCtx, p.provider, resolved, protocol.ProtocolResponsesWebSocket), nil
+}
+
+// StripOutboundEffort removes wire reasoning effort fields from an outbound
+// WebSocket payload when the selected provider enables
+// effort_model_mapping_strip_effort and an effort-scoped model override matched.
+// Callers invoke this after usage metadata and failover snapshots capture the
+// pre-strip bytes so accounting and replacement providers keep intact effort.
+func (p *wsPassthroughAdapter) StripOutboundEffort(ctx context.Context, routingModel string, body []byte) []byte {
+	if p == nil || p.provider == nil || len(body) == 0 {
+		return body
+	}
+	effort := requeststate.ExtractRoutingReasoningEffort(body, protocol.ProtocolResponsesWebSocket)
+	sourceModel := strings.TrimSpace(routingModel)
+	if sourceModel == "" {
+		if plan, ok := requeststate.RoutePlanFromContext(ctx); ok {
+			if planned := plan.Models().GroupMappedModel; planned != "" {
+				sourceModel = planned
+			} else if requested := plan.Models().RequestedModel; requested != "" {
+				sourceModel = requested
+			}
+		}
+	}
+	if sourceModel == "" {
+		sourceModel = strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	}
+	if !gatewayprovider.ExecutionModelPolicy(p.provider).WithEffort(effort).ShouldStripWireEffort(ctx, sourceModel) {
+		return body
+	}
+	return requeststate.StripWireReasoningEffort(body, protocol.ProtocolResponsesWebSocket)
 }
 
 // IsLite reports whether this client frame requests Responses Lite handling.

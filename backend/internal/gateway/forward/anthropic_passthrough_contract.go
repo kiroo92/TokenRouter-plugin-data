@@ -57,6 +57,10 @@ type PassthroughPorts interface {
 	// model. The caller passes the already resolved request model and retains
 	// the returned bytes before updating the shared parsed body.
 	FilterSearchHistory([]byte, string) []byte
+	// CachePolicy applies group Anthropic prompt-cache breakpoint placement,
+	// four-breakpoint limit enforcement when active, and ephemeral TTL rewriting
+	// for the resolved passthrough model before parsed-body publication.
+	CachePolicy(context.Context, []byte, string) []byte
 	// ReadErrorBody captures bytes from the current failed upstream response.
 	// It can return partial bytes with a read error; the caller resets that
 	// evidence for health policy before choosing final error handling.
