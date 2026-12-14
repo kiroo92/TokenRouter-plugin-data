@@ -219,20 +219,6 @@ func (_c *GroupCreate) SetNillableAllowImageGeneration(v *bool) *GroupCreate {
 	return _c
 }
 
-// SetAllowBatchImageGeneration sets the "allow_batch_image_generation" field.
-func (_c *GroupCreate) SetAllowBatchImageGeneration(v bool) *GroupCreate {
-	_c.mutation.SetAllowBatchImageGeneration(v)
-	return _c
-}
-
-// SetNillableAllowBatchImageGeneration sets the "allow_batch_image_generation" field if the given value is not nil.
-func (_c *GroupCreate) SetNillableAllowBatchImageGeneration(v *bool) *GroupCreate {
-	if v != nil {
-		_c.SetAllowBatchImageGeneration(*v)
-	}
-	return _c
-}
-
 // SetRoutingPolicy sets the "routing_policy" field.
 func (_c *GroupCreate) SetRoutingPolicy(v jsontext.Value) *GroupCreate {
 	_c.mutation.SetRoutingPolicy(v)
@@ -250,6 +236,12 @@ func (_c *GroupCreate) SetNillableClaudeCodeOnly(v *bool) *GroupCreate {
 	if v != nil {
 		_c.SetClaudeCodeOnly(*v)
 	}
+	return _c
+}
+
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (_c *GroupCreate) SetClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupCreate {
+	_c.mutation.SetClaudeCodeAllowedClients(v)
 	return _c
 }
 
@@ -605,6 +597,20 @@ func (_c *GroupCreate) SetNillableRpmLimit(v *int) *GroupCreate {
 	return _c
 }
 
+// SetOpenaiPersistentEnabled sets the "openai_persistent_enabled" field.
+func (_c *GroupCreate) SetOpenaiPersistentEnabled(v bool) *GroupCreate {
+	_c.mutation.SetOpenaiPersistentEnabled(v)
+	return _c
+}
+
+// SetNillableOpenaiPersistentEnabled sets the "openai_persistent_enabled" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableOpenaiPersistentEnabled(v *bool) *GroupCreate {
+	if v != nil {
+		_c.SetOpenaiPersistentEnabled(*v)
+	}
+	return _c
+}
+
 // SetMaxReasoningEffort sets the "max_reasoning_effort" field.
 func (_c *GroupCreate) SetMaxReasoningEffort(v string) *GroupCreate {
 	_c.mutation.SetMaxReasoningEffort(v)
@@ -822,13 +828,13 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultAllowImageGeneration
 		_c.mutation.SetAllowImageGeneration(v)
 	}
-	if _, ok := _c.mutation.AllowBatchImageGeneration(); !ok {
-		v := group.DefaultAllowBatchImageGeneration
-		_c.mutation.SetAllowBatchImageGeneration(v)
-	}
 	if _, ok := _c.mutation.ClaudeCodeOnly(); !ok {
 		v := group.DefaultClaudeCodeOnly
 		_c.mutation.SetClaudeCodeOnly(v)
+	}
+	if _, ok := _c.mutation.ClaudeCodeAllowedClients(); !ok {
+		v := group.DefaultClaudeCodeAllowedClients
+		_c.mutation.SetClaudeCodeAllowedClients(v)
 	}
 	if _, ok := _c.mutation.ModelRoutingEnabled(); !ok {
 		v := group.DefaultModelRoutingEnabled
@@ -926,6 +932,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultRpmLimit
 		_c.mutation.SetRpmLimit(v)
 	}
+	if _, ok := _c.mutation.OpenaiPersistentEnabled(); !ok {
+		v := group.DefaultOpenaiPersistentEnabled
+		_c.mutation.SetOpenaiPersistentEnabled(v)
+	}
 	if _, ok := _c.mutation.MaxReasoningEffort(); !ok {
 		v := group.DefaultMaxReasoningEffort
 		_c.mutation.SetMaxReasoningEffort(v)
@@ -1002,11 +1012,11 @@ func (_c *GroupCreate) check() error {
 	if _, ok := _c.mutation.AllowImageGeneration(); !ok {
 		return &ValidationError{Name: "allow_image_generation", err: errors.New(`ent: missing required field "Group.allow_image_generation"`)}
 	}
-	if _, ok := _c.mutation.AllowBatchImageGeneration(); !ok {
-		return &ValidationError{Name: "allow_batch_image_generation", err: errors.New(`ent: missing required field "Group.allow_batch_image_generation"`)}
-	}
 	if _, ok := _c.mutation.ClaudeCodeOnly(); !ok {
 		return &ValidationError{Name: "claude_code_only", err: errors.New(`ent: missing required field "Group.claude_code_only"`)}
+	}
+	if _, ok := _c.mutation.ClaudeCodeAllowedClients(); !ok {
+		return &ValidationError{Name: "claude_code_allowed_clients", err: errors.New(`ent: missing required field "Group.claude_code_allowed_clients"`)}
 	}
 	if _, ok := _c.mutation.ModelRoutingEnabled(); !ok {
 		return &ValidationError{Name: "model_routing_enabled", err: errors.New(`ent: missing required field "Group.model_routing_enabled"`)}
@@ -1115,6 +1125,9 @@ func (_c *GroupCreate) check() error {
 	if _, ok := _c.mutation.RpmLimit(); !ok {
 		return &ValidationError{Name: "rpm_limit", err: errors.New(`ent: missing required field "Group.rpm_limit"`)}
 	}
+	if _, ok := _c.mutation.OpenaiPersistentEnabled(); !ok {
+		return &ValidationError{Name: "openai_persistent_enabled", err: errors.New(`ent: missing required field "Group.openai_persistent_enabled"`)}
+	}
 	if _, ok := _c.mutation.MaxReasoningEffort(); !ok {
 		return &ValidationError{Name: "max_reasoning_effort", err: errors.New(`ent: missing required field "Group.max_reasoning_effort"`)}
 	}
@@ -1220,10 +1233,6 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 		_spec.SetField(group.FieldAllowImageGeneration, field.TypeBool, value)
 		_node.AllowImageGeneration = value
 	}
-	if value, ok := _c.mutation.AllowBatchImageGeneration(); ok {
-		_spec.SetField(group.FieldAllowBatchImageGeneration, field.TypeBool, value)
-		_node.AllowBatchImageGeneration = value
-	}
 	if value, ok := _c.mutation.RoutingPolicy(); ok {
 		_spec.SetField(group.FieldRoutingPolicy, field.TypeJSON, value)
 		_node.RoutingPolicy = value
@@ -1231,6 +1240,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ClaudeCodeOnly(); ok {
 		_spec.SetField(group.FieldClaudeCodeOnly, field.TypeBool, value)
 		_node.ClaudeCodeOnly = value
+	}
+	if value, ok := _c.mutation.ClaudeCodeAllowedClients(); ok {
+		_spec.SetField(group.FieldClaudeCodeAllowedClients, field.TypeJSON, value)
+		_node.ClaudeCodeAllowedClients = value
 	}
 	if value, ok := _c.mutation.FallbackGroupID(); ok {
 		_spec.SetField(group.FieldFallbackGroupID, field.TypeInt64, value)
@@ -1343,6 +1356,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.RpmLimit(); ok {
 		_spec.SetField(group.FieldRpmLimit, field.TypeInt, value)
 		_node.RpmLimit = value
+	}
+	if value, ok := _c.mutation.OpenaiPersistentEnabled(); ok {
+		_spec.SetField(group.FieldOpenaiPersistentEnabled, field.TypeBool, value)
+		_node.OpenaiPersistentEnabled = value
 	}
 	if value, ok := _c.mutation.MaxReasoningEffort(); ok {
 		_spec.SetField(group.FieldMaxReasoningEffort, field.TypeString, value)
@@ -1688,18 +1705,6 @@ func (u *GroupUpsert) UpdateAllowImageGeneration() *GroupUpsert {
 	return u
 }
 
-// SetAllowBatchImageGeneration sets the "allow_batch_image_generation" field.
-func (u *GroupUpsert) SetAllowBatchImageGeneration(v bool) *GroupUpsert {
-	u.Set(group.FieldAllowBatchImageGeneration, v)
-	return u
-}
-
-// UpdateAllowBatchImageGeneration sets the "allow_batch_image_generation" field to the value that was provided on create.
-func (u *GroupUpsert) UpdateAllowBatchImageGeneration() *GroupUpsert {
-	u.SetExcluded(group.FieldAllowBatchImageGeneration)
-	return u
-}
-
 // SetRoutingPolicy sets the "routing_policy" field.
 func (u *GroupUpsert) SetRoutingPolicy(v jsontext.Value) *GroupUpsert {
 	u.Set(group.FieldRoutingPolicy, v)
@@ -1727,6 +1732,18 @@ func (u *GroupUpsert) SetClaudeCodeOnly(v bool) *GroupUpsert {
 // UpdateClaudeCodeOnly sets the "claude_code_only" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateClaudeCodeOnly() *GroupUpsert {
 	u.SetExcluded(group.FieldClaudeCodeOnly)
+	return u
+}
+
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (u *GroupUpsert) SetClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupUpsert {
+	u.Set(group.FieldClaudeCodeAllowedClients, v)
+	return u
+}
+
+// UpdateClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateClaudeCodeAllowedClients() *GroupUpsert {
+	u.SetExcluded(group.FieldClaudeCodeAllowedClients)
 	return u
 }
 
@@ -2120,6 +2137,18 @@ func (u *GroupUpsert) AddRpmLimit(v int) *GroupUpsert {
 	return u
 }
 
+// SetOpenaiPersistentEnabled sets the "openai_persistent_enabled" field.
+func (u *GroupUpsert) SetOpenaiPersistentEnabled(v bool) *GroupUpsert {
+	u.Set(group.FieldOpenaiPersistentEnabled, v)
+	return u
+}
+
+// UpdateOpenaiPersistentEnabled sets the "openai_persistent_enabled" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateOpenaiPersistentEnabled() *GroupUpsert {
+	u.SetExcluded(group.FieldOpenaiPersistentEnabled)
+	return u
+}
+
 // SetMaxReasoningEffort sets the "max_reasoning_effort" field.
 func (u *GroupUpsert) SetMaxReasoningEffort(v string) *GroupUpsert {
 	u.Set(group.FieldMaxReasoningEffort, v)
@@ -2412,20 +2441,6 @@ func (u *GroupUpsertOne) UpdateAllowImageGeneration() *GroupUpsertOne {
 	})
 }
 
-// SetAllowBatchImageGeneration sets the "allow_batch_image_generation" field.
-func (u *GroupUpsertOne) SetAllowBatchImageGeneration(v bool) *GroupUpsertOne {
-	return u.Update(func(s *GroupUpsert) {
-		s.SetAllowBatchImageGeneration(v)
-	})
-}
-
-// UpdateAllowBatchImageGeneration sets the "allow_batch_image_generation" field to the value that was provided on create.
-func (u *GroupUpsertOne) UpdateAllowBatchImageGeneration() *GroupUpsertOne {
-	return u.Update(func(s *GroupUpsert) {
-		s.UpdateAllowBatchImageGeneration()
-	})
-}
-
 // SetRoutingPolicy sets the "routing_policy" field.
 func (u *GroupUpsertOne) SetRoutingPolicy(v jsontext.Value) *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
@@ -2458,6 +2473,20 @@ func (u *GroupUpsertOne) SetClaudeCodeOnly(v bool) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateClaudeCodeOnly() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateClaudeCodeOnly()
+	})
+}
+
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (u *GroupUpsertOne) SetClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetClaudeCodeAllowedClients(v)
+	})
+}
+
+// UpdateClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateClaudeCodeAllowedClients() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateClaudeCodeAllowedClients()
 	})
 }
 
@@ -2913,6 +2942,20 @@ func (u *GroupUpsertOne) AddRpmLimit(v int) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateRpmLimit() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateRpmLimit()
+	})
+}
+
+// SetOpenaiPersistentEnabled sets the "openai_persistent_enabled" field.
+func (u *GroupUpsertOne) SetOpenaiPersistentEnabled(v bool) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetOpenaiPersistentEnabled(v)
+	})
+}
+
+// UpdateOpenaiPersistentEnabled sets the "openai_persistent_enabled" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateOpenaiPersistentEnabled() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateOpenaiPersistentEnabled()
 	})
 }
 
@@ -3382,20 +3425,6 @@ func (u *GroupUpsertBulk) UpdateAllowImageGeneration() *GroupUpsertBulk {
 	})
 }
 
-// SetAllowBatchImageGeneration sets the "allow_batch_image_generation" field.
-func (u *GroupUpsertBulk) SetAllowBatchImageGeneration(v bool) *GroupUpsertBulk {
-	return u.Update(func(s *GroupUpsert) {
-		s.SetAllowBatchImageGeneration(v)
-	})
-}
-
-// UpdateAllowBatchImageGeneration sets the "allow_batch_image_generation" field to the value that was provided on create.
-func (u *GroupUpsertBulk) UpdateAllowBatchImageGeneration() *GroupUpsertBulk {
-	return u.Update(func(s *GroupUpsert) {
-		s.UpdateAllowBatchImageGeneration()
-	})
-}
-
 // SetRoutingPolicy sets the "routing_policy" field.
 func (u *GroupUpsertBulk) SetRoutingPolicy(v jsontext.Value) *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
@@ -3428,6 +3457,20 @@ func (u *GroupUpsertBulk) SetClaudeCodeOnly(v bool) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateClaudeCodeOnly() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateClaudeCodeOnly()
+	})
+}
+
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (u *GroupUpsertBulk) SetClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetClaudeCodeAllowedClients(v)
+	})
+}
+
+// UpdateClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateClaudeCodeAllowedClients() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateClaudeCodeAllowedClients()
 	})
 }
 
@@ -3883,6 +3926,20 @@ func (u *GroupUpsertBulk) AddRpmLimit(v int) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateRpmLimit() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateRpmLimit()
+	})
+}
+
+// SetOpenaiPersistentEnabled sets the "openai_persistent_enabled" field.
+func (u *GroupUpsertBulk) SetOpenaiPersistentEnabled(v bool) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetOpenaiPersistentEnabled(v)
+	})
+}
+
+// UpdateOpenaiPersistentEnabled sets the "openai_persistent_enabled" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateOpenaiPersistentEnabled() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateOpenaiPersistentEnabled()
 	})
 }
 

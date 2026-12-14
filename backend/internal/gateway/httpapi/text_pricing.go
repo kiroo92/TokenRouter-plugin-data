@@ -104,7 +104,11 @@ func ResolveTextModelPricing(ctx context.Context, prices *admission.ModelPricing
 	}
 	target.Capabilities = &attributes
 	if attributes.Attributes.OutputOnly("image") {
-		if compact != nil || source == protocol.ProtocolResponsesCompact || source == protocol.ProtocolOpenAIChatCompletions || source == protocol.ProtocolAnthropicMessages {
+		if compact != nil ||
+			source == protocol.ProtocolResponsesCompact ||
+			source == protocol.ProtocolOpenAIChatCompletions ||
+			source == protocol.ProtocolAnthropicMessages ||
+			(source == protocol.ProtocolGeminiGenerateContent && target.Route.Protocol() != protocol.ProtocolGeminiGenerateContent) {
 			return "", nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model route produces only images")
 		}
 		return "", nil, nil
@@ -139,7 +143,6 @@ func CheckChatCostGuard(ctx context.Context, guard *admission.ChatCostGuard, req
 		Body:            body,
 		ServiceTier:     extractEstimatedServiceTier(body),
 		ReasoningEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
-		RateMultiplier:  effectiveEstimatedRateMultiplier(key, subscription),
 	})
 }
 
@@ -147,7 +150,21 @@ func CheckChatCostGuard(ctx context.Context, guard *admission.ChatCostGuard, req
 // admission before execution. Capability, missing-price, and cost-guard
 // rejections write local protocol errors and mark the request locally limited.
 func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovider.ExecutionProvider, body []byte, source protocol.ProtocolID) error {
-	model := gjson.GetBytes(body, "model").String()
+	reqCtx := c.Request.Context()
+	var requested, mapped string
+	// Gemini GenerateContent routes carry their client and group-mapped models
+	// out of band from the URL action path rather than a top-level JSON model member.
+	if source != protocol.ProtocolGeminiGenerateContent {
+		requested = strings.TrimSpace(gjson.GetBytes(body, "model").String())
+		mapped = requested
+	}
+	if requested == "" {
+		requested = requeststate.ClientModelFromContext(reqCtx)
+		mapped = requeststate.MappedModelFromContext(reqCtx)
+		if mapped == "" {
+			mapped = requested
+		}
+	}
 	key, _ := EffectiveAPIKey(c)
 	var compact *CompactExecutor
 	if source == protocol.ProtocolOpenAIResponses && IsOpenAIResponsesCompactPath(c) {
@@ -156,16 +173,19 @@ func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovid
 			compact = e.OpenAI.Text.Compact
 		}
 	}
-	billingModel, resolved, err := ResolveTextModelPricing(c.Request.Context(), e.Pricing, key, target, model, model, compact, source)
+	billingModel, resolved, err := ResolveTextModelPricing(reqCtx, e.Pricing, key, target, requested, mapped, compact, source)
 	if reason := apperror.Reason(err); reason == "MODEL_CAPABILITY_UNKNOWN" || reason == "MODEL_CAPABILITY_UNSUPPORTED" || reason == "MODEL_ATTRIBUTES_UNAVAILABLE" {
 		writeLocalTextError(c, source, apperror.FromError(err), reason)
 		return err
 	}
 	if errors.Is(err, admission.ErrModelPricingRejected) {
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-		if source == protocol.ProtocolAnthropicMessages {
+		switch source {
+		case protocol.ProtocolGeminiGenerateContent:
+			WriteGoogleError(c, http.StatusBadRequest, admission.ModelPricingUnavailableMessage)
+		case protocol.ProtocolAnthropicMessages:
 			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusBadRequest, "invalid_request_error", admission.ModelPricingUnavailableMessage, c.Writer.Written())
-		} else {
+		default:
 			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusBadRequest, "invalid_request_error", "model_pricing_unavailable", admission.ModelPricingUnavailableMessage, c.Writer.Written(), false)
 		}
 		return err
@@ -175,7 +195,7 @@ func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovid
 	}
 	if e.CostGuard != nil && resolved != nil {
 		sub, _ := SubscriptionFromContext(c)
-		if err = CheckChatCostGuard(c.Request.Context(), e.CostGuard, ErrorRequestID(c), key, sub, resolved, billingModel, body); err != nil {
+		if err = CheckChatCostGuard(reqCtx, e.CostGuard, ErrorRequestID(c), key, sub, resolved, billingModel, body); err != nil {
 			if admission.IsChatCostRejected(err) {
 				WriteChatCostRejectedError(c, source, err)
 			}
@@ -194,6 +214,10 @@ func WriteChatCostRejectedError(c *gin.Context, source protocol.ProtocolID, err 
 	status, code, msg, _ := BillingErrorDetails(err)
 	if status < http.StatusInternalServerError {
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	}
+	if source == protocol.ProtocolGeminiGenerateContent {
+		WriteGoogleError(c, status, msg)
+		return
 	}
 	errType := "invalid_request_error"
 	switch status {
@@ -224,26 +248,6 @@ func extractEstimatedServiceTier(body []byte) string {
 	return ""
 }
 
-// effectiveEstimatedRateMultiplier selects the subscription plan's group rate
-// when an active subscription covers the group, otherwise the group's base rate.
-func effectiveEstimatedRateMultiplier(key *apikey.APIKey, sub *billing.UserSubscription) float64 {
-	if key == nil {
-		return 1.0
-	}
-	if sub != nil && sub.Plan != nil && key.GroupID != nil && *key.GroupID > 0 {
-		mode, ok := billing.NormalizeAPIKeyBillingMode(key.BillingMode)
-		if !ok || mode != billing.APIKeyBillingModeBalance {
-			if rate, exists := sub.Plan.GroupRateMultipliers[*key.GroupID]; exists && rate >= 0 {
-				return rate
-			}
-		}
-	}
-	if key.Group != nil {
-		return key.Group.RateMultiplier
-	}
-	return 1.0
-}
-
 // writeLocalTextError reports pre-dispatch validation once in the client protocol.
 // Request handlers can receive the same error after forwarding returns. The
 // handled marker prevents a second terminal response, including after keepalives.
@@ -252,6 +256,10 @@ func writeLocalTextError(c *gin.Context, source protocol.ProtocolID, failure *ap
 		return
 	}
 	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	if source == protocol.ProtocolGeminiGenerateContent {
+		WriteGoogleError(c, int(failure.Code), failure.Message)
+		return
+	}
 	if source == protocol.ProtocolAnthropicMessages {
 		DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, int(failure.Code), "invalid_request_error", failure.Message, c.Writer.Written())
 	} else {

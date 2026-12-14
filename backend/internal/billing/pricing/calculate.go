@@ -229,8 +229,8 @@ func ConfigTierOverridePrice(baseStandard, baseTier, configStandard float64) flo
 // Omitted text and cache buckets retain their selected base values, while
 // replaced standard buckets derive priority amounts from the previous ratio. A
 // cache-write override covers both TTLs unless a separate hourly amount is
-// supplied. Card image rules apply to every resulting tier: absent or zero
-// image input uses text input, and absent image output becomes free.
+// supplied. Each tier uses its text input rate for omitted image input.
+// Explicit zero image input and omitted image output are free.
 func ApplyConfigTokenPriceOverrides(pricing *ModelPricing, configPricing *ModelPricingEntry) {
 	if pricing == nil || configPricing == nil {
 		return
@@ -345,8 +345,14 @@ func ComputeTokenBreakdownAt(pricing *ModelPricing, tokens UsageTokens, rateMult
 	return ComputeTokenBreakdownAtWithFamily(pricing, tokens, rateMultiplier, serviceTier, applyLongCtx, at, "")
 }
 
-// ComputeTokenBreakdownAtWithFamily runs ComputeTokenBreakdownAt while carrying
-// the caller's fallback cache-write family into SettleCacheWrite.
+// ComputeTokenBreakdownAtWithFamily prices the same usage as ComputeTokenBreakdownAt
+// and passes the caller's fallback cache-write family to SettleCacheWrite.
+// The selected context and service tier determine the text rate before any
+// unpriced image input inherits it.
+//
+// Only uncached image tokens split out of ordinary input. A free image rate
+// still removes that subset from the text charge, while reported image cache
+// hits remain subject to cache pricing.
 func ComputeTokenBreakdownAtWithFamily(
 	pricing *ModelPricing,
 	tokens UsageTokens,
@@ -441,27 +447,13 @@ func ComputeTokenBreakdownAtWithFamily(
 	}
 
 	bd := &CostBreakdown{}
-	// Split reported image input from the aggregate input bucket before charging.
-	// Separate text and image components keep reconciliation able to identify
-	// their rates without adding the image subset twice.
-	if tokens.ImageInputTokens > 0 {
-		imageInputTokens := max(tokens.ImageInputTokens-tokens.ImageCacheReadTokens, 0)
-		textInputTokens := tokens.InputTokens - imageInputTokens
-		// Reported image input can exceed its aggregate; cap the image subset at that
-		// aggregate so splitting cannot create a negative text-input component.
-		if textInputTokens < 0 {
-			textInputTokens = 0
-			imageInputTokens = tokens.InputTokens
-		}
-		imageInputPrice := pricing.ImageInputPricePerToken
-		if imageInputPrice == 0 {
-			imageInputPrice = inputPrice
-		}
-		bd.InputCost = float64(textInputTokens) * inputPrice
-		bd.ImageInputCost = float64(imageInputTokens) * imageInputPrice
-	} else {
-		bd.InputCost = float64(tokens.InputTokens) * inputPrice
+	imageInputPrice := pricing.ImageInputPricePerToken
+	// Defer inheritance until the text rate includes priority and context
+	// adjustments. An explicit zero already prices the entire image subset.
+	if imageInputPrice == 0 && !pricing.ImageInputPriceExplicit {
+		imageInputPrice = inputPrice
 	}
+	bd.InputCost, bd.ImageInputCost = tokens.inputCosts(inputPrice, imageInputPrice)
 
 	// Keep text and image output in distinct recorded buckets; remove the image
 	// count from aggregate output and cap the remaining text count at zero.
@@ -514,6 +506,22 @@ func ComputeTokenBreakdownAtWithFamily(
 	bd.LongContextBillingApplied = baselineCost != nil && bd.ActualCost > baselineCost.ActualCost
 
 	return bd
+}
+
+// inputCosts returns separate text and image charges at the selected
+// per-token rates. InputTokens already excludes cache hits. ImageInputTokens
+// can include cached images, so only its uncached portion is eligible for
+// the image rate.
+//
+// For example, with ten ordinary inputs, eight images and two image cache
+// hits, six inputs use the image rate and four use the text rate. The
+// caller charges the two cache hits separately.
+func (tokens UsageTokens) inputCosts(textRate, imageRate float64) (textCost, imageCost float64) {
+	// Cap the image subset at ordinary input so excessive modality counts
+	// cannot produce a negative text charge or additional billable tokens.
+	images := min(tokens.InputTokens, max(tokens.ImageInputTokens-tokens.ImageCacheReadTokens, 0))
+	text := tokens.InputTokens - images
+	return float64(text) * textRate, float64(images) * imageRate
 }
 
 // ComputeCacheCreationCost returns cache-creation cost from SettleCacheWrite
@@ -680,10 +688,27 @@ func isImageDimensionRequestCard(tiers []PricingInterval) bool {
 	return hasImageDimension
 }
 
-// buildConfiguredImageDisplayPricing quotes configured 1K, 2K, and 4K amounts
-// from an image or dimension-labeled per-request card. Declared zero prices
-// remain visible as free dimensions, while negative or nonfinite prices and
-// rates are rejected.
+// HasExplicitImageTierLabel reports whether resolved carries an explicit
+// RequestTiers entry whose classified image billing tier matches targetTier.
+func HasExplicitImageTierLabel(resolved *ResolvedPricing, targetTier string) bool {
+	if resolved == nil || strings.TrimSpace(targetTier) == "" {
+		return false
+	}
+	for _, tier := range resolved.RequestTiers {
+		if tier.PerRequestPrice == nil {
+			continue
+		}
+		if cardTier, ok := ClassifyImageBillingTier(tier.TierLabel); ok && strings.EqualFold(cardTier, targetTier) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildConfiguredImageDisplayPricing quotes configured 1K, 2K, 4K, and explicit
+// 8K amounts from an image or dimension-labeled per-request card. Declared zero
+// prices remain visible as free dimensions, while negative or nonfinite prices
+// and rates are rejected.
 func buildConfiguredImageDisplayPricing(resolved *ResolvedPricing, rateMultiplier float64) (ModelDisplayPricing, bool) {
 	if resolved == nil || math.IsNaN(rateMultiplier) || math.IsInf(rateMultiplier, 0) {
 		return ModelDisplayPricing{}, false
@@ -692,8 +717,12 @@ func buildConfiguredImageDisplayPricing(resolved *ResolvedPricing, rateMultiplie
 		rateMultiplier = 0
 	}
 	result := ModelDisplayPricing{PricingMode: "image", PriceStatus: "priced"}
-	prices := []*float64{&result.ImagePrice1K, &result.ImagePrice2K, &result.ImagePrice4K}
-	for i, size := range []string{"1K", "2K", "4K"} {
+	prices := []*float64{&result.ImagePrice1K, &result.ImagePrice2K, &result.ImagePrice4K, &result.ImagePrice8K}
+	sizes := []string{"1K", "2K", "4K"}
+	if HasExplicitImageTierLabel(resolved, ImageBillingSize8K) {
+		sizes = append(sizes, ImageBillingSize8K)
+	}
+	for i, size := range sizes {
 		value, found := ConfiguredImageUnitPrice(resolved, size)
 		if !found {
 			continue

@@ -37,7 +37,7 @@ import (
 // KeyApiKeyAuthSnapshotVersion identifies the serialized fields accepted by
 // positive-cache reconstruction, requiring older snapshots to reload
 // authentication data.
-const KeyApiKeyAuthSnapshotVersion = 51
+const KeyApiKeyAuthSnapshotVersion = 54
 
 // KeyApiKeyAuthCacheConfig stores captured local, shared and negative cache
 // lifetime choices.
@@ -783,9 +783,9 @@ func KeyAuthGroupSnapshotFromGroup(group *routing.Group) *APIKeyAuthGroupSnapsho
 		RateMultiplier:                  group.RateMultiplier,
 		SessionIsolationEnabled:         group.SessionIsolationEnabled,
 		AllowImageGeneration:            group.AllowImageGeneration,
-		AllowBatchImageGeneration:       group.AllowBatchImageGeneration,
 		RoutingPolicy:                   group.RoutingPolicy.Clone(),
 		ClaudeCodeOnly:                  group.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:        slices.Clone(group.ClaudeCodeAllowedClients),
 		FallbackGroupID:                 clonePointer(group.FallbackGroupID),
 		FallbackGroupIDOnInvalidRequest: clonePointer(group.FallbackGroupIDOnInvalidRequest),
 		UnavailableFallbackGroupID:      clonePointer(group.UnavailableFallbackGroupID),
@@ -809,6 +809,7 @@ func KeyAuthGroupSnapshotFromGroup(group *routing.Group) *APIKeyAuthGroupSnapsho
 		DefaultMappedModel:              group.DefaultMappedModel,
 		ModelsListConfig:                cloneModelsList(group.ModelsListConfig),
 		RPMLimit:                        group.RPMLimit,
+		OpenAIPersistentDisabled:        group.OpenAIPersistentDisabled,
 		MaxReasoningEffort:              group.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit:     group.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:         slices.Clone(group.ReasoningEffortMappings),
@@ -834,9 +835,9 @@ func KeyGroupFromAuthSnapshot(snapshot *APIKeyAuthGroupSnapshot) *routing.Group 
 		RateMultiplier:                  snapshot.RateMultiplier,
 		SessionIsolationEnabled:         snapshot.SessionIsolationEnabled,
 		AllowImageGeneration:            snapshot.AllowImageGeneration,
-		AllowBatchImageGeneration:       snapshot.AllowBatchImageGeneration,
 		RoutingPolicy:                   snapshot.RoutingPolicy.Clone(),
 		ClaudeCodeOnly:                  snapshot.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:        slices.Clone(snapshot.ClaudeCodeAllowedClients),
 		FallbackGroupID:                 clonePointer(snapshot.FallbackGroupID),
 		FallbackGroupIDOnInvalidRequest: clonePointer(snapshot.FallbackGroupIDOnInvalidRequest),
 		UnavailableFallbackGroupID:      clonePointer(snapshot.UnavailableFallbackGroupID),
@@ -860,6 +861,7 @@ func KeyGroupFromAuthSnapshot(snapshot *APIKeyAuthGroupSnapshot) *routing.Group 
 		DefaultMappedModel:              snapshot.DefaultMappedModel,
 		ModelsListConfig:                cloneModelsList(snapshot.ModelsListConfig),
 		RPMLimit:                        snapshot.RPMLimit,
+		OpenAIPersistentDisabled:        snapshot.OpenAIPersistentDisabled,
 		MaxReasoningEffort:              snapshot.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit:     snapshot.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:         slices.Clone(snapshot.ReasoningEffortMappings),

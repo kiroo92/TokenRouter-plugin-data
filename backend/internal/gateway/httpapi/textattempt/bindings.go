@@ -33,13 +33,22 @@ type ForwardPorts struct {
 	// Bedrock client compatibility transformation
 	BedrockCompat func(*gin.Context, []byte, string, *gatewaycapture.ExecutionProvider, *int64) []byte
 	// Antigravity Messages attempt execution
-	ForwardAntigravity func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, bool) (*forwardcore.MessagesResult, error)
+	ForwardAntigravity func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error)
 	// Antigravity native Gemini execution
-	ForwardAntigravityGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte, bool, ...forwardcore.GeminiSessionOption) (*forwardcore.MessagesResult, error)
+	ForwardAntigravityGemini func(
+		context.Context, *gin.Context, *gatewaycapture.ExecutionProvider,
+		string, string, bool, []byte, ...forwardcore.GeminiSessionOption,
+	) (*forwardcore.MessagesResult, error)
 	// Gemini Messages conversion execution
 	ForwardGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error)
 	// native Gemini action execution
 	ForwardGeminiNative func(ctx context.Context, c *gin.Context, provider *gatewaycapture.ExecutionProvider, originalModel string, action string, stream bool, body []byte) (*forwardcore.MessagesResult, error)
+	// converted non-Gemini generation execution for Gemini GenerateContent clients
+	ForwardGeminiConverted func(ctx context.Context, c *gin.Context, target *gatewaycapture.ExecutionProvider, body []byte, cacheKey, clientModel, mappedModel string, stream bool) (*forwardcore.OpenAIResult, error)
+	// converted non-Gemini token counting execution for Gemini countTokens clients
+	ForwardGeminiCountTokens func(ctx context.Context, c *gin.Context, target *gatewaycapture.ExecutionProvider, body []byte, clientModel, mappedModel string) error
+	// optional model-attribute catalog reader for native Gemini trc1 replay preparation
+	GeminiAttributes *routing.ModelAttributeService
 	// native Messages attempt execution
 	ForwardMessages func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, *requeststate.ParsedRequest) (*forwardcore.MessagesResult, error)
 	// digest-based Gemini affinity persistence
@@ -81,9 +90,10 @@ type Bindings struct {
 	// authorized replacement-group funding resolver
 	ResolveFallback func(context.Context, *apikey.APIKey, int64, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error)
 	// model availability failure diagnoser
-	Diagnoser routing.ModelAvailabilityDiagnoser
-	Quota     gatewaycapture.QuotaUpdater // Key quota update service
-	Recorder  *completion.Recorder        // shared usage completion recorder
+	Diagnoser      routing.ModelAvailabilityDiagnoser
+	Quota          gatewaycapture.QuotaUpdater // Key quota update service
+	Recorder       *completion.Recorder        // shared Messages usage completion recorder
+	OpenAIRecorder *completion.Recorder        // optional compatible completion recorder for converted Gemini attempts
 	// Pricing optionally checks attempt billing models before generation.
 	// Nil keeps this admission check disabled while the selected platform
 	// execution path remains available.
@@ -110,6 +120,12 @@ type Bindings struct {
 type messageExecutionDependencies struct {
 	// native Gemini action execution
 	forwardGeminiNative func(ctx context.Context, c *gin.Context, provider *gatewaycapture.ExecutionProvider, originalModel string, action string, stream bool, body []byte) (*forwardcore.MessagesResult, error)
+	// converted non-Gemini generation execution for Gemini GenerateContent clients
+	forwardGeminiConverted func(ctx context.Context, c *gin.Context, target *gatewaycapture.ExecutionProvider, body []byte, cacheKey, clientModel, mappedModel string, stream bool) (*forwardcore.OpenAIResult, error)
+	// converted non-Gemini token counting execution for Gemini countTokens clients
+	forwardGeminiCountTokens func(ctx context.Context, c *gin.Context, target *gatewaycapture.ExecutionProvider, body []byte, clientModel, mappedModel string) error
+	// optional model-attribute catalog reader for native Gemini trc1 replay preparation
+	geminiAttributes *routing.ModelAttributeService
 	// digest-based Gemini affinity persistence
 	saveGeminiSession func(_ context.Context, groupID int64, prefixHash, digestChain, uuid string, providerID int64, oldDigestChain string) error
 	// native Gemini exhaustion presentation
@@ -142,11 +158,14 @@ type messageExecutionDependencies struct {
 	// native Messages attempt execution
 	forwardMessages func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, *requeststate.ParsedRequest) (*forwardcore.MessagesResult, error)
 	// Antigravity Messages attempt execution
-	forwardAntigravity func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, bool) (*forwardcore.MessagesResult, error)
+	forwardAntigravity func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error)
 	// Gemini Messages conversion execution
 	forwardGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error)
 	// Antigravity native Gemini execution
-	forwardAntigravityGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte, bool, ...forwardcore.GeminiSessionOption) (*forwardcore.MessagesResult, error)
+	forwardAntigravityGemini func(
+		context.Context, *gin.Context, *gatewaycapture.ExecutionProvider,
+		string, string, bool, []byte, ...forwardcore.GeminiSessionOption,
+	) (*forwardcore.MessagesResult, error)
 	// mapped Claude failure presentation
 	writeMappedClaudeError func(*gin.Context, *gatewaycapture.ExecutionProvider, int, string, []byte) error
 	// authorized replacement-group funding resolver
@@ -156,8 +175,10 @@ type messageExecutionDependencies struct {
 	// model availability failure diagnoser
 	diagnoser     routing.ModelAvailabilityDiagnoser
 	apiKeyService gatewaycapture.QuotaUpdater // Key quota update service
-	// shared usage completion recorder
+	// shared Messages usage completion recorder
 	recorder *completion.Recorder
+	// compatible completion recorder for converted Gemini attempts
+	openAIRecorder *completion.Recorder
 	// pricing enables billing-model admission for generation attempts when
 	// nonnil. A nil service leaves preflight disabled; the platform still
 	// handles its selected action.
@@ -197,12 +218,19 @@ type messageExecutionDependencies struct {
 // every operation used by their selected entry kind.
 func New(b Bindings) *Runtime {
 	output := gatewayhttp.MessagesErrorOutput{Rules: b.Errors}
+	openAIRecorder := b.OpenAIRecorder
+	if openAIRecorder == nil {
+		openAIRecorder = b.Recorder
+	}
 	d := &messageExecutionDependencies{
 		bedrockCompat:                     b.Forward.BedrockCompat,
 		forwardAntigravity:                b.Forward.ForwardAntigravity,
 		forwardAntigravityGemini:          b.Forward.ForwardAntigravityGemini,
 		forwardGemini:                     b.Forward.ForwardGemini,
 		forwardGeminiNative:               b.Forward.ForwardGeminiNative,
+		forwardGeminiConverted:            b.Forward.ForwardGeminiConverted,
+		forwardGeminiCountTokens:          b.Forward.ForwardGeminiCountTokens,
+		geminiAttributes:                  b.Forward.GeminiAttributes,
 		forwardMessages:                   b.Forward.ForwardMessages,
 		saveGeminiSession:                 b.Forward.SaveGeminiSession,
 		writeMappedClaudeError:            b.Forward.WriteMappedClaudeError,
@@ -221,6 +249,7 @@ func New(b Bindings) *Runtime {
 		diagnoser:                         b.Diagnoser,
 		apiKeyService:                     b.Quota,
 		recorder:                          b.Recorder,
+		openAIRecorder:                    openAIRecorder,
 		pricing:                           b.Pricing,
 		costGuard:                         b.CostGuard,
 		concurrencyHelper:                 b.Concurrency,

@@ -16,7 +16,6 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -54,7 +53,6 @@ func (p *OpenAIResponseOutput) AnthropicDirectOptions(c *gin.Context, provider *
 		InvalidJSON: func(ctx context.Context, r *http.Response, body []byte, err error, model string) error {
 			return gatewayprovider.NonJSONUpstreamFailure(ctx, p.Observer, r, provider, body, err, model)
 		},
-		ForceCache: requeststate.IsForceCacheBilling, ClassifyCache: anthropic.ClassifyResponseInputAsCacheRead,
 		CopyHeaders:  func(dst, src http.Header) { WriteAnthropicPassthroughHeaders(dst, src, p.Headers) },
 		ReverseTools: func(body []byte) []byte { return ReverseToolNamesIfPresent(c, body) },
 		MaxLineSize: func() int {
@@ -102,6 +100,8 @@ func (p *OpenAIResponseOutput) ConvertedAnthropicOptions(
 
 	writeLocalTerminal := func(status int, errType, code, message string) {
 		switch {
+		case source == protocol.ProtocolGeminiGenerateContent:
+			WriteGoogleError(c, status, message)
 		case source == protocol.ProtocolAnthropicMessages:
 			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, message, true)
 		case source == protocol.ProtocolOpenAIResponses || InboundIsResponses(c):
@@ -115,6 +115,10 @@ func (p *OpenAIResponseOutput) ConvertedAnthropicOptions(
 	}
 
 	writeUnstarted := func(status int, errType, code, message string) {
+		if source == protocol.ProtocolGeminiGenerateContent {
+			WriteGoogleError(c, status, message)
+			return
+		}
 		if CommittedSSE(c) {
 			writeLocalTerminal(status, errType, code, message)
 			return

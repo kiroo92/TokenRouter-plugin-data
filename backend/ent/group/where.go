@@ -115,11 +115,6 @@ func AllowImageGeneration(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldAllowImageGeneration, v))
 }
 
-// AllowBatchImageGeneration applies equality check predicate on the "allow_batch_image_generation" field. It's identical to AllowBatchImageGenerationEQ.
-func AllowBatchImageGeneration(v bool) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldAllowBatchImageGeneration, v))
-}
-
 // ClaudeCodeOnly applies equality check predicate on the "claude_code_only" field. It's identical to ClaudeCodeOnlyEQ.
 func ClaudeCodeOnly(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldClaudeCodeOnly, v))
@@ -228,6 +223,11 @@ func DefaultMappedModel(v string) predicate.Group {
 // RpmLimit applies equality check predicate on the "rpm_limit" field. It's identical to RpmLimitEQ.
 func RpmLimit(v int) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldRpmLimit, v))
+}
+
+// OpenaiPersistentEnabled applies equality check predicate on the "openai_persistent_enabled" field. It's identical to OpenaiPersistentEnabledEQ.
+func OpenaiPersistentEnabled(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldOpenaiPersistentEnabled, v))
 }
 
 // MaxReasoningEffort applies equality check predicate on the "max_reasoning_effort" field. It's identical to MaxReasoningEffortEQ.
@@ -853,16 +853,6 @@ func AllowImageGenerationEQ(v bool) predicate.Group {
 // AllowImageGenerationNEQ applies the NEQ predicate on the "allow_image_generation" field.
 func AllowImageGenerationNEQ(v bool) predicate.Group {
 	return predicate.Group(sql.FieldNEQ(FieldAllowImageGeneration, v))
-}
-
-// AllowBatchImageGenerationEQ applies the EQ predicate on the "allow_batch_image_generation" field.
-func AllowBatchImageGenerationEQ(v bool) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldAllowBatchImageGeneration, v))
-}
-
-// AllowBatchImageGenerationNEQ applies the NEQ predicate on the "allow_batch_image_generation" field.
-func AllowBatchImageGenerationNEQ(v bool) predicate.Group {
-	return predicate.Group(sql.FieldNEQ(FieldAllowBatchImageGeneration, v))
 }
 
 // RoutingPolicyIsNil applies the IsNil predicate on the "routing_policy" field.
@@ -1778,6 +1768,16 @@ func RpmLimitLT(v int) predicate.Group {
 // RpmLimitLTE applies the LTE predicate on the "rpm_limit" field.
 func RpmLimitLTE(v int) predicate.Group {
 	return predicate.Group(sql.FieldLTE(FieldRpmLimit, v))
+}
+
+// OpenaiPersistentEnabledEQ applies the EQ predicate on the "openai_persistent_enabled" field.
+func OpenaiPersistentEnabledEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldOpenaiPersistentEnabled, v))
+}
+
+// OpenaiPersistentEnabledNEQ applies the NEQ predicate on the "openai_persistent_enabled" field.
+func OpenaiPersistentEnabledNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldOpenaiPersistentEnabled, v))
 }
 
 // MaxReasoningEffortEQ applies the EQ predicate on the "max_reasoning_effort" field.

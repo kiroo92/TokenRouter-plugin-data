@@ -41,8 +41,9 @@ import (
 // entry_bindings.go binds WebSocket entry operations to HTTP authentication,
 // routing, admission, and completion services. Later turns reauthenticate
 // against current identity and funding data. The refreshed Key is published
-// separately for request allowance checks; routing and completion continue to
-// use the connection's original Key and subscription references. An accepted
+// separately for request allowance checks. Routing and completion retain the
+// connection's original Key, while automatic cost holds reload the grants
+// available to that payer and group before reserving each turn. An accepted
 // request's background completion therefore needs a turn-specific request ID
 // and capture context even when several turns share one Gin request.
 //
@@ -169,6 +170,7 @@ func (p openAIWSHTTPBackend) Access(c *gin.Context) (*gatewayws.EntryKey, bool) 
 	}
 	if key.Group != nil {
 		out.Group = &gatewayws.EntryGroup{
+			OpenAIPersistentDisabled:    !key.Group.AllowsOpenAIPersistent(),
 			MaxReasoningEffort:          key.Group.MaxReasoningEffort,
 			MaxReasoningEffortOverLimit: key.Group.MaxReasoningEffortOverLimit,
 			ReasoningEffortMappings:     append([]routing.ReasoningEffortMapping(nil), key.Group.ReasoningEffortMappings...),
@@ -455,6 +457,9 @@ func (p *openAIWSEntryAdapter) AuthorizeTurn(ctx context.Context) error {
 	}
 	if key == nil || key.Group == nil || !key.Group.AllowsClientProtocol(protocol.ProtocolResponsesWebSocket) {
 		return errors.New("responses websocket protocol is not allowed by group")
+	}
+	if requeststate.ResponsesFeatures(ctx).Persistent && !key.Group.AllowsOpenAIPersistent() {
+		return gatewayws.ErrPersistentReasoningDisabled
 	}
 	funding, err := admission.ResolveFundingFromKey(ctx, key, p.bindings.Subscriptions, true)
 	if err != nil {
@@ -751,6 +756,13 @@ func (t *openAIWSEntryTarget) EnforceClient(ctx context.Context, first []byte) e
 
 // ResolveRouting rechecks the selected provider's model capability, verifies
 // pricing, and enforces per-turn chat cost guard admission for WS ingress.
+// Automatic holds need current grants because earlier turns may have exhausted
+// one or more subscriptions since the connection opened.
+//
+// Passthrough can resolve models before the turn's Key reauthorization. Read
+// funding independently for the connection's fixed payer and group without
+// replacing the subscription captured for completion. A failed lookup cannot
+// establish wallet-only funding and stops the turn.
 func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, responses bool, payload []byte) (string, error) {
 	capability := provider.OpenAIEndpointCapabilityTextGeneration
 	if responses {
@@ -766,7 +778,17 @@ func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, 
 		return "", err
 	}
 	if t.root.bindings.CostGuard != nil && resolved != nil {
-		if err = gatewayhttp.CheckChatCostGuard(ctx, t.root.bindings.CostGuard, telemetry.RequestIDValue(ctx), t.root.key, t.root.subscription, resolved, billingModel, payload); err != nil {
+		guard := t.root.bindings.CostGuard
+		sub := t.root.subscription
+		if reader := t.root.bindings.Subscriptions; reader != nil &&
+			apikey.APIKeyEffectiveBillingMode(t.root.key) == billing.APIKeyBillingModeAuto && guard.Enabled(ctx) {
+			funding, fundingErr := admission.ResolveFundingFromKey(ctx, t.root.key, reader, true)
+			if fundingErr != nil {
+				return "", errors.Join(admission.ErrChatCostRejected, billing.ErrBillingServiceUnavailable.WithCause(fundingErr))
+			}
+			sub = funding.Subscription
+		}
+		if err = gatewayhttp.CheckChatCostGuard(ctx, guard, telemetry.RequestIDValue(ctx), t.root.key, sub, resolved, billingModel, payload); err != nil {
 			if status, _, _, _ := gatewayhttp.BillingErrorDetails(err); status < http.StatusInternalServerError {
 				gatewayhttp.MarkOpsClientBusinessLimited(t.root.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 			}
@@ -847,6 +869,7 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 		return errors.New("unsupported websocket HTTP frame adapter")
 	}
 	old := &gatewayws.OpenAIIngressHooks{
+		Chain:                       hooks.Chain,
 		ContextForTurn:              hooks.ContextForTurn,
 		ClientLifecycleContext:      hooks.ClientLifecycleContext,
 		InitialRequestModel:         hooks.InitialRequestModel,

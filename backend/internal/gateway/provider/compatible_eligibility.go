@@ -70,6 +70,11 @@ func CompatibleEligibilityReason(ctx context.Context, provider *ExecutionProvide
 	if platform != "" && provider.Record.Platform != platform {
 		return "platform_mismatch"
 	}
+	source, _ := requeststate.ClientProtocolFromContext(ctx)
+	if !requeststate.IsClaudeCodeRestrictionBypassed(ctx) &&
+		!provider.Record.AllowsClaudeCodeClient(source, requeststate.GetClaudeCodeClientType(ctx)) {
+		return "claude_code_client_required"
+	}
 	// Eligibility stages short-circuit for stable diagnostic ordering. A healthy
 	// record rejected by protocol or model policy uses this existing model-window reason.
 	if !ExecutionModelPolicy(provider).Schedulable(ctx, requestedModel) {
@@ -237,4 +242,62 @@ func SupportsRequestCapability(ctx context.Context, provider *ExecutionProvider,
 		}
 	}
 	return provideradapter.SupportsOpenAIEndpoint(ExecutionProtocolRecord(provider), capability)
+}
+
+// CheckResponsesFeatures rechecks a fixed or hydrated provider using the
+// group model. Apply provider mapping exactly once for this check, matching
+// the scheduler's candidate resolution before any outbound model rewrite.
+func CheckResponsesFeatures(ctx context.Context, target *ExecutionProvider, model string) error {
+	if !requeststate.ResponsesFeatures(ctx).Native() {
+		return nil
+	}
+	mapped := ExecutionModelPolicy(target).UpstreamModel(ctx, model)
+	resolved, err := ResolveModelAttributes(ctx, target, mapped, nil)
+	if err != nil {
+		return err
+	}
+	return CheckResolvedResponsesFeatures(ctx, target, resolved)
+}
+
+// CheckResolvedResponsesFeatures validates transport and final model together.
+// The same admission rule applies to fixed WS turns, hydrated candidates
+// and HTTP retries. An ordinary request adds no transport restrictions.
+//
+// Native Responses can cross a WebSocket to HTTP bridge while preserving
+// the tool protocol. A Chat conversion loses video items and OAuth Lite
+// rejects hosted tools even when passthrough is enabled. These are local
+// capability failures, so callers retain healthy providers for other traffic.
+func CheckResolvedResponsesFeatures(ctx context.Context, target *ExecutionProvider, resolved modelrules.Resolution) error {
+	features := requeststate.ResponsesFeatures(ctx)
+	if !features.Native() {
+		return nil
+	}
+	route := target.Route.Protocol()
+	// An unresolved route uses the provider's ordinary dispatch decision.
+	// An explicit conversion must retain Responses at the upstream boundary.
+	native := route == "" || route == protocolcore.ProtocolOpenAIResponses ||
+		route == protocolcore.ProtocolResponsesWebSocket || route == protocolcore.ProtocolResponsesCompact
+	if !native || ExecutionModelPolicy(target).RawChat() || !target.View().IsOpenAI() {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "This request requires a native OpenAI Responses route")
+	}
+	if features.Lite && target.View().IsOpenAIOAuth() && (features.HostedClock || features.Video) {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "OAuth Responses Lite cannot forward hosted clock or video_read tools")
+	}
+
+	// Evaluate each native Responses requirement through the resolved route
+	// rules so catalog modalities, reference models, and administrator overrides
+	// govern first-party OpenAI models and custom relays consistently.
+	if features.Audio && !resolved.SupportsResponsesAudio() {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not accept audio input")
+	}
+	if (features.Persistent || features.TimingHistory) && !resolved.SupportsResponsesPersistent() {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not support persistent reasoning")
+	}
+	if features.HostedClock && !resolved.SupportsResponsesHostedClock() {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not support the requested Responses tool")
+	}
+	if features.Video && !resolved.SupportsResponsesVideoRead() {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not support the requested Responses tool")
+	}
+	return nil
 }

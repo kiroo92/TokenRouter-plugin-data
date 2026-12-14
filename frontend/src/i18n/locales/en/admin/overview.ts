@@ -1,5 +1,5 @@
 // overview.ts supplies English labels for administrator dashboards, users, and
-// groups. These namespaces cover activity summaries, account changes, group
+// groups. These namespaces cover activity summaries, backup settings, group
 // permissions, and form validation so related administration pages resolve their
 // labels through the assembled administrator catalog.
 
@@ -138,13 +138,22 @@ export default {
       descriptionSuffix: ')',
       enabled: 'Enable S3 Storage',
       endpoint: 'Endpoint',
+      endpointHint: 'Enter the S3 API endpoint. Specify the bucket name separately below.',
       region: 'Region',
+      regionHint: 'Enter the bucket region. Leave blank to use auto.',
       bucket: 'Bucket',
+      bucketHint: 'Enter the name of an existing bucket for backups.',
       prefix: 'Key Prefix',
+      prefixHint: 'Use a common prefix such as backups/ to group backup files.',
       accessKeyId: 'Access Key ID',
+      accessKeyIdHint: 'Use an access key ID with access to this bucket.',
       secretAccessKey: 'Secret Access Key',
+      secretAccessKeyHint:
+        'Use the secret paired with the access key ID. Leave blank to keep the saved secret.',
       secretConfigured: 'Already configured, leave empty to keep',
       forcePathStyle: 'Force Path Style',
+      forcePathStyleHint:
+        'Put the bucket name in the URL path. Enable this if the storage service cannot use bucket names as subdomains.',
       uploadMode: 'Backup Upload Mode',
       uploadModeMultipart: 'Low-memory Multipart',
       uploadModeSpooled: 'Compatibility Spool',
@@ -159,6 +168,8 @@ export default {
       title: 'Scheduled Backup',
       description: 'Configure automatic scheduled backups',
       enabled: 'Enable Scheduled Backup',
+      enabledHint:
+        'Back up the selected data on the schedule below. You can still create manual backups when this is off.',
       cronExpr: 'Cron Expression',
       cronHint: 'e.g. "0 2 * * *" means every day at 2:00 AM',
       retainDays: 'Backup Expire Days',
@@ -168,7 +179,8 @@ export default {
     },
     operations: {
       title: 'Backup Records',
-      description: 'Create manual backups and manage existing backup records',
+      description:
+        'Expiration applies to the manual backup you create here. Enter 0 for no expiration date.',
       createBackup: 'Create Backup',
       backing: 'Backing up...',
       backupCreated: 'Backup created successfully',
@@ -663,8 +675,9 @@ export default {
       showMaxDiscount: 'Show maximum discount tag',
       showMaxDiscountHint:
         'Show the maximum discount in the marketplace group header when a discount is available.',
-      showRateMultiplier: 'Show multiplier tag',
-      showRateMultiplierHint: 'Show the group multiplier in the marketplace group header.',
+      showRateMultiplier: 'Show multipliers to users',
+      showRateMultiplierHint:
+        'Turn off to hide group and personal multipliers in the marketplace, group labels, usage details and user CSV exports. Billing stays the same.',
       showRuntimeMetrics: 'Show model runtime metrics',
       showRuntimeMetricsHint:
         'Let visitors load on-demand performance charts for models in this group. Disabled by default; hides request counts.',
@@ -706,7 +719,6 @@ export default {
       identity: 'Basic information',
       scheduling: 'Scheduling & recovery',
       imageCapabilities: 'Image capabilities',
-      batchPricing: 'Batch image billing',
     },
     title: 'Group Management',
     description: 'Manage API key groups and rate multipliers',
@@ -787,6 +799,9 @@ export default {
         'Max requests per minute for each user in this group; 0 = unlimited. Once set, it takes over per-user rate limiting in this group (overrides the user-level rpm_limit fallback).',
       maxReasoningEffort: 'Max reasoning effort',
       maxReasoningEffortUnlimited: 'Unlimited (follow request)',
+      openaiPersistent: 'Allow Persistent mode',
+      openaiPersistentHint:
+        'Persistent reasoning can run across tool calls and use more tokens. The fixed effort limit does not apply. Turning this off rejects these requests.',
       maxReasoningEffortHint:
         'Limits explicit OpenAI or Anthropic reasoning effort requests only. Omitted effort stays omitted. The ceiling takes precedence over reasoning effort mappings.',
       maxReasoningEffortOverLimit: 'Over-limit access control',
@@ -1037,10 +1052,6 @@ export default {
     },
     imagePricing: {
       allowImageGeneration: 'Allow image generation for this group',
-      batchDiscountMultiplier: 'Batch image discount',
-      batchHoldMultiplier: 'Batch hold price ratio',
-      batchSectionHint:
-        'Batch image settings only apply to batch jobs: settlement applies the batch discount, and the upfront hold is normal image price × batch hold price ratio. Reference images also create upstream input-token usage, so a batch image discount above 0.5 is recommended.',
     },
     explicitPricing: {
       title: 'Grok Search & Voice Pricing',
@@ -1111,12 +1122,40 @@ export default {
     claudeCode: {
       title: 'Claude Code Client Restriction',
       tooltip:
-        'When enabled, this group only allows official Claude Code clients. Non-Claude Code requests will be rejected or fallback to the specified group.',
-      enabled: 'Claude Code Only',
-      disabled: 'Allow All Clients',
+        'When enabled, this group only admits the selected official Claude Code clients. Unmatched requests are rejected or routed to the fallback group.',
+      enabled: 'Selected Claude Code clients only',
+      disabled: 'Allow all clients',
+      allowedClientsLabel: 'Allowed official client types',
+      allowedClientsHint:
+        'Select at least one official client surface. The gateway verifies headers, system prompts, and billing entrypoints together.',
+      clientsRequired:
+        'Select at least one client type when Claude Code client restriction is enabled',
       fallbackGroup: 'Fallback Group',
-      fallbackHint: 'Non-Claude Code requests will use this group. Leave empty to reject directly.',
+      fallbackHint:
+        'Requests outside the selected client list fall back to this group, including multi-hop chains across client types. Leave empty to reject directly.',
       noFallback: 'No Fallback (Reject)',
+      clientTypes: {
+        cli: {
+          label: 'Claude Code CLI',
+          desc: 'Interactive terminal CLI and SSH sessions (cli, ssh-remote)',
+        },
+        desktop: {
+          label: 'Claude Code Desktop',
+          desc: 'Desktop app and local agent sessions (claude-desktop, local-agent, coworker)',
+        },
+        vscode: {
+          label: 'IDE Extensions (VS Code / JetBrains)',
+          desc: 'Official editor extension sessions (claude-vscode, jetbrains)',
+        },
+        sdk: {
+          label: 'Claude Agent SDK',
+          desc: 'Print mode and SDK integrations (claude -p / sdk-cli, sdk-ts, sdk-py)',
+        },
+        other: {
+          label: 'Other Official Integrations',
+          desc: 'GitHub Actions, MCP, Slack, Teams, and hosted remote entrypoints',
+        },
+      },
     },
     clientProtocols: {
       title: 'Client Protocols',

@@ -58,14 +58,16 @@ type GroupConfig struct {
 	// target. Gateway callers supply that identity and the target group's flag.
 	SessionIsolationEnabled bool
 
-	AllowImageGeneration      bool // legacy image-generation permission
-	AllowBatchImageGeneration bool // legacy batch-generation permission
+	AllowImageGeneration bool // legacy image-generation permission
 
-	// ClaudeCodeOnly triggers client checks before selection; FallbackGroupID
-	// supplies the next group when the client is rejected. The entry reauthorizes
-	// a selected target group before execution.
-	ClaudeCodeOnly  bool   // Claude Code client restriction
-	FallbackGroupID *int64 // client-restriction fallback group
+	// ClaudeCodeOnly, ClaudeCodeAllowedClients, and FallbackGroupID govern
+	// restricted-client admission; FallbackGroupID supplies the next group when
+	// the client is rejected. Nil ClaudeCodeAllowedClients permits all five
+	// official surfaces for legacy in-memory fixtures, while the entry
+	// reauthorizes a selected target group before execution.
+	ClaudeCodeOnly           bool                            // Claude Code client restriction
+	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType // permitted official Claude Code surfaces
+	FallbackGroupID          *int64                          // client-restriction fallback group
 	// FallbackGroupIDOnInvalidRequest supplies the configured target for invalid
 	// Anthropic requests. Its entry consumer determines whether the specific
 	// failure permits this fallback.
@@ -145,6 +147,9 @@ type GroupConfig struct {
 	// separately.
 	RPMLimit int
 
+	// OpenAIPersistentDisabled keeps zero-value groups permissive while allowing
+	// administrators to block persistent reasoning independently of the fixed effort ceiling.
+	OpenAIPersistentDisabled bool
 	// MaxReasoningEffort caps ranked effort after request mappings. Empty means no
 	// ceiling; the execution consumer checks the selected provider's supported
 	// effort values.
@@ -221,3 +226,30 @@ type ReasoningEffortMapping struct {
 // GroupSchedulerType names the selection strategy applied after provider
 // eligibility checks.
 type GroupSchedulerType string
+
+// AllowsClaudeCodeClient reports whether detected satisfies this group's
+// Claude Code client restriction. Nil or unrestricted groups return true, while
+// restricted groups require a matching surface in ClaudeCodeAllowedClients
+// (treating nil as all five official surfaces for legacy in-memory fixtures).
+func (g *GroupConfig) AllowsClaudeCodeClient(detected protocol.ClaudeCodeClientType) bool {
+	if g == nil || !g.ClaudeCodeOnly {
+		return true
+	}
+	return protocol.AllowsClaudeCodeClient(g.ClaudeCodeOnly, g.ClaudeCodeAllowedClients, detected)
+}
+
+// AllowsOpenAIPersistent reports whether this group permits OpenAI Responses
+// persistent reasoning. Nil and zero-value groups return true so fixtures stay
+// permissive unless persistent mode has been disabled.
+func (g *GroupConfig) AllowsOpenAIPersistent() bool {
+	return g == nil || !g.OpenAIPersistentDisabled
+}
+
+// SetOpenAIPersistentEnabled updates the group's OpenAI Responses persistent
+// reasoning permission from positive database or API configuration values.
+func (g *GroupConfig) SetOpenAIPersistentEnabled(enabled bool) {
+	if g == nil {
+		return
+	}
+	g.OpenAIPersistentDisabled = !enabled
+}

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -470,7 +471,8 @@ func TestProtocolLabRouterEndpointsAndCache(t *testing.T) {
 				EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
 			}},
 			ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{
-				protocol.ProtocolAnthropicMessages: {},
+				protocol.ProtocolAnthropicMessages:     {},
+				protocol.ProtocolGeminiGenerateContent: {},
 			},
 		})
 		srv := httptest.NewServer(lab)
@@ -654,8 +656,8 @@ func TestProtocolLabRouterEndpointsAndCache(t *testing.T) {
 }
 
 // TestProtocolLabIRResponsesUpstreamMatrix exercises Stage 2 Step 3a's merged
-// Responses-upstream conversion path (messages_via_openai and chat_via_openai)
-// . All 33 canonical scenarios, usage parity,
+// Responses-upstream conversion path (messages_via_openai, chat_via_openai, and
+// gemini_via_openai). All 33 canonical scenarios, usage parity,
 // pre-byte and pre-semantic SSE failover, mid-stream disconnect block closure,
 // error envelopes, mixed-route carrier replay, Cursor input-shaped Chat
 // requests, and Claude Code disabled-thinking capability fallbacks must satisfy
@@ -664,11 +666,11 @@ func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
 	corpus := testkit.DefaultCorpus()
 	var targetCombos []labRouteCombo
 	for _, combo := range activeLabRouteCombos() {
-		if combo.slug == "messages_via_openai" || combo.slug == "chat_via_openai" {
+		if combo.slug == "messages_via_openai" || combo.slug == "chat_via_openai" || combo.slug == "gemini_via_openai" {
 			targetCombos = append(targetCombos, combo)
 		}
 	}
-	require.Len(t, targetCombos, 2)
+	require.Len(t, targetCombos, 3)
 
 	for _, combo := range targetCombos {
 		t.Run(combo.slug, func(t *testing.T) {
@@ -891,8 +893,8 @@ func TestProtocolLabIRResponsesUpstreamMatrix(t *testing.T) {
 }
 
 // TestProtocolLabIRChatUpstreamMatrix exercises Stage 2 Step 3b's merged
-// Chat-upstream conversion path (messages_via_openai_chat and
-// responses_via_openai_chat). All 33 canonical
+// Chat-upstream conversion path (messages_via_openai_chat,
+// responses_via_openai_chat, and gemini_via_openai_chat). All 33 canonical
 // scenarios, usage parity, pre-byte and pre-semantic HTTP 200 SSE failover,
 // mid-stream disconnect block closure, error envelopes, mixed-route replay,
 // summary-less trc1:plain round-trip recovery without Redis, Cursor
@@ -902,11 +904,11 @@ func TestProtocolLabIRChatUpstreamMatrix(t *testing.T) {
 	corpus := testkit.DefaultCorpus()
 	var targetCombos []labRouteCombo
 	for _, combo := range activeLabRouteCombos() {
-		if combo.slug == "messages_via_openai_chat" || combo.slug == "responses_via_openai_chat" {
+		if combo.slug == "messages_via_openai_chat" || combo.slug == "responses_via_openai_chat" || combo.slug == "gemini_via_openai_chat" {
 			targetCombos = append(targetCombos, combo)
 		}
 	}
-	require.Len(t, targetCombos, 2)
+	require.Len(t, targetCombos, 3)
 
 	for _, combo := range targetCombos {
 		t.Run(combo.slug, func(t *testing.T) {
@@ -1249,7 +1251,8 @@ func buildLabBedrockChunkStream(events ...string) []byte {
 
 // TestProtocolLabIRMessagesUpstreamMatrix exercises Stage 2 Step 3c's merged
 // Messages-upstream conversion path (responses_via_anthropic, chat_via_anthropic,
-// responses_via_deepseek_anthropic, chat_via_deepseek_anthropic, Google Vertex
+// gemini_via_anthropic, responses_via_deepseek_anthropic,
+// chat_via_deepseek_anthropic, gemini_via_deepseek_anthropic, Google Vertex
 // service_account, and AWS Bedrock EventStream).
 // All 33 canonical scenarios, usage parity, pre-byte and HTTP 200 SSE leading-frame
 // failover, mid-stream disconnect block closure, cross-Claude-model signature 400
@@ -1259,12 +1262,12 @@ func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
 	var targetCombos []labRouteCombo
 	for _, combo := range activeLabRouteCombos() {
 		switch combo.slug {
-		case "responses_via_anthropic", "chat_via_anthropic",
-			"responses_via_deepseek_anthropic", "chat_via_deepseek_anthropic":
+		case "responses_via_anthropic", "chat_via_anthropic", "gemini_via_anthropic",
+			"responses_via_deepseek_anthropic", "chat_via_deepseek_anthropic", "gemini_via_deepseek_anthropic":
 			targetCombos = append(targetCombos, combo)
 		}
 	}
-	require.Len(t, targetCombos, 4)
+	require.Len(t, targetCombos, 6)
 
 	for _, combo := range targetCombos {
 		t.Run(combo.slug, func(t *testing.T) {
@@ -1796,7 +1799,7 @@ func TestProtocolLabIRMessagesUpstreamMatrix(t *testing.T) {
 // grokLabProviderSpecs returns the OAuth and API Key Grok Responses provider
 // specifications shared across Grok T5 and T6 verification suites. Keeping
 // these archetypes dedicated leaves the five-provider protocolLabProviders
-// table and its 16-route activeLabRouteCombos matrix unchanged.
+// table and its 20-route activeLabRouteCombos matrix unchanged.
 func grokLabProviderSpecs() []labProviderKindSpec {
 	return []labProviderKindSpec{
 		{
@@ -1828,7 +1831,8 @@ func grokLabProviderSpecs() []labProviderKindSpec {
 
 // TestProtocolLabIRGrokChatResponsesMatrix exercises Stage 2 Step 3d's Grok
 // Responses conversion paths (chat_via_grok_oauth, chat_via_grok_apikey,
-// messages_via_grok_oauth, and messages_via_grok_apikey). It verifies all 33 canonical scenarios, usage parity, pre-byte and
+// messages_via_grok_oauth, messages_via_grok_apikey, gemini_via_grok_oauth, and
+// gemini_via_grok_apikey). It verifies all 33 canonical scenarios, usage parity, pre-byte and
 // leading-frame SSE failover, mid-stream disconnect closure, OmitStoreAndInclude,
 // OAuth vs API Key cache routing, trc1:xai: account binding and lossless HTTP 400
 // retry, Cursor input-shaped Chat turns, client 400 validation without scheduler
@@ -1837,7 +1841,7 @@ func TestProtocolLabIRGrokChatResponsesMatrix(t *testing.T) {
 	corpus := testkit.DefaultCorpus()
 	grokSpecs := grokLabProviderSpecs()
 	var targetCombos []labRouteCombo
-	for _, client := range []labClientSpec{protocolLabClients[2], protocolLabClients[0]} {
+	for _, client := range []labClientSpec{protocolLabClients[2], protocolLabClients[0], protocolLabClients[3]} {
 		for _, prov := range grokSpecs {
 			targetCombos = append(targetCombos, labRouteCombo{
 				slug:     client.slug + "_via_" + prov.kind,
@@ -1846,7 +1850,7 @@ func TestProtocolLabIRGrokChatResponsesMatrix(t *testing.T) {
 			})
 		}
 	}
-	require.Len(t, targetCombos, 4)
+	require.Len(t, targetCombos, 6)
 
 	for _, combo := range targetCombos {
 		t.Run(combo.slug, func(t *testing.T) {
@@ -2867,19 +2871,85 @@ func TestProtocolLabIRNativeReplayMatrix(t *testing.T) {
 			require.Equal(t, "message", gjson.GetBytes(wireBody, "input.2.type").String())
 		})
 	})
+
+	t.Run("mixed_group_converted_then_native_gemini_variants", func(t *testing.T) {
+		gemCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemeGemini,
+			Data:   "CpEBGeminiNativeReplaySig",
+		})
+		require.NoError(t, err)
+		plainCarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme: ir.SchemePlain,
+			Text:   "Plain tool-turn thought from Qoder turn 1.",
+		})
+		require.NoError(t, err)
+		foreignOpenAICarrier, err := ir.FormatCarrier(ir.Carrier{
+			Scheme:     ir.SchemeOpenAI,
+			Data:       "gAAAA_foreign_openai",
+			ProviderID: 101,
+		})
+		require.NoError(t, err)
+
+		gemSSE := "data: {\"responseId\":\"gem_nat_ok\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"gemini-native-replay-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":16,\"candidatesTokenCount\":4,\"totalTokenCount\":20}}\n\n"
+		gemSpec := findLabProviderKind("gemini")
+		upH := mockupstream.NewWithConfig(mockupstream.Config{
+			Script:     testkit.Script{Name: "gem_nat_replay", Default: testkit.Reply{Raw: gemSSE}},
+			Validation: gemSpec.validation,
+		})
+		upSrv := httptest.NewServer(upH)
+		defer upSrv.Close()
+
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers: []labProvider{makeLabProviderSpec(1, 0, upSrv.URL, gemSpec)},
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		// Request 1 binds the Gemini digest/sticky session to Provider 1; Request 2
+		// replays mixed trc1:gemini, trc1:plain, and trc1:openai carriers on that
+		// bound session so same-provider trc1:gemini restores verbatim while
+		// HistoryNone drops unsigned plain/foreign thought parts and strips foreign
+		// thoughtSignature from visible text parts.
+		seedReq := []byte(`{"contents":[{"role":"user","parts":[{"text":"literal trc1:gemini:keep"}]}]}`)
+		stSeed, _, seedResp := sendLabClientRequest(t, gwSrv, protocolLabClients[3], seedReq)
+		require.Equal(t, http.StatusOK, stSeed, string(seedResp))
+
+		replayReq := []byte(fmt.Sprintf(`{
+			"contents": [
+				{"role": "user", "parts": [{"text": "literal trc1:gemini:keep"}]},
+				{"role": "model", "parts": [
+					{"thought": true, "text": "Native thought.", "thoughtSignature": %q},
+					{"thought": true, "text": "Plain thought.", "thoughtSignature": %q},
+					{"thought": true, "text": "", "thoughtSignature": %q},
+					{"text": "Prior model answer.", "thoughtSignature": %q}
+				]},
+				{"role": "user", "parts": [{"text": "Continue."}]}
+			]
+		}`, gemCarrier, plainCarrier, foreignOpenAICarrier, foreignOpenAICarrier))
+
+		st, _, respBytes := sendLabClientRequest(t, gwSrv, protocolLabClients[3], replayReq)
+		require.Equal(t, http.StatusOK, st, string(respBytes))
+		require.Contains(t, string(respBytes), "gemini-native-replay-ok")
+		require.Empty(t, upH.Violations())
+		require.Len(t, upH.Requests(), 2)
+		wireBody := upH.Requests()[1].Body
+		require.False(t, hasUnstrippedCarrierInTokenPaths(protocol.ProtocolGeminiGenerateContent, wireBody))
+		require.Equal(t, "literal trc1:gemini:keep", gjson.GetBytes(wireBody, "contents.0.parts.0.text").String())
+		parts := gjson.GetBytes(wireBody, "contents.1.parts").Array()
+		require.Len(t, parts, 2)
+		require.Equal(t, "CpEBGeminiNativeReplaySig", parts[0].Get("thoughtSignature").String())
+		require.Equal(t, "Prior model answer.", parts[1].Get("text").String())
+		require.False(t, parts[1].Get("thoughtSignature").Exists())
+	})
 }
 
-// activeLabRouteCombos enumerates the 16 supported (client protocol x provider kind)
+// activeLabRouteCombos enumerates all 20 supported (client protocol x provider kind)
 // route pairs across protocolLabClients and protocolLabProviders in deterministic
-// order. Gemini GenerateContent clients pair only with Gemini upstreams because
-// the gateway intentionally disables cross-protocol conversion for Gemini ingress.
+// order, covering both native passthrough controls and single-step cross-protocol conversions.
 func activeLabRouteCombos() []labRouteCombo {
 	var out []labRouteCombo
 	for _, client := range protocolLabClients {
 		for _, prov := range protocolLabProviders {
-			if client.protocol == protocol.ProtocolGeminiGenerateContent && prov.upstreamProtocol != protocol.ProtocolGeminiGenerateContent {
-				continue
-			}
 			out = append(out, labRouteCombo{
 				slug:     client.slug + "_via_" + prov.kind,
 				client:   client,
@@ -3728,11 +3798,13 @@ func readAllSSEFrames(raw []byte) ([]sse.Frame, error) {
 
 // compareClientAndSettledUsage compares client-visible token counters from
 // frames against the single settled UsageLog row in logs under section 3.3's
-// protocol bucket formulas. Anthropic Messages and Gemini compare fresh input
-// tokens directly, whereas OpenAI Responses and Chat compare total input tokens
-// against InputTokens + CacheReadTokens + CacheCreationTokens. Missing or
-// duplicate UsageLog rows, missing client usage payloads, or per-bucket
-// discrepancies return T5 violation rule codes.
+// protocol bucket formulas. Anthropic Messages compares fresh input tokens
+// directly, Gemini compares promptTokenCount minus cachedContentTokenCount
+// against InputTokens + CacheCreationTokens (because Gemini wire usage omits a
+// separate cache-write field), and OpenAI Responses and Chat compare total
+// input tokens against InputTokens + CacheReadTokens + CacheCreationTokens.
+// Missing or duplicate UsageLog rows, missing client usage payloads, or
+// per-bucket discrepancies return T5 violation rule codes.
 func compareClientAndSettledUsage(clientProto protocol.ProtocolID, frames []sse.Frame, logs []usage.UsageLog) []string {
 	if len(logs) == 0 {
 		return []string{ruleMissingUsageLog}
@@ -3778,7 +3850,7 @@ func compareClientAndSettledUsage(clientProto protocol.ProtocolID, frames []sse.
 		}
 
 	case protocol.ProtocolGeminiGenerateContent:
-		if obs.input != settled.InputTokens {
+		if obs.input != settled.InputTokens+settled.CacheCreationTokens {
 			rules = appendUniqueLabRule(rules, ruleUsageInputMismatch)
 		}
 		if obs.cacheRead != settled.CacheReadTokens {
@@ -4256,7 +4328,7 @@ func TestProtocolLabIRStage2MixedGroupAndOpenCodeMatrix(t *testing.T) {
 
 		visited := 0
 		for _, spec := range openCodeSpecs {
-			for _, client := range protocolLabClients[:3] {
+			for _, client := range protocolLabClients {
 				if client.protocol == spec.upstreamProtocol {
 					continue
 				}
@@ -4279,7 +4351,7 @@ func TestProtocolLabIRStage2MixedGroupAndOpenCodeMatrix(t *testing.T) {
 				})
 			}
 		}
-		require.Equal(t, 6, visited)
+		require.Equal(t, 9, visited)
 	})
 
 	t.Run("two_turn_converted_then_native_bedrock_vertex_opencode_and_passback", func(t *testing.T) {
@@ -4614,7 +4686,7 @@ func openCodeGeminiLabSpec() labProviderKindSpec {
 // vertexGeminiLabSpec returns the Google Vertex service_account Gemini
 // GenerateContent provider archetype shared across Gemini T5 and T6 suites.
 // Keeping this specification dedicated leaves the five-provider
-// protocolLabProviders table and its 16-route activeLabRouteCombos matrix unchanged.
+// protocolLabProviders table and its 20-route activeLabRouteCombos matrix unchanged.
 func vertexGeminiLabSpec() labProviderKindSpec {
 	return labProviderKindSpec{
 		kind:             "gemini_vertex",
@@ -8329,4 +8401,222 @@ func TestProtocolLab_ProtocolConversionDiagnostics(t *testing.T) {
 		require.Equal(t, int64(16), rec.Attempts[1].ProviderID)
 		require.Nil(t, rec.Attempts[1].ProtocolConversion, "winning native attempt must stay nil")
 	})
+}
+
+// TestProtocolLabAstra sends a stateless replay through actual gateway routes.
+// It verifies the clock and video correlation, partial deadline usage, local
+// group rejection, and prevention of silent Chat fallback.
+func TestProtocolLabAstra(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+	requests, err := corpus.QueryFixtures(testkit.FixtureQuery{Kind: testkit.FixtureRequest, Scenario: "astra_replay"})
+	require.NoError(t, err)
+	require.Len(t, requests, 1)
+	streams, err := corpus.QueryFixtures(testkit.FixtureQuery{Kind: testkit.FixtureStream, Scenario: "astra_replay"})
+	require.NoError(t, err)
+	require.Len(t, streams, 1)
+	for _, scenario := range []string{"native", "chat", "denied", "audio_file", "background", "prompt_file", "prompt_mode"} {
+		t.Run(scenario, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if scenario != "native" {
+					t.Errorf("unexpected upstream call for %s", scenario)
+				}
+				body, readErr := io.ReadAll(r.Body)
+				violations := testkit.ValidateResponsesRequest(body, testkit.RequestValidationOptions{})
+				if readErr != nil || len(violations) != 0 || gjson.GetBytes(body, "input.8.call_id").String() != "call_read" {
+					t.Errorf("native replay failed: read=%v violations=%v", readErr, violations)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				if _, err := w.Write(streams[0].Data); err != nil {
+					t.Error(err)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+			target := protocol.ProtocolOpenAIResponses
+			if scenario == "chat" {
+				target = protocol.ProtocolOpenAIChatCompletions
+			}
+			auth := capability.ProviderTypeAPIKey
+			if strings.HasPrefix(scenario, "prompt_") {
+				auth = capability.ProviderTypeOAuth
+			}
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers: []labProvider{{
+					ID: 1, Platform: capability.PlatformOpenAI, Type: auth,
+					BaseURL: upstream.URL, Models: []string{"gpt-6.3-astra"},
+					EnabledProtocols: []protocol.ProtocolID{target},
+				}},
+				AllowedProtocols:  []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+				ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{protocol.ProtocolOpenAIResponses: {protocol.ProtocolOpenAIChatCompletions}},
+			})
+			body := requests[0].Data
+			want := http.StatusBadRequest
+			switch scenario {
+			case "native":
+				want = http.StatusOK
+			case "denied", "prompt_mode":
+				if scenario == "prompt_mode" {
+					body = []byte(`{"model":"gpt-6.3-astra","input":null,"prompt":[
+						{"type":"configuration_update","reasoning":{"effort":"disabled"}},
+						{"role":"user","content":"resume"}]}`)
+				}
+				// Apply the administrator's change before the request takes its group
+				// snapshot, matching a newly authenticated request on a disabled group.
+				lab.groupMu.Lock()
+				lab.group.OpenAIPersistentDisabled = true
+				lab.groupMu.Unlock()
+				want = http.StatusForbidden
+			case "prompt_file":
+				body = []byte(`{"model":"gpt-6.3-astra","prompt":[{"role":"user","content":[{"type":"input_audio","file_id":"file_1"}]}]}`)
+			case "audio_file":
+				body = []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":[{"type":"input_audio","file_id":"file_1"}]}]}`)
+			case "background":
+				body = bytes.Replace(body, []byte(`"store":false`), []byte(`"background":true`), 1)
+			}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+lab.APIKey)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("User-Agent", "codex-tui/0.177.4")
+			lab.ServeHTTP(rec, req)
+			require.Equal(t, want, rec.Code, rec.Body.String())
+			if scenario == "chat" {
+				require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", gjson.Get(rec.Body.String(), "error.code").String(), rec.Body.String())
+			}
+			if scenario != "native" {
+				require.Empty(t, lab.UsageLogs())
+				return
+			}
+			require.Contains(t, rec.Body.String(), "reasoning_deadline_exceeded")
+			// Completion runs after the handler writes the terminal event. Wait for
+			// the asynchronous recorder before verifying usage and the two labels.
+			require.Eventually(t, func() bool { return len(lab.UsageLogs()) > 0 }, 3*time.Second, 10*time.Millisecond)
+			logs := lab.UsageLogs()
+			require.Len(t, logs, 1)
+			require.EqualValues(t, 312, logs[0].InputTokens)
+			require.EqualValues(t, 28, logs[0].OutputTokens)
+			require.Equal(t, new("persistent"), logs[0].RequestedReasoningEffort)
+			require.Equal(t, new("persistent"), logs[0].ReasoningEffort)
+		})
+	}
+}
+
+// TestProtocolLabAstraDelta creates a Codex conversation over each WebSocket
+// transport. The client pins low at the root, enters Persistent via an update,
+// and continues with a delta after the administrator revokes access.
+func TestProtocolLabAstraDelta(t *testing.T) {
+	for _, mode := range []string{"bridge", "pooled", "per_session", "bridge_tool", "pooled_tool"} {
+		t.Run(mode, func(t *testing.T) { runAstraDelta(t, mode) })
+	}
+}
+
+// runAstraDelta gives each transport a new group and a loopback provider.
+// Consecutive response IDs form one chain, allowing an omitted update to
+// exercise the same continuation logic as an incremental Codex client.
+func runAstraDelta(t *testing.T, mode string) {
+	t.Helper()
+	mode, implicit := strings.CutSuffix(mode, "_tool")
+	const model = "gpt-6.3-astra"
+	var calls atomic.Int32
+	complete := func() string {
+		id := calls.Add(1)
+		return fmt.Sprintf(`{"type":"response.completed","sequence_number":1,"response":{"id":"resp_item%d","object":"response","status":"completed","model":"gpt-6.3-astra","output":[],"usage":{"input_tokens":11,"output_tokens":2}}}`, id)
+	}
+	protocols := []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}
+	if mode != "bridge" {
+		protocols = append(protocols, protocol.ProtocolResponsesWebSocket)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mode == "bridge" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", complete()); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		// The gateway closes idle pool connections during cleanup. Either peer
+		// may have already completed the closing handshake when this handler exits.
+		defer func() { _ = conn.CloseNow() }()
+		for {
+			if _, _, readErr := conn.Read(r.Context()); readErr != nil {
+				return
+			}
+			if writeErr := conn.Write(r.Context(), websocket.MessageText, []byte(complete())); writeErr != nil {
+				t.Error(writeErr)
+				return
+			}
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{{
+			ID: 11, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey,
+			BaseURL: upstream.URL, Models: []string{model}, EnabledProtocols: protocols,
+			Extra: map[string]any{"responses_ws_connection_mode": mode},
+		}},
+		AllowedProtocols:  []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket},
+		ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{protocol.ProtocolResponsesWebSocket: {protocol.ProtocolOpenAIResponses}},
+	})
+	gw := httptest.NewServer(lab)
+	t.Cleanup(gw.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	client, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(gw.URL, "http")+"/v1/responses", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + lab.APIKey}, "User-Agent": {"codex-tui/0.177.4"}},
+	})
+	require.NoError(t, err)
+	// The denial closes the connection on success. Ignore an already closed
+	// socket during cleanup after the close status has been asserted.
+	defer func() { _ = client.CloseNow() }()
+	for turn := 1; turn <= 4; turn++ {
+		prev, change := "", ""
+		if turn > 1 {
+			prev = fmt.Sprintf(`"previous_response_id":"resp_item%d",`, turn-1)
+		}
+		if turn == 2 {
+			change = `{"type":"configuration_update","reasoning":{"effort":"disabled"}},`
+		}
+		if turn == 4 {
+			// Revoke only after the third response so the test also verifies the
+			// requested and effective labels for a successful incremental continuation.
+			lab.groupMu.Lock()
+			lab.group.OpenAIPersistentDisabled = true
+			lab.groupMu.Unlock()
+		}
+		frame := fmt.Sprintf(`{"type":"response.create","model":%q,"store":false,
+    "reasoning":{"effort":"low"},%s"input":[%s{"type":"message","role":"user","content":"test%d"}]}`, model, prev, change, turn)
+		if implicit && turn == 4 {
+			// Both sequential transports recover the missing parent from their
+			// retained tool context. Authorization must use that same parent.
+			frame = `{"type":"response.create","model":"gpt-6.3-astra","store":false,
+				"reasoning":{"effort":"low"},"input":[{"type":"function_call_output","call_id":"call_test","output":"done"}]}`
+		}
+		require.NoError(t, client.Write(ctx, websocket.MessageText, []byte(frame)))
+		for {
+			_, data, err := client.Read(ctx)
+			if turn == 4 {
+				require.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(err), "%s %v", data, err)
+				break
+			}
+			require.NoError(t, err)
+			if gjson.GetBytes(data, "type").String() == "response.completed" {
+				break
+			}
+		}
+	}
+	require.EqualValues(t, 3, calls.Load())
+	// Recording runs asynchronously. Wait for all admitted turns before
+	// comparing requested and forwarded mode snapshots for the delta.
+	require.Eventually(t, func() bool { return len(lab.UsageLogs()) == 3 }, 3*time.Second, 10*time.Millisecond)
+	var labels []string
+	for _, row := range lab.UsageLogs() {
+		require.NotNil(t, row.ReasoningEffort)
+		require.Equal(t, row.ReasoningEffort, row.RequestedReasoningEffort)
+		labels = append(labels, *row.ReasoningEffort)
+	}
+	require.ElementsMatch(t, []string{"low", "persistent", "persistent"}, labels)
 }

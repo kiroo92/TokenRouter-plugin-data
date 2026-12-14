@@ -6,39 +6,30 @@
     :body-scroll="false"
     @close="handleClose"
   >
-    <!-- OAuth providers show the configuration and authorization steps. -->
-    <div v-if="isOAuthFlow" class="mb-4 flex shrink-0 items-center justify-center">
-      <div class="flex items-center gap-4">
-        <div class="flex items-center gap-2">
+    <!-- Only the current OAuth step carries the primary color. Completed
+         steps replace their number with a check as authorization advances. -->
+    <div v-if="isOAuthFlow" class="mb-4 flex shrink-0 items-center justify-center gap-4">
+      <template v-for="position in 2" :key="position">
+        <div v-if="position === 2" class="h-0.5 w-8 bg-surface-strong" aria-hidden="true" />
+        <div class="flex items-center gap-2" :aria-current="step === position ? 'step' : undefined">
           <span
-            :class="[
-              'flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold',
-              step >= 1
-                ? 'bg-gray-900 text-white dark:bg-dark-50 dark:text-dark-900'
-                : 'bg-surface-subtle text-gray-600 dark:text-dark-300',
-            ]"
-            >1</span
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
+            :class="
+              step > position
+                ? 'badge-success'
+                : step === position
+                  ? 'badge-primary'
+                  : 'bg-surface-subtle text-gray-600 dark:text-dark-300'
+            "
           >
-          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{
-            t('admin.providers.oauth.authMethod')
-          }}</span>
+            <Icon v-if="step > position" name="check" size="sm" :animate-on-hover="false" />
+            <template v-else>{{ position }}</template>
+          </span>
+          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            {{ position === 1 ? t('admin.providers.oauth.authMethod') : oauthStepTitle }}
+          </span>
         </div>
-        <div class="h-0.5 w-8 bg-surface-strong" />
-        <div class="flex items-center gap-2">
-          <span
-            :class="[
-              'flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold',
-              step >= 2
-                ? 'bg-gray-900 text-white dark:bg-dark-50 dark:text-dark-900'
-                : 'bg-surface-subtle text-gray-600 dark:text-dark-300',
-            ]"
-            >2</span
-          >
-          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{
-            oauthStepTitle
-          }}</span>
-        </div>
-      </div>
+      </template>
     </div>
 
     <!-- Step one collects provider configuration. -->
@@ -654,7 +645,7 @@
                     'rounded-control border-2 border-dashed px-4 py-4 transition-colors',
                     vertexServiceAccountDragActive
                       ? 'border-gray-900 bg-surface-strong dark:border-dark-300'
-                      : 'border-gray-300 bg-surface-subtle hover:border-gray-400 dark:border-dark-500 dark:hover:border-dark-400',
+                      : 'control-surface bg-surface-subtle',
                   ]"
                   @dragenter.prevent="vertexServiceAccountDragActive = true"
                   @dragover.prevent="vertexServiceAccountDragActive = true"
@@ -1237,6 +1228,34 @@
             />
           </SettingsSection>
 
+          <SettingsSection
+            v-if="showClaudeCodeClientRestriction"
+            data-provider-field="claude-code-restriction"
+          >
+            <SettingToggleRow
+              id="create-provider-claude-code-only"
+              v-model="claudeCodeOnlyEnabled"
+              :label="t('admin.providers.claudeCodeRestriction.title')"
+              :hint="
+                t(
+                  claudeCodeOnlyEnabled
+                    ? 'admin.providers.claudeCodeRestriction.enabled'
+                    : 'admin.providers.claudeCodeRestriction.disabled',
+                )
+              "
+              :help="t('admin.providers.claudeCodeRestriction.hint')"
+              setting="claude_code_only"
+            />
+            <Collapse :open="claudeCodeOnlyEnabled">
+              <SettingsSubpanel>
+                <ClaudeCodeClientTypesSelector
+                  id-prefix="create-provider"
+                  v-model="claudeCodeAllowedClients"
+                />
+              </SettingsSubpanel>
+            </Collapse>
+          </SettingsSection>
+
           <HeaderOverrideFields
             v-if="showHeaderOverride"
             v-model:enabled="headerOverrideEnabled"
@@ -1250,6 +1269,21 @@
               v-model="allowOverages"
               :label="t('admin.providers.allowOverages')"
               :help="t('admin.providers.allowOveragesTooltip')"
+            />
+          </SettingsSection>
+
+          <SettingsSection
+            v-if="form.platform === 'deepseek' && form.type === 'apikey'"
+            :title="t('admin.providers.sections.deepseek')"
+            data-provider-field="deepseek-user-id"
+          >
+            <SettingToggleRow
+              id="create-provider-deepseek-user-id"
+              v-model="deepseekUserIdEnabled"
+              :label="t('admin.providers.deepseekUserId.title')"
+              :hint="t('admin.providers.deepseekUserId.hint')"
+              setting="deepseek_user_id_enabled"
+              testid="create-provider-deepseek-user-id-toggle"
             />
           </SettingsSection>
 
@@ -1798,12 +1832,15 @@ import {
   buildAnthropicOAuthCreateExtra,
   buildAntigravityCreateExtra,
   buildGrokOAuthCreateExtra,
+  withClaudeCodeClientRestrictionExtra,
+  withDeepSeekUserIdExtra,
   withUpstreamRequestIdHeader as applyUpstreamRequestIdHeader,
 } from '../form-model/providerFormExtra'
 import {
   createProviderFormDraft,
   resetPlatformScopedDraft,
   resetProviderFormDraft,
+  supportsClaudeCodeClientRestriction,
   supportsProviderSchedulingThresholdOverridePlatform,
 } from '../form-model/providerFormDraft'
 import {
@@ -1858,6 +1895,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/provider/UpstreamRequestIdHeaderField.vue'
+import ClaudeCodeClientTypesSelector from '@/components/admin/ClaudeCodeClientTypesSelector.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProviderModelMappingEditor from '@/components/provider/ProviderModelMappingEditor.vue'
@@ -2043,6 +2081,9 @@ const {
   anthropicPassthroughEnabled,
   anthropicAPIKeyAuthScheme,
   webSearchEmulationMode,
+  claudeCodeOnlyEnabled,
+  claudeCodeAllowedClients,
+  deepseekUserIdEnabled,
   editQuotaLimit,
   editQuotaDailyLimit,
   editQuotaWeeklyLimit,
@@ -2542,6 +2583,20 @@ const tlsFingerprintRouterOptions = computed(() => [
 ])
 const webSearchEmulationOptions = useWebSearchEmulationOptions()
 const anthropicAPIKeyAuthSchemeOptions = useAnthropicAPIKeyAuthSchemeOptions()
+
+// showClaudeCodeClientRestriction gates provider-level Claude Code surface
+// controls to Anthropic providers and API Key providers with Anthropic Messages enabled.
+const showClaudeCodeClientRestriction = computed(() => {
+  const authMode =
+    oauthFlowRef.value?.inputMethod === 'codex_pat'
+      ? 'personalAccessToken'
+      : oauthFlowRef.value?.inputMethod === 'agent_identity'
+        ? 'agentIdentity'
+        : ''
+  const effectiveProtocols =
+    upstreamProtocols.value ?? nativeProtocolOptions(form.platform, form.type, authMode)
+  return supportsClaudeCodeClientRestriction(form.platform, form.type, effectiveProtocols)
+})
 
 // Gemini OAuth quota-tier fallback used when auto-detection is unavailable.
 const geminiTierGcp = ref<'gcp_standard' | 'gcp_enterprise'>('gcp_standard')
@@ -3129,10 +3184,36 @@ async function createProtocolProvider(payload: CreateProviderRequest) {
     payload.type,
     String(payload.credentials?.auth_mode ?? ''),
   )
+  const resolvedProtocols = (upstreamProtocols.value ?? options).filter((id) =>
+    options.includes(id),
+  )
   payload.credentials = {
     ...payload.credentials,
-    upstream_protocols: (upstreamProtocols.value ?? options).filter((id) => options.includes(id)),
+    upstream_protocols: resolvedProtocols,
   }
+  const claudeRestrictionSupported = supportsClaudeCodeClientRestriction(
+    payload.platform,
+    payload.type,
+    resolvedProtocols,
+  )
+  if (
+    claudeRestrictionSupported &&
+    claudeCodeOnlyEnabled.value &&
+    claudeCodeAllowedClients.value.length === 0
+  ) {
+    throw new Error(t('admin.providers.claudeCodeRestriction.clientsRequired'))
+  }
+  payload.extra = withClaudeCodeClientRestrictionExtra(
+    payload.extra as Record<string, unknown> | undefined,
+    claudeRestrictionSupported,
+    claudeCodeOnlyEnabled.value,
+    claudeCodeAllowedClients.value,
+  )
+  payload.extra = withDeepSeekUserIdExtra(
+    payload.extra as Record<string, unknown> | undefined,
+    payload.platform === 'deepseek' && payload.type === 'apikey',
+    deepseekUserIdEnabled.value,
+  )
   if (payload.platform === 'openai' && payload.type === 'apikey') {
     Object.assign(payload.credentials, imageModes.value)
   }
@@ -3167,6 +3248,7 @@ const submitCreateProvider = async (
     appStore.showError(
       error.response?.data?.message ||
         error.response?.data?.detail ||
+        error.message ||
         t('admin.providers.failedToCreate'),
     )
     return false
@@ -4461,6 +4543,6 @@ const handleCookieAuth = async (sessionKey: string) => {
 
 <style scoped>
 .provider-choice-badge {
-  @apply rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300;
+  @apply rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300;
 }
 </style>

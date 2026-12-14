@@ -82,12 +82,13 @@ type ModelMarketplacePricing struct {
 	// TimePricing carries configured card periods separately from token amounts
 	// so the marketplace can show the applicable time-dependent multiplier.
 	TimePricing *ModelMarketplaceTimePricing `json:"time_pricing,omitempty"` // optional daily token schedule
-	// ImagePrice1K, ImagePrice2K, and ImagePrice4K retain the quote's size
-	// availability. A nil pointer omits an unavailable size; a nonnil zero
-	// encodes a known free image.
+	// ImagePrice1K, ImagePrice2K, ImagePrice4K, and ImagePrice8K retain the
+	// quote's size availability. A nil pointer omits an unavailable size; a
+	// nonnil zero encodes a known free image.
 	ImagePrice1K *float64 `json:"image_price_1k,omitempty"` // USD per 1K output image
 	ImagePrice2K *float64 `json:"image_price_2k,omitempty"` // USD per 2K output image
 	ImagePrice4K *float64 `json:"image_price_4k,omitempty"` // USD per 4K output image
+	ImagePrice8K *float64 `json:"image_price_8k,omitempty"` // USD per 8K output image
 	// RequestUnits exposes per-request and standalone-tool unit prices in card
 	// order, preserving zero values as explicitly free units.
 	RequestUnits []ModelMarketplaceRequestUnit `json:"request_units,omitempty"` // quoted per-request or operation unit rates
@@ -159,6 +160,7 @@ type ModelMarketplaceTimePricingPeriod struct {
 // ModelMarketplaceModel combines a requestable ID with display attributes and
 // a public quote.
 type ModelMarketplaceModel struct {
+	VideoReadProtocols []protocol.ProtocolID `json:"video_read_protocols,omitempty"` // client video tool entries
 	// ProtocolAttributes exposes display ranges keyed by requestable client protocol.
 	// Missing data leaves protocol labels available while their attributes remain unknown.
 	ProtocolAttributes map[protocol.ProtocolID]modelcatalog.Presentation `json:"protocol_attributes,omitempty"`
@@ -322,6 +324,7 @@ func ModelMarketplaceGroupsFromRouting(groups []routing.ModelMarketplaceGroup) [
 				Pricing:            modelMarketplacePricingFromRouting(model.Pricing),
 				InputModalities:    model.InputModalities,
 				Attributes:         model.Attributes,
+				VideoReadProtocols: model.VideoReadProtocols,
 				ProtocolAttributes: model.ProtocolAttributes,
 				OutputModalities:   model.OutputModalities,
 				Protocols:          model.Protocols,
@@ -496,6 +499,7 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 		ImagePrice1K:                   imagePriceValue(pricing, "1K", pricing.ImagePrice1K),
 		ImagePrice2K:                   imagePriceValue(pricing, "2K", pricing.ImagePrice2K),
 		ImagePrice4K:                   imagePriceValue(pricing, "4K", pricing.ImagePrice4K),
+		ImagePrice8K:                   imagePriceValue(pricing, "8K", pricing.ImagePrice8K),
 		RequestUnits:                   requestUnits,
 	}
 }

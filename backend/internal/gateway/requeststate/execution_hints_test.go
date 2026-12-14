@@ -5,71 +5,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
-
-// TestIsForceCacheBilling supplies absent, true, false, and wrong-type context
-// markers. The reader must return the stored boolean when valid and false for
-// unavailable billing evidence.
-func TestIsForceCacheBilling(t *testing.T) {
-	tests := []struct {
-		name     string          // case label for diagnostics
-		ctx      context.Context // context holding billing marker
-		expected bool            // expected forced-cache billing value
-	}{
-		{
-			name:     "context without force cache billing",
-			ctx:      context.Background(),
-			expected: false,
-		},
-		{
-			name:     "context with force cache billing set to true",
-			ctx:      context.WithValue(context.Background(), cacheBillingKey{}, true),
-			expected: true,
-		},
-		{
-			name:     "context with force cache billing set to false",
-			ctx:      context.WithValue(context.Background(), cacheBillingKey{}, false),
-			expected: false,
-		},
-		{
-			name:     "context with wrong type value",
-			ctx:      context.WithValue(context.Background(), cacheBillingKey{}, "true"),
-			expected: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := IsForceCacheBilling(tt.ctx)
-			if result != tt.expected {
-				t.Errorf("IsForceCacheBilling() = %v, want %v", result, tt.expected)
-			}
-		})
-	}
-}
-
-// TestWithForceCacheBilling derives a marked context from an unmarked parent.
-// Reads must enable forced billing on the child while preserving the parent's
-// preceding false value.
-func TestWithForceCacheBilling(t *testing.T) {
-	ctx := context.Background()
-
-	// An unmarked context defaults to false.
-	if IsForceCacheBilling(ctx) {
-		t.Error("original context should not have force cache billing")
-	}
-
-	// Set the flag in a derived context.
-	newCtx := WithForceCacheBilling(ctx)
-	if !IsForceCacheBilling(newCtx) {
-		t.Error("new context should have force cache billing")
-	}
-
-	// The parent retains its independent flag value.
-	if IsForceCacheBilling(ctx) {
-		t.Error("original context should still not have force cache billing")
-	}
-}
 
 // TestIsClaudeCodeClient_Context reads default classification and then stores
 // true followed by false. The hint reader must expose each derived value for
@@ -203,4 +141,64 @@ func TestIsSingleProviderRetry_False_WrongType(t *testing.T) {
 	ctx := context.WithValue(context.Background(), unrelatedKey{}, "true")
 	value, _ := SingleProviderRetryFromContext(ctx)
 	require.False(t, value)
+}
+
+// TestOutOfBandClientModelAndStreamHints stores URL-derived client model,
+// group-mapped model, and explicit false streaming flags in derived execution
+// hints. Readers must return trimmed model names and preserve explicit false
+// stream presence without mutating the parent context.
+func TestOutOfBandClientModelAndStreamHints(t *testing.T) {
+	base := context.Background()
+	require.Empty(t, ClientModelFromContext(base))
+	require.Empty(t, MappedModelFromContext(base))
+	stream, present := ClientStreamFromContext(base)
+	require.False(t, stream)
+	require.False(t, present)
+
+	derived := WithClientModel(base, " gemini-2.5-pro ")
+	derived = WithMappedModel(derived, " claude-sonnet-4-5 ")
+	derived = WithClientStream(derived, false)
+
+	require.Equal(t, "gemini-2.5-pro", ClientModelFromContext(derived))
+	require.Equal(t, "claude-sonnet-4-5", MappedModelFromContext(derived))
+	stream, present = ClientStreamFromContext(derived)
+	require.False(t, stream)
+	require.True(t, present)
+
+	streamTrue := WithClientStream(derived, true)
+	stream, present = ClientStreamFromContext(streamTrue)
+	require.True(t, stream)
+	require.True(t, present)
+
+	require.Empty(t, ClientModelFromContext(base))
+}
+
+// TestClaudeCodeClientTypeAndBypassHints exercises surface-aware Claude Code
+// context setters, legacy boolean fallback, and internal restriction bypass.
+// Derived contexts must expose the exact client surface or clear both markers,
+// while parent contexts preserve their prior hints.
+func TestClaudeCodeClientTypeAndBypassHints(t *testing.T) {
+	base := context.Background()
+	require.False(t, IsClaudeCodeClient(base))
+	require.Empty(t, GetClaudeCodeClientType(base))
+	require.False(t, IsClaudeCodeRestrictionBypassed(base))
+
+	legacyCLI := SetClaudeCodeClient(base, true)
+	require.True(t, IsClaudeCodeClient(legacyCLI))
+	require.Equal(t, protocol.ClaudeCodeClientCLI, GetClaudeCodeClientType(legacyCLI))
+
+	desktopCtx := SetClaudeCodeClientType(legacyCLI, protocol.ClaudeCodeClientDesktop)
+	require.True(t, IsClaudeCodeClient(desktopCtx))
+	require.Equal(t, protocol.ClaudeCodeClientDesktop, GetClaudeCodeClientType(desktopCtx))
+	// Confirm that SetClaudeCodeClient(ctx, true) does not overwrite a stored surface.
+	preservedDesktop := SetClaudeCodeClient(desktopCtx, true)
+	require.Equal(t, protocol.ClaudeCodeClientDesktop, GetClaudeCodeClientType(preservedDesktop))
+
+	cleared := SetClaudeCodeClientType(desktopCtx, "")
+	require.False(t, IsClaudeCodeClient(cleared))
+	require.Empty(t, GetClaudeCodeClientType(cleared))
+
+	bypassed := WithClaudeCodeRestrictionBypass(base, true)
+	require.True(t, IsClaudeCodeRestrictionBypassed(bypassed))
+	require.False(t, IsClaudeCodeRestrictionBypassed(base))
 }

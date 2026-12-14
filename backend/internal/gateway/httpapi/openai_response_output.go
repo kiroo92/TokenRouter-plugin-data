@@ -53,7 +53,7 @@ type OpenAIResponseOptions struct {
 	StreamDataIntervalTimeout int
 	// OpenAIFirstOutputTimeoutSeconds enables the native first-output budget.
 	// OpenAIHighEffortFirstOutputTimeoutSeconds replaces that positive base for
-	// high, xhigh or max when its own value is positive; it cannot enable a
+	// high, xhigh, max or persistent when its own value is positive; it cannot enable a
 	// disabled base budget. Both values are configured whole seconds.
 	// OpenAIFirstOutputTimeoutSeconds: base first-output timeout seconds.
 	// OpenAIHighEffortFirstOutputTimeoutSeconds: high-effort override timeout seconds.
@@ -97,7 +97,7 @@ type OpenAIResponseOutput struct {
 	// Redact supplies optional provider-identity cleanup for captured errors.
 	// Without this callback, redact returns the supplied body bytes as received.
 	Redact    func(context.Context, *gatewayadapter.ExecutionProvider, []byte) []byte
-	Responses session.OpenAIWSStateStore // shared Responses session store
+	Responses *session.OpenAIWSStateStore // shared Responses session store
 	// ResponseTTL supplies response-provider and owner binding lifetimes.
 	// BindResponseProvider requires this callback when Responses storage is configured.
 	ResponseTTL func() time.Duration

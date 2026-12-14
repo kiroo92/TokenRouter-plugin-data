@@ -6,6 +6,7 @@
 
 - [提供商与凭据](#提供商与凭据)：OAuth/API Key 区别、凭据边界、Codex 指纹与会话头。
 - [协议与传输](#openai_protocol_dispatch)：支持的协议族、原生协议配置与报文转换规则。
+- [Responses 持续推理与音视频](#responses_native_features)：请求格式、分组控制与原生路线限制。
 - [图片与 GIF](#images_url_backfill)：Images 流式/非流式转换、URL 回填、创作台适配与 GIF 计费。
 - [Fast 与推理档位](#openai_fast_policy)：Fast/Ultra Fast 策略优先级与推理强度上限。
 - [远程压缩协议](#远程压缩协议)：原生 `remote_compaction_v2` 与旧版 `/responses/compact` 对比。
@@ -65,9 +66,9 @@ Messages 转 OpenAI 的提示缓存摘要按提供商与 API Key 隔离命名空
 | Responses HTTP/SSE | OAuth 与 API Key 原生转发，支持允许的 `/responses/*` 子路径 |
 | Responses WebSocket | 按提供商原生协议与分组转换规则决定走 WS 或 HTTP 桥接；流开始后不换提供商 |
 | Chat Completions | API Key 默认原生转发，分组策略强制时转 Responses；每次尝试重建协议状态 |
-| Anthropic Messages | 转换为 OpenAI 请求，再将事件、工具、thinking 与 usage 转回 Anthropic 格式 |
+| Anthropic Messages、Gemini GenerateContent | 转换为 OpenAI Responses 或 Chat 请求，再将事件、工具、thinking 与 usage 转回原客户端格式 |
 | Embeddings | 仅限启用了 `embeddings` 能力的 OpenAI 提供商 |
-| Images | 同步生成与编辑生命周期；批量图片归 Gemini/Vertex，见[批量图片作业](../domains/batch_image_jobs.md) |
+| Images | 同步生成与编辑生命周期 |
 | Realtime、Live、sideband、Alpha Search | 仅限 OpenAI 提供商，受分组开关、提供商类型与传输能力约束（Live 计费为零） |
 
 路由与透传要点：
@@ -96,6 +97,23 @@ HTTP Responses（标准流与透传流）额外兼容以下第三方事件形态
 - 同一 Response ID 的重复成功终态仅下发一次，后续用量仍参与解析；缺少终态的断流不会补成成功。
 
 非流式 OpenAI 兼容响应的 usage 按 `usage` > `response.usage` > `data.usage` > `data.response.usage` 顺序解析，同层读取 hosted image usage，避免混用不同 envelope。
+
+<a id="responses_native_features"></a>
+## Responses 持续推理与音视频
+
+| 请求 | 识别和约束 |
+| --- | --- |
+| [公开 API 持续推理](https://developers.openai.com/api/docs/guides/persistent-reasoning) | `reasoning.experimental.persistent.deadline` 为 `"24h"`，声明托管 `clock` 工具，省略固定 effort 或传 `null`。截止时间按回合管理，网关沿用既有超时和续接归属期限 |
+| Codex 持续推理 | `reasoning.effort="disabled"` 配合 Codex 客户端身份或带时间函数的 `clock` 命名空间。按输入顺序读取 `configuration_update`，最后一个明确的推理选择生效。用户文本不作为模式证据 |
+| [音频理解](https://developers.openai.com/api/docs/guides/audio-understanding) | `input_audio.audio_url` 使用内联 Base64 data URL，每段含前缀至多 50 MiB。接受 WAV、MP3、M4A、WebM、OGG 和单声道 16 位小端 PCM，PCM 须附 `format.type=audio/pcm` 和 8000 到 48000 的整数采样率。解码后的时长和总大小限制由上游复核 |
+| [视频理解](https://developers.openai.com/api/docs/guides/tools-video-understanding) | `video_read` 和 `input_video_reference` 使用 `execution="client"`。客户端用 `video_id` 识别录像，按调用顺序回传元数据、带时间戳的帧和音轨。网关不托管文件 |
+
+1. 入口按实际输入检查权限、文件来源和工具要求。缺少 `input` 或值为 `null` 时，OAuth 兼容的数组型 `prompt` 与 `input` 受同样约束。非空值（包括 `[]`）优先，模板对象不按历史数组解析。
+2. 管理员分组字段 `openai_persistent_enabled` 默认开启，更新省略时保持原值。禁用后拒绝当前选择持续推理的请求（HTTP 403，WS 1008），已有连接在后续轮次重新鉴权。固定档位上限和映射单独生效。
+3. 原生 HTTP、WS 和保留 Responses 语义的 WS 转 HTTP 桥按提供商映射后的型号及合并后的路由属性（含 `reference_model` 与管理员覆盖）复核：音频检查输入模态，持续推理、托管时钟与客户端视频工具按解析后的执行规则与 `reasoning` / `tool_call` 状态判定。OpenAI 原厂默认仅在 `gpt-6.3-astra` 原生 Responses 路线上启用持续推理、托管时钟与客户端视频工具；自定义中转尊重明确的负面模态、推理与工具限制，未知能力交由中转决定。OAuth Lite 跳过托管时钟和视频工具，Codex 命名空间仍按 Lite 处理。仅因能力不匹配耗尽候选时返回 `400 MODEL_CAPABILITY_UNSUPPORTED`，已绑定的 WS 在不兼容轮次以 `1008` 关闭。
+4. 同一 WS 连接内，增量续接通过 `previous_response_id` 继承对应已完成响应的推理更新。当前轮的明确更新优先于继承值，固定在请求根部的初始档位不覆盖先前更新。重新鉴权、选路和用量记录使用同一选择。HTTP 桥和连接池对缺少调用上下文的工具结果按各自续接规则提前确认父响应。独立请求不继承其他分支的设置。桥接历史与所选分支的推理更新冲突时要求客户端重放完整输入。
+5. 音视频 `file_id`、外部音频 URL、服务端视频读取和上述新能力的 `background:true` 在本地拒绝。图片及普通文档沿用各自规则。
+6. 重放保留时间条目、时钟与视频调用的原始关联 ID、帧和压缩信息。到期的 `response.incomplete` 保留 `reasoning_deadline_exceeded` 与已报告用量，费用口径见[对话费用保护](../domains/routing_and_billing.md#chat_cost_guard)。
 
 <a id="images_url_backfill"></a>
 ## 图片与 GIF
@@ -151,7 +169,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 ### GPT Image 2.6 与 GIF
 
-- 模型与参数：`gpt-image-2.6-sunburst` 与 `gpt-image-2.6-flare` 开放 `xhigh` / `max` 质量档。GIF（`output_format=gif`）接受 `frame_count`（2 到 16，默认 9）和 `frame_duration_ms`（20 到 2000，默认 200，按 10ms 舍入）；显式 `null` 等价于省略。尺寸为 `auto` 或两边均为 16 倍数的正整数。
+- 模型与参数：`gpt-image-2.6*` 开放 `complexity`（`low` / `medium` / `high`，省略或显式 `null` 时按上游默认 `high` 处理，无独立费用加价），在 Images 端点、OAuth Images 转 Responses 及 Responses `image_generation` 工具（含顶层图片模型归一化，目标路线明确 `complexities=[]` 时自动剥离）同步生效。`gpt-image-2.6-sunburst` 与 `gpt-image-2.6-flare` 另开放 `xhigh` / `max` 质量档。GIF（`output_format=gif`）接受 `frame_count`（2 到 16，默认 9）和 `frame_duration_ms`（20 到 2000，默认 200，按 10ms 舍入），显式 `null` 等价于省略。尺寸为 `auto` 或两边均为 16 倍数的正整数。
 - 资格开关：`extra.images_gif_enabled` 默认开启，显式 `false` 关闭；配置为仅流式的 API Key Images 端点不接收 GIF。GIF 请求不接受 `stream=true`、`partial_images`、mask 或 `output_compression`。OAuth 经 Responses 图片工具发送动画参数，不产出中间预览帧。
 - 校验与计费：HTTP、SSE 和 WS 均按完整 GIF 容器字节解析真实 MIME、尺寸与帧数（允许返回帧数超出 2 到 16），容器损坏或无帧时按结果失败处理且不重提生图。所有项同尺寸时同步顶层 `size`，不一致时移除顶层 `size`。图片按帧计费与文件/帧记录规则见[共享模型价卡与计费设置](../domains/routing_and_billing.md#group_model_pricing)。
 
@@ -162,7 +180,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 分组通过 `openai_fast_policy` 配置 `follow_request`、`force_priority`、`force_ultrafast` 或 `force_off`（兼容旧布尔字段 `force_openai_fast`：新字段优先，省略两者保留现值），并通过 `openai_fast_allowed_tiers`（允许的加速档位集合，元素为 `priority` / `ultrafast`，创建省略或 `null` 时默认仅允许 `priority`、`force_ultrafast` 策略默认同时允许 `priority` 与 `ultrafast`，空数组 `[]` 表示两者全禁；不影响普通档位）与 `openai_fast_disallowed_action`（命中禁用加速档时的处理方式：`downgrade` 默认、`block` 或 `filter`）控制组内可用的加速档位。OpenAI 请求不接受 `service_tier: "flex"`，客户端提交该值时直接返回 400 参数校验错误。
 
-组合约束：`force_priority` 要求 `openai_fast_allowed_tiers` 包含 `priority`，`force_ultrafast` 要求包含 `ultrafast`，冲突配置在管理端写入时返回 400；`force_off` 时两项档位控制不生效。HTTP、Chat、Messages、passthrough 和 WS 共享同一判定顺序：
+组合约束：`force_priority` 要求 `openai_fast_allowed_tiers` 包含 `priority`，`force_ultrafast` 要求包含 `ultrafast`，冲突配置在管理端写入时返回 400；`force_off` 时两项档位控制不生效。HTTP、Chat、Messages、Gemini 转换、passthrough 和 WS 共享同一判定顺序：
 
 1. 分组 `force_priority` 或 `force_ultrafast` 先选定待检查的档位，其他分组策略沿用请求档位。仅 OpenAI 提供商应用分组加速设置。
 2. 分组 `force_off` 移除加速档位并结束判定。
@@ -175,7 +193,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 分组可配置 `max_reasoning_effort` 与超限动作 `max_reasoning_effort_over_limit`（默认 `downgrade`，可选 `deny`）：
 
-- 仅作用于客户端显式传入的 `reasoning.effort`、`reasoning_effort` 或 Messages `output_config.effort`；跨协议转换补齐的默认 `medium` 不受影响。
+- 仅作用于客户端显式传入的 `reasoning.effort`、`reasoning_effort`、Messages `output_config.effort` 或 Gemini `thinkingConfig.thinkingLevel`；跨协议转换补齐的默认 `medium` 不受影响。
 - 先执行分组模型范围映射，再按 `minimal < low < medium < high < xhigh < max` 比较（`none` 仅可用于映射，不参与上限排序）。
 - `downgrade` 将超限值压到上限；`deny` 在 HTTP 返回 403 `permission_error`，Messages 返回 `forbidden_error`，Responses WS 以 policy-violation 关闭。
 
@@ -223,10 +241,10 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 
 ### TTFT、Codex 基础指令与 Responses Lite
 
-- TTFT 统计：HTTP/SSE、Chat/Messages 转换和文本 WS 使用全局 `ttft_mode`（首包取首个非心跳事件，首字取首个有效内容），不影响 HTTP 提交、首输出超时与重试判定，也不为非流式、图片或纯 usage 终态补造时间。
+- TTFT 统计：HTTP/SSE、Chat/Messages/Gemini 转换和文本 WS 使用全局 `ttft_mode`（首包取首个非心跳事件，首字取首个有效内容），不影响 HTTP 提交、首输出超时与重试判定，也不为非流式、图片或纯 usage 终态补造时间。
 - 默认 `instructions`：OpenAI OAuth 按最终上游模型（含提供商映射与 Compact 覆盖）补齐默认指令。`gpt-6` / `gpt-6-astra*` 用 Astra 提示词，`gpt-6.1-sol` / `gpt-6.1-terra` 用各自提示词（识别推理档位、`-openai-compact` 与供应商前缀），其余按 Codex / GPT-5.1 / GPT-5.2 匹配并回退 GPT-5.5。OAuth passthrough 允许省略 `instructions`，非空字符串原样保留，空白或非字符串在本地拒绝。
 - Responses Lite：仅由 HTTP 头 `X-OpenAI-Internal-Codex-Responses-Lite: true` 或 WS `client_metadata` 标记识别（不看模型名）。所有带 Lite 标记的 OpenAI 请求强制 `parallel_tool_calls=false`；OAuth 额外设置 `reasoning.context=all_turns` 并将私有 namespace 工具移入 `input.additional_tools`。OAuth Lite 若已在 `input` 的 developer 消息提供非空指令，允许省略顶层 `instructions`。
-- 预检计数与回退：Anthropic `count_tokens` 在 OAuth 提供商调用 Responses `input_tokens` 端点，遇缺少 scope、端点不存在或代理返回 HTML 403 时回退本地估算并返回成功（不冷却或标错提供商）。原生 `/v1/responses/input_tokens` 携带 `previous_response_id` 时先校验前缀与用户归属，再绑定支持 HTTP continuation 的来源提供商向其上游端点原样转发该字段；未开启 continuation 或上游返回 404/不支持时直接返回 HTTP `400 invalid_request_error`，避免仅按当前轮增量给出偏小计数。
+- 预检计数与回退：Anthropic `count_tokens` 与 Gemini `:countTokens` 在 OpenAI 提供商调用 Responses `input_tokens` 端点，遇自定义非官方 `base_url`、OAuth 缺少 scope、端点不存在或代理返回 HTML 403 时回退本地估算并返回成功（不冷却或标错提供商）。原生 `/v1/responses/input_tokens` 携带 `previous_response_id` 时先校验前缀与用户归属，再绑定支持 HTTP continuation 的来源提供商向其上游端点原样转发该字段；未开启 continuation 或上游返回 404/不支持时直接返回 HTTP `400 invalid_request_error`，避免仅按当前轮增量给出偏小计数。
 
 ### namespace、工具适配与跨协议 Chat 规则
 
@@ -247,7 +265,7 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
   - 内置型号为 `gpt-5.6-sol` / `gpt-5.6-terra` / `gpt-5.6-luna`，裸 `gpt-5.6` 按未知型号处理。
   - GPT-5.6 Sol/Terra/Luna 普通请求支持 `max`，OAuth Compact 降为 `xhigh`；GPT-5.2/5.4 采样能力受 `effort=none` 条件约束；Codex OAuth 禁用 `temperature`、`top_p` 等输出采样字段。
   - `gpt-6-astra` 仅接受 `low` 到 `max`，网关不硬编码改写，需兼容 `minimal`/`none` 的分组通过「推理强度映射」配置。
-- 推理日志与超时：Usage Log 分别记录策略前客户端显式发送的 `requested_reasoning_effort` 与最终出站的 `reasoning_effort`。最终档位为 `high` / `xhigh` / `max` 时选用高 effort 首输出超时档。
+- 推理日志与超时：Usage Log 分别记录策略前客户端显式发送的 `requested_reasoning_effort` 与最终出站的 `reasoning_effort`。持续推理记录为 `persistent`，仅用于展示和超时选择，不回写到请求。最终档位为 `high` / `xhigh` / `max` 或持续推理时使用已配置的高 effort 首输出超时档，基础超时关闭时仍关闭。
 - 工作负载分离：API Key 工作负载仅区分 `text_generation` 与 `embeddings`；必须走原生 Responses 的路径（如 Responses 生图）拒绝回落到 Chat 的候选。
 
 ## 额度与调度

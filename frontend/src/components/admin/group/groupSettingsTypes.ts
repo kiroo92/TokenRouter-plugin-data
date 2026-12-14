@@ -1,5 +1,6 @@
 import type { LocalizedUpdate } from '@/i18n/content'
 import type {
+  ClaudeCodeClientType,
   GroupAdvancedSchedulerOverrides,
   GroupAnthropicCacheBreakpointMode,
   GroupAnthropicCacheBreakpointPolicy,
@@ -64,6 +65,9 @@ export interface GroupSettingsDraft {
   protocol_fallbacks: Partial<Record<ProtocolID, ProtocolID[]>>
   responses_image_policy: CodexImageToolMode // Responses image policy
   claude_code_only: boolean // Claude Code restriction
+  // claude_code_allowed_clients selects the permitted official Claude Code launch surfaces when
+  // claude_code_only is enabled; new and unrestricted drafts pre-select all five surfaces.
+  claude_code_allowed_clients: ClaudeCodeClientType[] // permitted Claude Code client surfaces
   // fallback_group_id selects the client-restriction replacement group. Null clears selection
   // and update submission encodes the absent reference as zero.
   fallback_group_id: number | null
@@ -83,6 +87,7 @@ export interface GroupSettingsDraft {
   anthropic_cache_ttl_policy: GroupAnthropicCacheTTLPolicy // cache lifetime override policy
   default_mapped_model: string // preserved default mapped model identifier
   rpm_limit: number // per-user group RPM limit; zero means unlimited
+  openai_persistent_enabled: boolean // allow persistent reasoning
   // max_reasoning_effort and max_reasoning_effort_over_limit configure the ceiling and its
   // excess action. An empty ceiling means unlimited reasoning and disables the action control;
   // the action applies when a nonempty ceiling is configured.

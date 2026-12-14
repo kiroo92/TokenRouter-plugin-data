@@ -49,9 +49,11 @@ type ModelPricing struct {
 	// cache pricing; explicit administrator cache overrides disable the subdivision.
 	ImageCacheReadPricePerToken float64 // USD per cached image token
 	ImageCacheReadPriceExplicit bool    // cached image amount supplied
-	// ImageInputPricePerToken prices uncached image input after removing an
-	// explicitly reported cached image subset. Zero uses the text input price.
+	// ImageInputPricePerToken and ImageInputPriceExplicit preserve a free rate
+	// for uncached image input. Only an absent rate follows the text price
+	// selected for this request's context and service tier.
 	ImageInputPricePerToken            float64 // USD per image-input token
+	ImageInputPriceExplicit            bool    // image input amount supplied
 	OutputPricePerToken                float64 // USD per text-output token
 	OutputPricePerTokenPriority        float64 // USD per priority-output token
 	CacheCreationPricePerToken         float64 // USD per aggregate cache-write token
@@ -230,6 +232,7 @@ type ModelDisplayPricing struct {
 	ImagePrice1K    float64  // USD per 1K output image
 	ImagePrice2K    float64  // USD per 2K output image
 	ImagePrice4K    float64  // USD per 4K output image
+	ImagePrice8K    float64  // USD per 8K output image
 	// RequestUnits carries quoted per-request or operation unit prices in card
 	// order, already scaled by the caller's display rate multiplier; a zero
 	// USDPerUnit represents an explicitly configured free unit.

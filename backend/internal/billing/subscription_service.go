@@ -1283,6 +1283,8 @@ func (s *SubscriptionService) GetActiveSubscription(ctx context.Context, userID,
 // maintenance flag after repository-active selection. Only the first positive
 // optional group ID activates repository-backed coverage filtering. Candidates
 // follow saved consumption priority, then expiry, start and record identity.
+// A group-scoped selection retains later grants and their reset credits for
+// automatic cost holds against the same group.
 //
 // ValidateAndCheckLimits can locally clear stale usage before selection, so a
 // returned maintenance flag requires stored maintenance and reread before
@@ -1312,6 +1314,13 @@ func (s *SubscriptionService) GetUsableSubscription(ctx context.Context, userID 
 		sub := &subs[i]
 		needsMaintenance, validateErr := s.ValidateAndCheckLimits(sub)
 		if validateErr == nil {
+			// Keep the selection separate from its backing slice. A retry can reuse
+			// later grants without retaining a self-reference or reloading plans.
+			if i+1 < len(subs) && len(groupID) > 0 && groupID[0] > 0 {
+				selected := *sub
+				selected.continuation = &subscriptionContinuation{groupID: groupID[0], grants: subs[i+1:]}
+				return &selected, needsMaintenance, nil
+			}
 			return sub, needsMaintenance, nil
 		}
 		// Skip only the listed quota or lifetime failures and inspect the next
@@ -1565,7 +1574,8 @@ func (s *SubscriptionService) CheckAndResetWindowsAt(ctx context.Context, sub *U
 // reset won. The final reread supplies the actual stored usage before those
 // locally cleared values can support admission. Caller-selected repository
 // context governs persistence recovery; an error can follow earlier window
-// writes or local changes, which are not restored by this helper.
+// writes or local changes, which are not restored by this helper. The
+// refreshed row keeps the request's remaining automatic funding candidates.
 func (s *SubscriptionService) EnsureWindowMaintenance(ctx context.Context, sub *UserSubscription) (*UserSubscription, error) {
 	if sub == nil {
 		return nil, ErrSubscriptionNilInput
@@ -1578,8 +1588,17 @@ func (s *SubscriptionService) EnsureWindowMaintenance(ctx context.Context, sub *
 	}
 	// Reread after activation and reset requests, including successful
 	// conditional no-ops. Admission must use this stored snapshot instead of the
-	// locally cleared counters that another reset may have superseded.
-	return s.GetByID(ctx, sub.ID)
+	// locally cleared counters that another reset may have superseded. GetByID
+	// also reloads reset credits before the guard computes available funding.
+	refreshed, err := s.GetByID(ctx, sub.ID)
+	if err != nil || refreshed == nil || sub.continuation == nil {
+		return refreshed, err
+	}
+	// Preserve only the request's later candidates on a private copy. The
+	// selected grant's usage and window anchors must come from the reread.
+	selected := *refreshed
+	selected.continuation = sub.continuation
+	return &selected, nil
 }
 
 // CheckUsageLimits delegates overlapping quota checks for a nonnil grant and

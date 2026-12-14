@@ -91,6 +91,13 @@
           </div>
         </div>
         <SettingToggleRow
+          :id="`${idPrefix}-rate-visibility`"
+          v-model="showRateMultiplier"
+          :label="t('admin.groups.settings.showRateMultiplier')"
+          :hint="t('admin.groups.settings.showRateMultiplierHint')"
+          setting="show_marketplace_rate_multiplier"
+        />
+        <SettingToggleRow
           :id="`${idPrefix}-exclusive`"
           v-model="form.is_exclusive"
           :label="t('admin.groups.form.exclusive')"
@@ -107,13 +114,6 @@
           :label="t('admin.groups.settings.showMaxDiscount')"
           :hint="t('admin.groups.settings.showMaxDiscountHint')"
           setting="show_marketplace_max_discount"
-        />
-        <SettingToggleRow
-          :id="`${idPrefix}-marketplace-rate-multiplier`"
-          v-model="showMarketplaceRateMultiplier"
-          :label="t('admin.groups.settings.showRateMultiplier')"
-          :hint="t('admin.groups.settings.showRateMultiplierHint')"
-          setting="show_marketplace_rate_multiplier"
         />
         <SettingToggleRow
           :id="`${idPrefix}-marketplace-runtime-metrics`"
@@ -455,21 +455,29 @@
           :help="t('admin.groups.claudeCode.tooltip')"
           setting="claude_code_only"
         />
-        <div v-if="form.claude_code_only">
-          <label :for="`${idPrefix}-client-fallback`" class="input-label">{{
-            t('admin.groups.claudeCode.fallbackGroup')
-          }}</label>
-          <Select
-            :aria-label="t('admin.groups.claudeCode.fallbackGroup')"
-            :id="`${idPrefix}-client-fallback`"
-            v-model="form.fallback_group_id"
-            :options="options.clientFallback"
-            :placeholder="t('admin.groups.claudeCode.noFallback')"
-          />
-          <p class="input-hint">
-            {{ t('admin.groups.claudeCode.fallbackHint') }}
-          </p>
-        </div>
+        <Collapse :open="form.claude_code_only">
+          <SettingsSubpanel class="space-y-4">
+            <ClaudeCodeClientTypesSelector
+              :id-prefix="idPrefix"
+              v-model="form.claude_code_allowed_clients"
+            />
+            <div class="border-t border-black/6 pt-4 dark:border-dark-700">
+              <label :for="`${idPrefix}-client-fallback`" class="input-label">{{
+                t('admin.groups.claudeCode.fallbackGroup')
+              }}</label>
+              <Select
+                :aria-label="t('admin.groups.claudeCode.fallbackGroup')"
+                :id="`${idPrefix}-client-fallback`"
+                v-model="form.fallback_group_id"
+                :options="options.clientFallback"
+                :placeholder="t('admin.groups.claudeCode.noFallback')"
+              />
+              <p class="input-hint">
+                {{ t('admin.groups.claudeCode.fallbackHint') }}
+              </p>
+            </div>
+          </SettingsSubpanel>
+        </Collapse>
       </SettingsSection>
     </template>
 
@@ -621,6 +629,13 @@
         </Collapse>
       </SettingsSection>
       <SettingsSection :title="t('admin.groups.settings.reasoning')">
+        <SettingToggleRow
+          :id="`${idPrefix}-openai-persistent`"
+          v-model="form.openai_persistent_enabled"
+          :label="t('admin.groups.form.openaiPersistent')"
+          :hint="t('admin.groups.form.openaiPersistentHint')"
+          setting="openai_persistent_enabled"
+        />
         <ReasoningEffortPolicyFields
           ref="reasoningRef"
           data-group-field="reasoning"
@@ -654,6 +669,7 @@ import GroupRoutingPolicyFields from './GroupRoutingPolicyFields.vue'
 import GroupModelRoutingFields from './GroupModelRoutingFields.vue'
 import GroupModelsListFields from './GroupModelsListFields.vue'
 import GroupClientProtocolSelector from './GroupClientProtocolSelector.vue'
+import ClaudeCodeClientTypesSelector from '@/components/admin/ClaudeCodeClientTypesSelector.vue'
 import ReasoningEffortPolicyFields from './ReasoningEffortPolicyFields.vue'
 import GroupRequestCompatibilityFields from './GroupRequestCompatibilityFields.vue'
 import {
@@ -798,9 +814,8 @@ const savedProbeProtocolLabel = computed(
     )?.name ?? form.value.availability_probe_protocol,
 )
 
-// showMarketplaceMaxDiscount and showMarketplaceRateMultiplier translate stored hide flags
-// into display switches. Missing flags show the tags for existing groups; each setter copies
-// the feature map and replaces the policy through the parent-owned draft's patch event.
+// showMarketplaceMaxDiscount controls the marketplace discount badge independently
+// of the group's user-facing rate visibility.
 const showMarketplaceMaxDiscount = computed({
   get: () => form.value.routing_policy.features_config.hide_marketplace_max_discount !== true,
   set: (show: boolean) => {
@@ -813,7 +828,10 @@ const showMarketplaceMaxDiscount = computed({
     }
   },
 })
-const showMarketplaceRateMultiplier = computed({
+
+// showRateMultiplier retains the original storage key so saved marketplace
+// preferences apply to all user views. Existing groups default to visible.
+const showRateMultiplier = computed({
   get: () => form.value.routing_policy.features_config.hide_marketplace_rate_multiplier !== true,
   set: (show: boolean) => {
     form.value.routing_policy = {

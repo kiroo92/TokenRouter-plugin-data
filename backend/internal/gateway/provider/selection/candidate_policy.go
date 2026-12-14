@@ -2,6 +2,7 @@ package selection
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // candidate_policy.go evaluates compatible provider candidates against request
@@ -175,6 +177,27 @@ func (s *capabilitySelectionState) chatToolFailure() error {
 	return failure
 }
 
+// resolveExhaustionError maps pool exhaustion to the most specific recorded
+// local capability rejection. Storage or configuration failures remain
+// authoritative when no provider was available during native Responses or Chat
+// function-tool selection.
+func (s *capabilitySelectionState) resolveExhaustionError(ctx context.Context, err error) error {
+	if s == nil {
+		return err
+	}
+	if requeststate.ChatFunctionToolsRequired(ctx) && (err == nil || errors.Is(err, schedulercore.ErrNoAvailableProviders)) {
+		if failure := s.chatToolFailure(); failure != nil {
+			return failure
+		}
+	}
+	if err != nil && (!requeststate.ResponsesFeatures(ctx).Native() || errors.Is(err, schedulercore.ErrNoAvailableProviders)) {
+		if local := s.failure(); local != nil {
+			return local
+		}
+	}
+	return err
+}
+
 // resetChatToolObservation discards older tool evidence before a provider
 // recheck. The explicit ineligible outcome remains if that recheck stops at
 // a non-tool gate, including a failed provider read.
@@ -332,7 +355,7 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 	tools := media.ResponsesImageSelectionFromContext(ctx)
 	source, _ := requeststate.ClientProtocolFromContext(ctx)
 	textOnly := source == capability.ProtocolOpenAIChatCompletions || source == capability.ProtocolAnthropicMessages
-	if !imageRequired && !textOnly && len(tools.Models) == 0 {
+	if !imageRequired && !textOnly && len(tools.Models) == 0 && !requeststate.ResponsesFeatures(ctx).Native() {
 		return ""
 	}
 	target, err := gatewayadapter.ProviderForProtocolAttempt(ctx, value)
@@ -341,6 +364,9 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 	}
 	model = gatewayadapter.ExecutionModelPolicy(target).UpstreamModel(ctx, model)
 	resolution, err := gatewayadapter.ResolveModelAttributes(ctx, target, model, nil)
+	if err == nil {
+		err = gatewayadapter.CheckResolvedResponsesFeatures(ctx, target, resolution)
+	}
 	if err == nil {
 		if imageRequired {
 			err = routing.RequireImageOutput(resolution.Attributes)

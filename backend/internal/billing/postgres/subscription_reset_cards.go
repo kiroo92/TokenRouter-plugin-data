@@ -20,7 +20,7 @@ import (
 //
 // Source ownership, lifetime and refund holds remain authoritative after a card
 // has been used. Benefit reads exclude unavailable sources and expired weeks.
-// Outstanding task holds are subtracted from original weekly usage before a
+// Outstanding Creative Studio holds are subtracted from weekly usage before a
 // credit is calculated, because reservations have not yet become actual spend.
 // Financial settlement records the card ID and refunds that balance separately.
 
@@ -222,10 +222,10 @@ func (r *SubscriptionStore) UseResetCard(ctx context.Context, userID, cardID, ta
 		// Task allowance flags are cleared in the same funding transaction as
 		// capture or release. Exclude outstanding original-quota holds from rewards.
 		rows, err := client.QueryContext(txCtx, `SELECT COALESCE(SUM((allocation->>'amount_usd')::numeric),0)
- FROM (SELECT subscription_hold_allocations,created_at FROM creative_runs WHERE user_id=$1 AND allowance_reserved=true
- UNION ALL SELECT subscription_hold_allocations,created_at FROM batch_image_jobs WHERE user_id=$1 AND allowance_reserved=true) task,
+ FROM creative_runs task,
  LATERAL jsonb_array_elements(COALESCE(task.subscription_hold_allocations,'[]'::jsonb)) allocation
- WHERE (allocation->>'subscription_id')::bigint=$2 AND allocation->>'type'='subscription' AND allocation->>'reset_card_id' IS NULL
+ WHERE task.user_id=$1 AND task.allowance_reserved=true
+ AND (allocation->>'subscription_id')::bigint=$2 AND allocation->>'type'='subscription' AND allocation->>'reset_card_id' IS NULL
  AND (CASE WHEN allocation->>'weekly_window_start' IS NOT NULL THEN
  (allocation->>'weekly_window_start')::timestamptz=$3 ELSE task.created_at >= $3 END)`, userID, targetID, *normalized.WeeklyWindowStart)
 		if err != nil {

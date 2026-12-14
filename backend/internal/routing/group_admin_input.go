@@ -45,16 +45,17 @@ type CreateGroupInput struct {
 	IsExclusive             bool    // exclusive group access flag
 	SessionIsolationEnabled bool    // cross-group session isolation flag
 
-	// AllowImageGeneration and AllowBatchImageGeneration are compatibility inputs
-	// used when the full protocol set is omitted or LegacyProtocolInput is true.
-	// Batch is initially disabled when image generation is false.
-	AllowImageGeneration      bool // legacy image admission input
-	AllowBatchImageGeneration bool // legacy batch image admission input
+	// AllowImageGeneration is a compatibility input used when the full protocol
+	// set is omitted or LegacyProtocolInput is true.
+	AllowImageGeneration bool // legacy image admission input
 
 	ClaudeCodeOnly bool // Claude Code client restriction
+	// ClaudeCodeAllowedClients lists the official Claude Code surfaces permitted
+	// when ClaudeCodeOnly is true. Nil defaults to all five surfaces during
+	// creation, while an explicit empty slice is rejected when restriction is enabled.
+	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType // permitted Claude Code client surfaces
 	// FallbackGroupID selects the client-restriction target when present. Creation
-	// checks its reachable chain and requires the immediate target to accept other
-	// clients.
+	// checks that every reachable target exists and contains no fallback cycles.
 	FallbackGroupID *int64 // client-restriction fallback group ID
 	// FallbackGroupIDOnInvalidRequest selects an existing target with no
 	// invalid-request fallback of its own. Nonpositive supplied IDs clear this
@@ -151,6 +152,9 @@ type CreateGroupInput struct {
 	// group. Runtime admission disables this group counter for nonpositive values
 	// and prefers a configured user-group override.
 	RPMLimit int // group requests per minute
+	// OpenAIPersistentEnabled defaults to true on creation. Updates retain the
+	// saved permission when the field is omitted.
+	OpenAIPersistentEnabled *bool
 	// MaxReasoningEffort is normalized using the shared effort vocabulary during
 	// creation. A blank value leaves the group without an effort cap.
 	MaxReasoningEffort string // maximum requested reasoning effort
@@ -217,16 +221,19 @@ type UpdateGroupInput struct {
 	// consumers.
 	Status string // saved group activity status
 
-	// AllowImageGeneration and AllowBatchImageGeneration retain omitted values.
-	// Supplied compatibility flags patch protocol admission when the complete
-	// selection is absent or LegacyProtocolInput is true; the saved booleans are
-	// then derived from the final set.
-	AllowImageGeneration      *bool // legacy image admission input
-	AllowBatchImageGeneration *bool // legacy batch image admission input
+	// AllowImageGeneration retains the stored compatibility value when nil. A
+	// supplied flag patches protocol admission when the complete selection is
+	// absent or LegacyProtocolInput is true; the saved boolean is then derived
+	// from the final set.
+	AllowImageGeneration *bool // legacy image admission input
 
 	// ClaudeCodeOnly retains the current client restriction when nil. A supplied
 	// boolean replaces the stored value used by client-group resolution.
 	ClaudeCodeOnly *bool // Claude Code client restriction
+	// ClaudeCodeAllowedClients retains the saved surface allowlist when nil. A
+	// supplied slice is normalized and must remain nonempty whenever the resulting
+	// group has ClaudeCodeOnly enabled.
+	ClaudeCodeAllowedClients *[]protocol.ClaudeCodeClientType // permitted Claude Code client surfaces
 	// FallbackGroupID retains the client-restriction target when nil. Positive
 	// supplied IDs are validated, and nonpositive supplied IDs clear the target.
 	FallbackGroupID *int64 // client-restriction fallback group ID
@@ -325,6 +332,9 @@ type UpdateGroupInput struct {
 	// nonpositive value disables that default counter; user-group overrides and
 	// total-user RPM admission remain separate checks.
 	RPMLimit *int // group requests per minute
+	// OpenAIPersistentEnabled defaults to true on creation. Updates retain the
+	// saved permission when the field is omitted.
+	OpenAIPersistentEnabled *bool
 	// MaxReasoningEffort retains the saved cap when nil. A supplied empty string
 	// clears it, and nonempty values use shared effort normalization.
 	MaxReasoningEffort *string // maximum requested reasoning effort

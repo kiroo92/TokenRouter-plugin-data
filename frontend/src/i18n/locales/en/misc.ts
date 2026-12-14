@@ -115,6 +115,7 @@ export default {
       'The maximum discount versus official API pricing when calling this group via this site',
     allProtocols: 'All protocols',
     attributeVariant: 'Combination {index}',
+    videoReadTool: 'Video understanding · Client video_read tool',
     attributeRouteDifferences:
       'Available attributes vary by route; limits show the largest known values.',
     protocols: 'Protocols',
@@ -130,7 +131,6 @@ export default {
       openai_embeddings: 'Embeddings',
       openai_images_generations: 'Image generation',
       openai_images_edits: 'Image editing',
-      image_batches: 'Image batches',
       grok_videos_generations: 'Video generation',
       grok_videos_edits: 'Video editing',
       grok_videos_extensions: 'Video extension',

@@ -9,7 +9,8 @@ import (
 )
 
 // result_delivery.go records billable provider outcomes before saving
-// generated images for temporary delivery.
+// generated images for temporary delivery. Output geometry also supplies
+// missing-usage estimates before the provider result is committed.
 // A generated image becomes billable provider work before its bytes become
 // available for client retrieval. Delivery first records provider identity,
 // success timing, output metadata, and settlement recovery through
@@ -46,16 +47,36 @@ type ProviderOutput struct {
 	ErrorMessage string // provider output public error text
 }
 
+// CreativeOutcomeMetadata carries upstream route attribution, six-bucket
+// multimodal token usage, and the pre-multiplier base USD amount persisted
+// atomically with provider outcome recording so crash recovery settles
+// identical capture amounts.
+type CreativeOutcomeMetadata struct {
+	// UsageSource identifies measured or estimated token counts. Other billing
+	// modes leave it empty even when a provider includes diagnostic counters.
+	UsageSource          string   // origin of token usage
+	UpstreamModel        string   // actual upstream model identifier when observed
+	ServiceTier          string   // observed or forwarded billing service tier
+	InputTokens          int      // uncached aggregate prompt tokens
+	OutputTokens         int      // aggregate output tokens
+	CacheReadTokens      int      // aggregate cache-read tokens
+	ImageInputTokens     int      // image-modality input subset
+	ImageOutputTokens    int      // image-modality output subset
+	ImageCacheReadTokens int      // image-modality cached subset
+	ActualBaseAmountUSD  *float64 // optional unmultiplied base USD amount for capture
+}
+
 // ProviderOutcomeStore records provider success, output metadata, and recovery
 // work in one transaction.
 type ProviderOutcomeStore interface {
 	// RecordProviderOutcome records provider timing, identity, output metadata,
-	// and settlement recovery together. The successful return is the durable fact
-	// used before image bytes are saved in transient storage. Implementations
-	// retain a cancelled task state when recording completed provider work and
-	// treat an already recorded outcome as a repeat, allowing delivery recovery
-	// to proceed from that stored fact instead of requesting generation again.
-	RecordProviderOutcome(context.Context, string, int64, []CreativeRunOutput, time.Time) error
+	// optional token/base-cost outcome snapshot, and settlement recovery together.
+	// The successful return is the durable fact used before image bytes are saved
+	// in transient storage. Implementations retain a cancelled task state when
+	// recording completed provider work and treat an already recorded outcome as
+	// a repeat, allowing delivery recovery to proceed from that stored fact
+	// instead of requesting generation again.
+	RecordProviderOutcome(context.Context, string, int64, []CreativeRunOutput, time.Time, ...CreativeOutcomeMetadata) error
 	// CompleteProviderOutcome records actual cost and delivered or lost status
 	// for previously recorded provider work. Completion retains cancelled status
 	// when applicable and uses the implementation state/version rules to report
@@ -91,7 +112,7 @@ type ResultDelivery struct {
 // completed provider work for settlement. Metadata update errors propagate
 // after the durable outcome exists, so callers can resume recovery without
 // another generation call.
-func (d ResultDelivery) Record(ctx context.Context, id string, providerID int64, outputs []ProviderOutput) error {
+func (d ResultDelivery) Record(ctx context.Context, id string, providerID int64, outputs []ProviderOutput, outcome ...CreativeOutcomeMetadata) error {
 	if d.Outcomes == nil {
 		return errors.New("creative platform outcome store is not configured")
 	}
@@ -109,22 +130,18 @@ func (d ResultDelivery) Record(ctx context.Context, id string, providerID int64,
 			code = OutputDeliveryPending
 			message = ""
 		}
-		frameCount := 0
-		if output.Success && output.Mime == "image/gif" {
-			info, err := protocol.ParseGIFMetadata(output.Bytes)
-			if err != nil {
-				return ErrCreativeTransientFailed.WithCause(err)
-			}
-			frameCount = info.FrameCount
+		width, height, frameCount, err := output.geometry()
+		if err != nil {
+			return ErrCreativeTransientFailed.WithCause(err)
 		}
 		mime := output.Mime
 		size := int64(len(output.Bytes))
-		metadata = append(metadata, CreativeRunOutput{FrameCount: frameCount, RunID: id, OutputIndex: output.Index, Status: status, MimeType: &mime, ByteSize: &size, TransientExpiresAt: &expires, ErrorCode: &code, ErrorMessage: &message})
+		metadata = append(metadata, CreativeRunOutput{FrameCount: frameCount, Width: width, Height: height, RunID: id, OutputIndex: output.Index, Status: status, MimeType: &mime, ByteSize: &size, TransientExpiresAt: &expires, ErrorCode: &code, ErrorMessage: &message})
 	}
 	// Commit the provider-work fact and recovery metadata before storing image
 	// bytes. A failed transient save after this point still leaves enough durable
 	// evidence for settlement to charge the generated work and classify delivery.
-	if err := d.Outcomes.RecordProviderOutcome(ctx, id, providerID, metadata, now); err != nil {
+	if err := d.Outcomes.RecordProviderOutcome(ctx, id, providerID, metadata, now, outcome...); err != nil {
 		return err
 	}
 	// Bound transient save retries across all outputs under the worker context.
@@ -223,4 +240,25 @@ func (d ResultDelivery) now() time.Time {
 		return d.Now()
 	}
 	return time.Now()
+}
+
+// geometry returns decoded pixel dimensions and the observed animation count.
+// A failed output contributes no geometry. Static headers are best effort so
+// a missing dimension can fall back to the request during estimation, while
+// an invalid GIF must fail delivery because frame counts affect settlement.
+func (output ProviderOutput) geometry() (int, int, int, error) {
+	if !output.Success {
+		return 0, 0, 0, nil
+	}
+	if output.Mime == "image/gif" {
+		info, err := protocol.ParseGIFMetadata(output.Bytes)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		return info.Width, info.Height, info.FrameCount, nil
+	}
+	// Static image headers can be absent on compatible relays. Retain the
+	// provider work even when only the requested geometry is available.
+	width, height, _ := CreativeImageDimensions(output.Bytes, output.Mime)
+	return width, height, 0, nil
 }

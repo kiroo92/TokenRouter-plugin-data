@@ -32,6 +32,9 @@ type Group struct {
 	Description            string                               `json:"description"`                       // group display description
 	DisplayBrand           string                               `json:"display_brand"`                     // configured display brand
 	RateMultiplier         float64                              `json:"rate_multiplier"`                   // group user price factor
+	// HideRateMultiplier suppresses both the group rate and any personal
+	// override on user-facing surfaces. Omission keeps both eligible for display.
+	HideRateMultiplier bool `json:"hide_rate_multiplier,omitempty"`
 	// Capacity is attached by capacity-aware group responses; absent
 	// observations leave it nil and omit the JSON member.
 	Capacity    *GroupCapacity `json:"capacity,omitempty"` // optional current group capacity
@@ -41,17 +44,18 @@ type Group struct {
 	// assignment belongs to another group.
 	SessionIsolationEnabled bool `json:"session_isolation_enabled"` // cross-group session isolation flag
 
-	// AllowImageGeneration and AllowBatchImageGeneration mirror image admission
-	// derived from protocol settings for internal compatibility consumers. Both
-	// fields are excluded from serialized Group responses.
-	AllowImageGeneration      bool `json:"-"` // derived image permission mirror
-	AllowBatchImageGeneration bool `json:"-"` // derived image-batch permission mirror
+	// AllowImageGeneration mirrors image admission derived from protocol settings
+	// for internal compatibility consumers and is excluded from serialized Group
+	// responses.
+	AllowImageGeneration bool `json:"-"` // derived image permission mirror
 
-	// ClaudeCodeOnly and FallbackGroupID describe the Claude Code restriction
-	// and its alternate group for rejected clients. A nil FallbackGroupID leaves
-	// that alternate group unconfigured.
-	ClaudeCodeOnly  bool   `json:"claude_code_only"`  // Claude Code client restriction
-	FallbackGroupID *int64 `json:"fallback_group_id"` // client restriction fallback group
+	// ClaudeCodeOnly, ClaudeCodeAllowedClients, and FallbackGroupID describe the
+	// Claude Code restriction, its permitted official launch surfaces, and its
+	// alternate group for rejected clients. A nil FallbackGroupID leaves that
+	// alternate group unconfigured.
+	ClaudeCodeOnly           bool                            `json:"claude_code_only"`            // Claude Code client restriction
+	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType `json:"claude_code_allowed_clients"` // permitted Claude Code client surfaces
+	FallbackGroupID          *int64                          `json:"fallback_group_id"`           // client restriction fallback group
 	// FallbackGroupIDOnInvalidRequest supplies the alternate group for
 	// qualifying invalid Anthropic requests; nil leaves that recovery selection
 	// unconfigured.
@@ -120,11 +124,12 @@ type GroupCapacity struct {
 // administrator settings include internal provider selection and scheduling
 // information.
 type AdminGroup[A any] struct {
-	Localization routing.GroupLocalization `json:"localization"` // editable localized group content
-	Group                                  // user-visible shared group fields
-	// ForceOpenAIFast mirrors the legacy forced-priority setting; the effective
+	Localization            routing.GroupLocalization `json:"localization"` // editable localized group content
+	Group                                             // user-visible shared group fields
+	OpenAIPersistentEnabled bool                      `json:"openai_persistent_enabled"` // independent persistent reasoning permission
+	// ForceOpenAIFast mirrors the legacy forced-priority setting. The effective
 	// OpenAIFastPolicy expresses the complete administrator acceleration
-	// selection.
+	// selection including the newer fast tiers.
 	ForceOpenAIFast  bool   `json:"force_openai_fast"`  // legacy forced-priority policy mirror
 	OpenAIFastPolicy string `json:"openai_fast_policy"` // effective OpenAI acceleration policy
 	// OpenAIFastAllowedTiers and OpenAIFastDisallowedAction expose the group's

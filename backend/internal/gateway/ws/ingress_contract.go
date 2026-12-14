@@ -65,6 +65,7 @@ type TurnCapture struct {
 // IngressHooks supplies admission and completion callbacks called by the
 // sequential ingress loop.
 type IngressHooks struct {
+	Chain *ResponseChain // shared response-chain reasoning index
 	// TurnStarted, BeforeTurn, BeforeRequest, and AfterTurn are optional
 	// synchronous hooks. Run ignores absent callbacks, while each execution path
 	// chooses its timing for observed, admitted, and completed turns.
@@ -373,12 +374,12 @@ type IngressSession struct {
 	// State, Codec, and Port are required and owned by one sequential Run
 	// invocation. Session fields are mutated across turns; callers do not run the
 	// same instance concurrently.
-	State   *IngressState              // mutable session affinity state
-	Store   session.OpenAIWSStateStore // optional response session cache
-	Options IngressOptions             // initial provider session options
-	Hooks   *IngressHooks              // optional turn lifecycle callbacks
-	Codec   ReplayCodec                // protocol replay algorithm dependency
-	Port    IngressPort                // execution adapter operation dependency
+	State   *IngressState               // mutable session affinity state
+	Store   *session.OpenAIWSStateStore // optional response session cache
+	Options IngressOptions              // initial provider session options
+	Hooks   *IngressHooks               // optional turn lifecycle callbacks
+	Codec   ReplayCodec                 // protocol replay algorithm dependency
+	Port    IngressPort                 // execution adapter operation dependency
 }
 
 // AcquireRecoveryError marks an acquire failure eligible for one

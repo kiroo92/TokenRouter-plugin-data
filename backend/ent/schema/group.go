@@ -107,18 +107,12 @@ func (Group) Fields() []ent.Field {
 			Default("").
 			Comment("Brand displayed in the model marketplace"),
 
-		// allow_image_generation and allow_batch_image_generation are persisted
-		// compatibility mirrors. NormalizeGroupProtocolPolicy derives them from
-		// allowed_protocols so existing task and pricing consumers observe the
-		// configured image and batch entry points.
-		// Derived image-entry permission.
+		// allow_image_generation is a persisted compatibility mirror derived by
+		// NormalizeGroupProtocolPolicy from allowed_protocols so existing task and
+		// pricing consumers observe the configured image entry points.
 		field.Bool("allow_image_generation").
 			Default(false).
 			Comment("Allows image generation in this group"),
-		// Derived batch-entry permission.
-		field.Bool("allow_batch_image_generation").
-			Default(false).
-			Comment("Allows batch image generation in this group"),
 
 		// routing_policy stores group model mappings, allowlists, and feature
 		// settings as JSON. Runtime interpretation uses the group policy rules;
@@ -126,14 +120,19 @@ func (Group) Fields() []ent.Field {
 		// request-permission and mapping choices.
 		field.JSON("routing_policy", json.RawMessage{}).Optional().Comment("Model and feature policy for this group"),
 
-		// claude_code_only and fallback_group_id govern restricted-client access.
-		// ResolveClientGroup follows the configured fallback for a rejected client,
-		// and the entry point rechecks the target group permissions and funding
-		// before executing the request.
+		// claude_code_only, claude_code_allowed_clients, and fallback_group_id
+		// govern restricted-client access. ResolveClientGroup follows the configured
+		// fallback for a rejected client, and the entry point rechecks the target
+		// group permissions and funding before executing the request.
 		// Claude Code client restriction.
 		field.Bool("claude_code_only").
 			Default(false).
 			Comment("Restricts access to Claude Code clients"),
+		// Permitted official Claude Code client surfaces when restriction is active.
+		field.JSON("claude_code_allowed_clients", []protocol.ClaudeCodeClientType{}).
+			Default(protocol.AllClaudeCodeClientTypes()).
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}).
+			Comment("Allowed official Claude Code client surfaces when claude_code_only is enabled"),
 		// fallback_group_id stores the restricted-client target as a scalar ID.
 		// This schema defines no Ent fallback edge, and several source groups
 		// can reference the same target.
@@ -317,6 +316,12 @@ func (Group) Fields() []ent.Field {
 		field.Int("rpm_limit").
 			Default(0).
 			Comment("Per-user RPM limit in this group; zero disables the group limit. The user-wide limit still applies"),
+
+		// Persistent mode has an independent admission switch. Existing and new
+		// groups accept it unless an administrator explicitly disables it.
+		field.Bool("openai_persistent_enabled").
+			Default(true).
+			Comment("Allow persistent reasoning on OpenAI Responses requests"),
 
 		// max_reasoning_effort and max_reasoning_effort_over_limit govern effort
 		// capping after reasoning_effort_mappings. An empty maximum imposes no cap;

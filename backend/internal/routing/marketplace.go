@@ -144,7 +144,8 @@ type ModelMarketplaceModel struct {
 	// Attributes points to a value copy of the callback's attribute result. Its
 	// nested pointers and slices follow that supplied storage, so public consumers
 	// treat the presentation as read-only.
-	Attributes *EffectiveModelAttributes // optional resolved route attribute value
+	Attributes         *EffectiveModelAttributes // optional resolved route attribute value
+	VideoReadProtocols []capability.ProtocolID   // entries supporting client video reads
 	// ProtocolAttributes contains available ranges by client protocol. The values
 	// borrow callback storage and remain read-only while the response is encoded.
 	ProtocolAttributes map[capability.ProtocolID]modelcatalog.Presentation // per-protocol display attribute ranges
@@ -498,7 +499,6 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 		// Missing or non-boolean display options keep tags visible so historical
 		// feature maps continue to produce the default marketplace header.
 		hideMaxDiscount, _ := group.RoutingPolicy.FeaturesConfig["hide_marketplace_max_discount"].(bool)
-		hideRateMultiplier, _ := group.RoutingPolicy.FeaturesConfig["hide_marketplace_rate_multiplier"].(bool)
 		runtimeMetrics := EnabledMarketplaceRuntimeMetrics(group.RoutingPolicy.FeaturesConfig)
 		out = append(out, ModelMarketplaceGroup{
 			SearchTerms: GroupSearchTexts(group), Resolution: resolution,
@@ -511,7 +511,7 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 			SortOrder:                  group.SortOrder,
 			RateMultiplier:             group.RateMultiplier,
 			HideMaxDiscount:            hideMaxDiscount,
-			HideRateMultiplier:         hideRateMultiplier,
+			HideRateMultiplier:         group.RoutingPolicy.FeaturesConfig.HideRateMultiplier(),
 			RuntimeMetrics:             runtimeMetrics,
 			OfficialPriceRatio:         officialPriceRatio,
 			OfficialPriceRMBEquivalent: officialPriceRMBEquivalent,
@@ -934,10 +934,12 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 		var inputModalities, outputModalities []string
 		var presentation *EffectiveModelAttributes
 		var protocolAttributes map[capability.ProtocolID]modelcatalog.Presentation
+		var videoProtocols []capability.ProtocolID
 		if s.options.Attributes != nil {
 			if value, ok := attributes[modelDef.ID]; ok {
 				presentation = &value.Presentation
 				protocolAttributes = value.Protocols
+				videoProtocols = value.VideoReadProtocols
 				attrs := value.Presentation
 				if attrs.DisplayName != nil {
 					modelDef.DisplayName = *attrs.DisplayName
@@ -950,15 +952,17 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 				}
 			}
 		} else {
-			// Legacy modality metadata is used only when no attribute reader is
-			// installed, keeping a failed authoritative read from silently changing
-			// display data sources.
+			// Legacy modality metadata and default model rules are used only when no
+			// attribute reader is installed, keeping a failed authoritative read from
+			// silently changing display data sources.
 			inputModalities, outputModalities = s.ModelModalities(modelDef)
+			videoProtocols = videoReadProtocols(modelDef.AttributeTargets)
 		}
 
 		models = append(models, ModelMarketplaceModel{
 			ID:                 modelDef.ID,
 			Attributes:         presentation,
+			VideoReadProtocols: videoProtocols,
 			ProtocolAttributes: protocolAttributes,
 			DisplayName:        modelDef.DisplayName,
 			Pricing:            pricing,
@@ -1323,4 +1327,23 @@ func (s *Marketplace) appendDeepSeekToolModels(
 		})
 	}
 	return out
+}
+
+// videoReadProtocols lists entries whose upstream route resolves client
+// video_read support under default model rules when no attribute service is
+// installed.
+func videoReadProtocols(targets []modelrules.Target) []capability.ProtocolID {
+	var view modelrules.View
+	var entries []capability.ProtocolID
+	for _, target := range targets {
+		if !view.Resolve(target, modelcatalog.Attributes{}).AdvertisesResponsesVideoRead() {
+			continue
+		}
+		client := capability.ProtocolID(target.ClientProtocol)
+		if !slices.Contains(entries, client) {
+			entries = append(entries, client)
+		}
+	}
+	slices.Sort(entries)
+	return entries
 }

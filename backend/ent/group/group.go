@@ -46,12 +46,12 @@ const (
 	FieldDisplayBrand = "display_brand"
 	// FieldAllowImageGeneration holds the string denoting the allow_image_generation field in the database.
 	FieldAllowImageGeneration = "allow_image_generation"
-	// FieldAllowBatchImageGeneration holds the string denoting the allow_batch_image_generation field in the database.
-	FieldAllowBatchImageGeneration = "allow_batch_image_generation"
 	// FieldRoutingPolicy holds the string denoting the routing_policy field in the database.
 	FieldRoutingPolicy = "routing_policy"
 	// FieldClaudeCodeOnly holds the string denoting the claude_code_only field in the database.
 	FieldClaudeCodeOnly = "claude_code_only"
+	// FieldClaudeCodeAllowedClients holds the string denoting the claude_code_allowed_clients field in the database.
+	FieldClaudeCodeAllowedClients = "claude_code_allowed_clients"
 	// FieldFallbackGroupID holds the string denoting the fallback_group_id field in the database.
 	FieldFallbackGroupID = "fallback_group_id"
 	// FieldFallbackGroupIDOnInvalidRequest holds the string denoting the fallback_group_id_on_invalid_request field in the database.
@@ -108,6 +108,8 @@ const (
 	FieldAvailabilityProbeConfig = "availability_probe_config"
 	// FieldRpmLimit holds the string denoting the rpm_limit field in the database.
 	FieldRpmLimit = "rpm_limit"
+	// FieldOpenaiPersistentEnabled holds the string denoting the openai_persistent_enabled field in the database.
+	FieldOpenaiPersistentEnabled = "openai_persistent_enabled"
 	// FieldMaxReasoningEffort holds the string denoting the max_reasoning_effort field in the database.
 	FieldMaxReasoningEffort = "max_reasoning_effort"
 	// FieldMaxReasoningEffortOverLimit holds the string denoting the max_reasoning_effort_over_limit field in the database.
@@ -212,9 +214,9 @@ var Columns = []string{
 	FieldAdvancedSchedulerOverrides,
 	FieldDisplayBrand,
 	FieldAllowImageGeneration,
-	FieldAllowBatchImageGeneration,
 	FieldRoutingPolicy,
 	FieldClaudeCodeOnly,
+	FieldClaudeCodeAllowedClients,
 	FieldFallbackGroupID,
 	FieldFallbackGroupIDOnInvalidRequest,
 	FieldUnavailableFallbackGroupID,
@@ -243,6 +245,7 @@ var Columns = []string{
 	FieldModelsListConfig,
 	FieldAvailabilityProbeConfig,
 	FieldRpmLimit,
+	FieldOpenaiPersistentEnabled,
 	FieldMaxReasoningEffort,
 	FieldMaxReasoningEffortOverLimit,
 	FieldReasoningEffortMappings,
@@ -309,10 +312,10 @@ var (
 	DisplayBrandValidator func(string) error
 	// DefaultAllowImageGeneration holds the default value on creation for the "allow_image_generation" field.
 	DefaultAllowImageGeneration bool
-	// DefaultAllowBatchImageGeneration holds the default value on creation for the "allow_batch_image_generation" field.
-	DefaultAllowBatchImageGeneration bool
 	// DefaultClaudeCodeOnly holds the default value on creation for the "claude_code_only" field.
 	DefaultClaudeCodeOnly bool
+	// DefaultClaudeCodeAllowedClients holds the default value on creation for the "claude_code_allowed_clients" field.
+	DefaultClaudeCodeAllowedClients []protocol.ClaudeCodeClientType
 	// DefaultModelRoutingEnabled holds the default value on creation for the "model_routing_enabled" field.
 	DefaultModelRoutingEnabled bool
 	// DefaultMcpXMLInject holds the default value on creation for the "mcp_xml_inject" field.
@@ -375,6 +378,8 @@ var (
 	DefaultAvailabilityProbeConfig accessview.GroupAvailabilityProbeConfig
 	// DefaultRpmLimit holds the default value on creation for the "rpm_limit" field.
 	DefaultRpmLimit int
+	// DefaultOpenaiPersistentEnabled holds the default value on creation for the "openai_persistent_enabled" field.
+	DefaultOpenaiPersistentEnabled bool
 	// DefaultMaxReasoningEffort holds the default value on creation for the "max_reasoning_effort" field.
 	DefaultMaxReasoningEffort string
 	// MaxReasoningEffortValidator is a validator for the "max_reasoning_effort" field. It is called by the builders before save.
@@ -455,11 +460,6 @@ func ByDisplayBrand(opts ...sql.OrderTermOption) OrderOption {
 // ByAllowImageGeneration orders the results by the allow_image_generation field.
 func ByAllowImageGeneration(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAllowImageGeneration, opts...).ToFunc()
-}
-
-// ByAllowBatchImageGeneration orders the results by the allow_batch_image_generation field.
-func ByAllowBatchImageGeneration(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldAllowBatchImageGeneration, opts...).ToFunc()
 }
 
 // ByClaudeCodeOnly orders the results by the claude_code_only field.
@@ -570,6 +570,11 @@ func ByDefaultMappedModel(opts ...sql.OrderTermOption) OrderOption {
 // ByRpmLimit orders the results by the rpm_limit field.
 func ByRpmLimit(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldRpmLimit, opts...).ToFunc()
+}
+
+// ByOpenaiPersistentEnabled orders the results by the openai_persistent_enabled field.
+func ByOpenaiPersistentEnabled(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldOpenaiPersistentEnabled, opts...).ToFunc()
 }
 
 // ByMaxReasoningEffort orders the results by the max_reasoning_effort field.

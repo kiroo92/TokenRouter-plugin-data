@@ -1,5 +1,5 @@
 import { useProtocolCatalogFixture } from '@/__tests__/helpers/protocolCatalog'
-import { setSwitch } from '@/__tests__/helpers/switches'
+import { isSwitchOn, setSwitch } from '@/__tests__/helpers/switches'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -287,13 +287,18 @@ describe('CreateProviderModal OpenAI provider options', () => {
   // The draft switches from API Key configuration to Antigravity. Credential
   // visibility must follow the new platform instead of retaining the previous
   // authentication category controls, while AI Credits overage forwarding stays
-  // under the request tab.
+  // under the request tab. The progress indicator should mark only the
+  // current step as the draft moves into authorization.
   it('shows only OAuth credentials for Antigravity after switching from API Key', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')
     await selectButtonByText(wrapper, 'API Key')
+    expect(wrapper.find('[aria-current="step"]').exists()).toBe(false)
     await selectButtonByText(wrapper, 'Antigravity')
     await flushPromises()
+    expect(wrapper.get('[aria-current="step"]').text()).toContain(
+      'admin.providers.oauth.authMethod',
+    )
     expect(wrapper.find('#create-antigravity-project-id').exists()).toBe(true)
     expect(
       wrapper
@@ -311,6 +316,10 @@ describe('CreateProviderModal OpenAI provider options', () => {
     await flushPromises()
     expect(createProviderMock).not.toHaveBeenCalled()
     expect(wrapper.findComponent(OAuthAuthorizationFlowStub).exists()).toBe(true)
+    expect(wrapper.findAll('[aria-current="step"]')).toHaveLength(1)
+    expect(wrapper.get('[aria-current="step"]').text()).toContain(
+      'admin.providers.oauth.antigravity.title',
+    )
   })
 
   // An untouched OpenAI API Key draft submits the catalog defaults. The
@@ -1183,5 +1192,46 @@ describe('OpenCode provider creation', () => {
       },
     })
     wrapper.unmount()
+  })
+
+  // Selecting DeepSeek in the create dialog displays the user_id isolation toggle turned on
+  // by default while hiding it on other platforms. Submitting with default and toggled-off
+  // states must send deepseek_user_id_enabled as true and false respectively without leaking to OpenAI.
+  it('defaults DeepSeek user_id isolation to enabled and submits explicit false when toggled off', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    expect(wrapper.find('[data-testid="create-provider-deepseek-user-id-toggle"]').exists()).toBe(
+      false,
+    )
+
+    await selectButtonByText(wrapper, 'DeepSeek')
+    const toggle = wrapper.get('[data-testid="create-provider-deepseek-user-id-toggle"]')
+    expect(isSwitchOn(toggle)).toBe(true)
+
+    await wrapper.get('form#create-provider-form input[type="text"]').setValue('deepseek-default')
+    await wrapper.get('form#create-provider-form input[type="password"]').setValue('sk-ds-1')
+    await wrapper.get('form#create-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createProviderMock.mock.calls[0]?.[0]?.extra?.deepseek_user_id_enabled).toBe(true)
+    wrapper.unmount()
+
+    createProviderMock.mockClear()
+    const disabledWrapper = mountModal()
+    await selectButtonByText(disabledWrapper, 'DeepSeek')
+    await setSwitch(
+      disabledWrapper.get('[data-testid="create-provider-deepseek-user-id-toggle"]'),
+      false,
+    )
+    await disabledWrapper
+      .get('form#create-provider-form input[type="text"]')
+      .setValue('deepseek-optout')
+    await disabledWrapper
+      .get('form#create-provider-form input[type="password"]')
+      .setValue('sk-ds-2')
+    await disabledWrapper.get('form#create-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createProviderMock.mock.calls[0]?.[0]?.extra?.deepseek_user_id_enabled).toBe(false)
+    disabledWrapper.unmount()
   })
 })

@@ -316,7 +316,7 @@
                     v-for="card in entry.pageCards"
                     :key="`${entry.group.id}-${card.model.id}`"
                     :data-model-id="card.model.id"
-                    class="group min-w-0 max-w-full rounded-surface border border-gray-200/70 bg-surface-subtle p-4 transition-colors hover:border-black/20 dark:border-dark-700 dark:hover:border-dark-500"
+                    class="group min-w-0 max-w-full rounded-surface border border-black/6 bg-surface-subtle p-4 transition-colors hover:bg-surface-hover dark:border-dark-700"
                   >
                     <div class="flex min-w-0 flex-wrap items-start justify-between gap-2">
                       <div class="flex min-w-0 flex-1 basis-32 items-center gap-0.5">
@@ -1379,6 +1379,7 @@ function imagePricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
     { key: '1k', label: '1K', price: pricing.image_price_1k },
     { key: '2k', label: '2K', price: pricing.image_price_2k },
     { key: '4k', label: '4K', price: pricing.image_price_4k },
+    { key: '8k', label: '8K', price: pricing.image_price_8k },
   ]
 
   return values.flatMap((item) => {

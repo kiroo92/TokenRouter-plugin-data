@@ -5,7 +5,7 @@
 ## 章节导航
 
 - [通用升级与回退规则](#通用升级与回退规则)：所有跨版本升级的共同步骤与停机边界。
-- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 341 的详细步骤。
+- [未发布与近期升级](#未发布与近期升级)：当前待发布变更及迁移 292 到 349 的详细步骤。
 - [关键破坏性历史升级](#关键破坏性历史升级)：迁移 282 到 291 中涉及停机或结构大改的专题。
 - [更早历史迁移速查表](#更早历史迁移速查表)：迁移 234 到 281 的快速索引与已取代状态。
 
@@ -17,6 +17,34 @@
 4. 需要撤销数据库变更的回退必须停止新版本并恢复升级前备份（含对应的 Redis、配置与前端资源）；仅回退二进制或删除迁移记录不会撤销表结构变更。
 
 ## 未发布与近期升级
+
+### 迁移 349 OpenAI 持续推理权限
+
+1. `349_group_openai_persistent.sql` 为存量和新建分组默认允许持续推理。限制高成本请求的分组应在恢复流量前复核独立开关，固定推理上限不限制此模式。
+2. 升级后核对[认证缓存重建](../architecture/provider_scheduling_and_cache.md#scheduler_snapshot_consistency)、模型目录及[原生 Responses 路线](../interfaces/openai_upstream.md#responses_native_features)。使用外部音视频文件 ID 或后台任务的客户端需改用支持的输入方式。
+3. 回退旧程序无需删除新增列。旧程序无法执行持续推理禁用策略，应先限制受影响的流量。
+
+### 迁移 348 创作台生图预估与用量来源
+
+1. 升级前检查 Grok Imagine 的创作台价卡。需要继续开放的型号应使用按张或按次定价，迁移不修改管理员售价。
+2. `348_creative_run_usage_source.sql` 添加可空列 `creative_runs.usage_source`，保留历史空值。按通用流程整体升级前后端，旧页面刷新后使用同版估算参数。
+3. 已冻结任务不重新预占。尚无上游结果且缺少用量的任务按[当前规则](../domains/creative_studio.md#生图-token-预估与用量来源)结算，已有结果与历史账单不重算。核对固定参数与自动参数各自的冻结和实扣差额、余额不足拒绝、补扣与估算结算比例。
+4. 旧版本不识别来源列，回退前确认没有新版本在途任务。撤销数据库结构按通用规则恢复备份。
+
+### 迁移 347：图片输入单价
+
+1. 升级前检查共享价卡中 `image_input_price = 0` 的条目。升级后这些条目的图片输入免费。若要继续沿用文本输入价，请清空该字段。
+2. `347_provider_stats_image_input_price.sql` 为提供商成本价卡添加可空的 `image_input_price` 列。已有成本规则保留 `NULL`，历史使用记录和扣款不变。
+3. 升级后抽查含图片输入的请求，核对[图片输入单价](../interfaces/model_catalog_and_marketplace.md#媒体单价与特例规则)和缓存读取明细。回退到旧版后，旧版会忽略新增列，重新保存提供商成本规则会丢失该列的值。
+
+<a id="remove_batch_image_support"></a>
+### 迁移 346：批量图片协议与子系统下线
+
+- 变更要点：
+  - `346_remove_batch_image_support.sql` 从 `groups.allowed_protocols` 与 `groups.protocol_fallbacks` 剥离 `image_batches`、按剩余图片协议重算 `groups.allow_image_generation` 并写入 `scheduler_outbox` 的 `group_changed` 事件，从 `providers.credentials->'upstream_protocols'` 剥离 `gemini_batch_generate_content` 与 `vertex_batch_prediction` 并写入 `scheduler_outbox` 的 `provider_changed` 事件，删除 `batch_image_events`、`batch_image_items`、`batch_image_jobs` 三张表，以及 `groups.allow_batch_image_generation`、`pricing_configs.batch_image_discount_multiplier`、`pricing_configs.batch_image_hold_multiplier` 三列。历史 `usage_logs` 记录保持原样。
+  - `/v1/images/batches` 及其全部子路径（含无 `/v1` 前缀别名）返回 `404`；统一协议目录缩减至 27 项（26 个客户端入口与 1 个上游专用项 `qoder_chat`）。分组与价格配置管理接口、MCP 操作及计费设置面板同步移除批量图片相关字段，提供商 `tokenrouter-data` v2 归档导入自动剥离升级前导出的 Gemini/Vertex 批处理协议项，API Key 认证缓存快照版本同步递增以触发自动回源重建（当前版本以[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md#认证快照)为准）。
+  - 启动配置兼容：v1 配置升级时丢弃 `batch_image.*` 旧键；v2 配置文件若仍保留顶层 `batch_image` 段，进程加载时在内存裁剪并输出启动告警，不修改磁盘文件；`BATCH_IMAGE_*` 环境变量按已退役变量告警（见[已退役和改名的键](../interfaces/configuration.md#retired_and_renamed_keys)）。
+- 升级与回退：停机迁移前确认旧实例无在途批量图片作业并备份 PostgreSQL；迁移不触碰外部 GCS 存储桶与 Redis `batch_image:queue:*` 旧键，存量 GCS 作业对象与配置中的 `batch_image:` 块可在升级后按需清理。由于任务表与列已删除，回退旧版本须按通用规则停止新进程并恢复升级前数据库备份。
 
 ### 迁移 341：分组级 Anthropic 提示词缓存策略并移除全局与提供商 TTL 覆写
 
@@ -213,10 +241,9 @@
 - 回退限制：前后端需配套升级；旧编辑器保存可能清除引用，回退前需将引用展开为完整配置或移除并备份。
 
 <a id="batch_image_protocol_admission"></a>
-### 批量图片配置统一与用户页面移除（无数据库迁移）
+### 批量图片配置统一与用户页面移除（无数据库迁移，已由迁移 346 取代）
 
-- 变更要点：移除 `/batch-image` 与 `/docs/batch-image` 用户页，保留全部 `/v1/images/batches` API 与历史任务。`batch_image.enabled`、`queue_enabled`、`vertex_enabled` 及对应环境变量退役，改由分组 `allowed_protocols` 的 `image_batches` 与提供商原生协议控制新建准入（详见[已退役和改名的键](../interfaces/configuration.md#retired_and_renamed_keys)）。
-- 升级注意：此前仅靠全局开关关闭但协议已开放的部署，升级前需在协议配置中关闭该许可；自动选择合并两类后端按优先级升序、ID 升序排列。回退旧版需恢复旧启用开关。
+- 变更要点：当时移除 `/batch-image` 与 `/docs/batch-image` 用户页并保留 `/v1/images/batches` API，`batch_image.enabled`、`queue_enabled`、`vertex_enabled` 及对应环境变量退役，改由分组 `allowed_protocols` 的 `image_batches` 与提供商原生协议控制准入。后续迁移 `346` 已将 `/v1/images/batches` 全部路由、三项协议、任务表及顶层 `batch_image` 配置整体下线（见[迁移 346](#remove_batch_image_support)）。
 
 <a id="custom_video_pricing"></a>
 ### 迁移 299：自定义视频分辨率与长视频计费
@@ -333,7 +360,7 @@ WHERE p.platform = 'openai'
 | 242–245 | Grok 媒体/搜索/Voice 定价 | 整体升级；245 备份并清理非 Grok 视频配置至 `groups_video_price_backup_245` | 分组媒体价被 272/281 删除 |
 | 241 | OpenAI 提供商级长上下文开关下线 | 停机；删除触发器、函数与 `extra.openai_long_context_billing_enabled` | 有效 |
 | 238–240 | 通用高级调度器与优先级统一 | 停机；`scheduler_type` + `advanced_scheduler_overrides` 取代旧实验开关；240 删除 `provider_groups.priority`，统一用 `providers.priority` | 有效 |
-| 237 | API Key 结算模式与批量图片快照 | 整体升级；新增 `billing_mode`（默认 `auto`）与 `preferred_subscription_id` | 有效 |
+| 237 | API Key 结算模式与批量图片快照 | 整体升级；新增 `billing_mode`（默认 `auto`）与 `preferred_subscription_id` | `billing_mode` 有效；批量图片已由 346 下线 |
 | 236 | 上游声明倍率探测下线 | 停机；删除探测字段与设置，`/v1/sub2api/billing` 等路由返回 404 | 有效 |
 | 235 | 分组客户端协议 | 一次性切换；新增 `allowed_client_protocols`（库默认空数组 fail-closed） | 字段已由 273 改名 |
 | 234 | 自研异步图片任务下线 | 停机；删除自研异步图片路由与 `image_storage_config`，历史 S3/R2 对象需人工盘点清理 | 有效 |

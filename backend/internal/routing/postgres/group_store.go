@@ -262,9 +262,9 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *routi
 		SetStatus(groupIn.Status).
 		SetSessionIsolationEnabled(groupIn.SessionIsolationEnabled).
 		SetAllowImageGeneration(groupIn.AllowImageGeneration).
-		SetAllowBatchImageGeneration(groupIn.AllowBatchImageGeneration).
 		SetRoutingPolicy(routingPolicy).
 		SetClaudeCodeOnly(groupIn.ClaudeCodeOnly).
+		SetClaudeCodeAllowedClients(groupIn.EffectiveClaudeCodeAllowedClients()).
 		SetNillableFallbackGroupID(groupIn.FallbackGroupID).
 		SetNillableFallbackGroupIDOnInvalidRequest(groupIn.FallbackGroupIDOnInvalidRequest).
 		SetNillableUnavailableFallbackGroupID(groupIn.UnavailableFallbackGroupID).
@@ -290,6 +290,7 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *routi
 		SetModelsListConfig(groupIn.ModelsListConfig).
 		SetAvailabilityProbeConfig(groupIn.AvailabilityProbeConfig).
 		SetRpmLimit(groupIn.RPMLimit).
+		SetOpenaiPersistentEnabled(groupIn.AllowsOpenAIPersistent()).
 		SetMaxReasoningEffort(groupIn.MaxReasoningEffort).
 		SetMaxReasoningEffortOverLimit(groupIn.MaxReasoningEffortOverLimit).
 		SetReasoningEffortMappings(groupIn.ReasoningEffortMappings)
@@ -471,9 +472,9 @@ func (r *GroupStore) Update(ctx context.Context, groupIn *routing.Group) error {
 		SetStatus(groupIn.Status).
 		SetSessionIsolationEnabled(groupIn.SessionIsolationEnabled).
 		SetAllowImageGeneration(groupIn.AllowImageGeneration).
-		SetAllowBatchImageGeneration(groupIn.AllowBatchImageGeneration).
 		SetRoutingPolicy(routingPolicy).
 		SetClaudeCodeOnly(groupIn.ClaudeCodeOnly).
+		SetClaudeCodeAllowedClients(groupIn.EffectiveClaudeCodeAllowedClients()).
 		SetModelRoutingEnabled(groupIn.ModelRoutingEnabled).
 		SetMcpXMLInject(groupIn.MCPXMLInject).
 		SetAllowedProtocols(groupIn.AllowedProtocols).
@@ -496,6 +497,7 @@ func (r *GroupStore) Update(ctx context.Context, groupIn *routing.Group) error {
 		SetModelsListConfig(groupIn.ModelsListConfig).
 		SetAvailabilityProbeConfig(groupIn.AvailabilityProbeConfig).
 		SetRpmLimit(groupIn.RPMLimit).
+		SetOpenaiPersistentEnabled(groupIn.AllowsOpenAIPersistent()).
 		SetMaxReasoningEffort(groupIn.MaxReasoningEffort).
 		SetMaxReasoningEffortOverLimit(groupIn.MaxReasoningEffortOverLimit).
 		SetReasoningEffortMappings(groupIn.ReasoningEffortMappings)

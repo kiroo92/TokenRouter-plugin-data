@@ -1,5 +1,5 @@
 // overview.ts supplies Simplified Chinese labels for administrator dashboards,
-// users, and groups. These namespaces cover activity summaries, account changes,
+// users, and groups. These namespaces cover activity summaries, backup settings,
 // group permissions, and form validation so related administration pages resolve
 // their labels through the assembled administrator catalog.
 
@@ -132,13 +132,20 @@ export default {
       descriptionSuffix: '）',
       enabled: '启用 S3 存储',
       endpoint: '端点地址',
+      endpointHint: '填写 S3 兼容服务的 API 地址，存储桶名称在下方单独填写。',
       region: '区域',
+      regionHint: '填写存储桶所在的区域。留空时使用 auto。',
       bucket: '存储桶',
+      bucketHint: '填写用于存放备份的现有存储桶名称。',
       prefix: 'Key 前缀',
+      prefixHint: '在桶内为备份文件名添加统一前缀，例如 backups/。',
       accessKeyId: 'Access Key ID',
+      accessKeyIdHint: '填写有权访问该存储桶的密钥 ID。',
       secretAccessKey: 'Secret Access Key',
+      secretAccessKeyHint: '填写与 Access Key ID 配对的密钥。已配置时留空可保留原值。',
       secretConfigured: '已配置，留空保持不变',
       forcePathStyle: '强制路径风格',
+      forcePathStyleHint: '将桶名放在 URL 路径中。存储服务不支持以桶名作为子域名时启用。',
       uploadMode: '备份上传模式',
       uploadModeMultipart: '低内存分片上传',
       uploadModeSpooled: '兼容性暂存上传',
@@ -153,6 +160,7 @@ export default {
       title: '定时备份',
       description: '配置自动定时备份',
       enabled: '启用定时备份',
+      enabledHint: '按下方计划自动备份所选数据。关闭后仍可手动创建备份。',
       cronExpr: 'Cron 表达式',
       cronHint: '例如 "0 2 * * *" 表示每天凌晨 2 点',
       retainDays: '备份过期天数',
@@ -162,7 +170,7 @@ export default {
     },
     operations: {
       title: '备份记录',
-      description: '创建手动备份和管理已有备份记录',
+      description: '过期天数仅用于本次手动备份。填 0 表示不设置过期时间。',
       createBackup: '创建备份',
       backing: '备份中...',
       backupCreated: '备份创建成功',
@@ -645,8 +653,9 @@ export default {
       marketplace: '模型广场展示',
       showMaxDiscount: '显示「最高优惠」标签',
       showMaxDiscountHint: '在模型广场的分组标题处显示最高优惠，有有效折扣时展示。',
-      showRateMultiplier: '显示「倍率」标签',
-      showRateMultiplierHint: '在模型广场的分组标题处显示分组倍率。',
+      showRateMultiplier: '向用户显示倍率',
+      showRateMultiplierHint:
+        '关闭后，模型广场、分组标签、使用记录和用户导出的 CSV 都会隐藏该分组的倍率和用户专属倍率。实际计费不变。',
       showRuntimeMetrics: '展示模型运行数据',
       showRuntimeMetricsHint:
         '允许用户在模型广场按需查看该分组下各模型的性能曲线（默认关闭，仅统计已完成的用户请求，不暴露请求量）。',
@@ -686,7 +695,6 @@ export default {
       identity: '基本信息',
       scheduling: '调度与容错',
       imageCapabilities: '图片能力',
-      batchPricing: '批量图片计费',
     },
     title: '分组管理',
     description: '管理 API 密钥分组和费率配置',
@@ -760,6 +768,9 @@ export default {
         '每用户在本分组每分钟最大请求数，0 = 不限制；一旦设置即接管该用户的限流（覆盖用户级 rpm_limit）',
       maxReasoningEffort: '推理强度上限',
       maxReasoningEffortUnlimited: '不限制（跟随请求）',
+      openaiPersistent: '允许 Persistent 模式',
+      openaiPersistentHint:
+        '持续推理可跨多次工具调用，可能消耗更多 token。此模式独立于推理强度上限，关闭后直接拒绝请求。',
       maxReasoningEffortHint:
         '仅限制客户端主动请求的 OpenAI 或 Anthropic reasoning effort；不会为缺省请求主动开启推理。上限优先级高于推理强度映射。',
       maxReasoningEffortOverLimit: '超限访问控制',
@@ -1007,10 +1018,6 @@ export default {
     },
     imagePricing: {
       allowImageGeneration: '允许当前分组生图',
-      batchDiscountMultiplier: '批量生图折扣倍率',
-      batchHoldMultiplier: '批量冻结价格比例',
-      batchSectionHint:
-        '批量生图仅影响批量任务：结算价格会叠加批量折扣倍率，提交时冻结金额按普通生图原价 × 批量冻结价格比例计算。参考图也会产生上游输入 token 消耗，建议批量生图折扣倍率设置大于 0.5。',
     },
     explicitPricing: {
       title: 'Grok 搜索与 Voice 定价',
@@ -1079,12 +1086,39 @@ export default {
     claudeCode: {
       title: 'Claude Code 客户端限制',
       tooltip:
-        '启用后，此分组仅允许 Claude Code 官方客户端访问。非 Claude Code 请求将被拒绝或降级到指定分组。',
-      enabled: '仅限 Claude Code',
+        '启用后，此分组仅允许已勾选的官方 Claude Code 客户端访问。未命中的请求会拒绝或回退到指定降级分组。',
+      enabled: '仅允许已选的 Claude Code 客户端',
       disabled: '允许所有客户端',
+      allowedClientsLabel: '允许的官方客户端类型',
+      allowedClientsHint:
+        '至少勾选一类官方客户端。网关会同时核验请求头、系统提示词与计费入口特征。',
+      clientsRequired: '启用 Claude Code 客户端限制时请至少选择一种客户端类型',
       fallbackGroup: '降级分组',
-      fallbackHint: '非 Claude Code 请求将使用此分组，留空则直接拒绝',
+      fallbackHint:
+        '未命中当前允许列表的请求会回退到此分组，支持按不同客户端类型逐级回退；留空则直接拒绝。',
       noFallback: '不降级（直接拒绝）',
+      clientTypes: {
+        cli: {
+          label: 'Claude Code CLI',
+          desc: '终端交互命令行与远程 SSH 会话（cli、ssh-remote）',
+        },
+        desktop: {
+          label: 'Claude Code Desktop',
+          desc: '桌面端应用与本地协作会话（claude-desktop、local-agent、coworker）',
+        },
+        vscode: {
+          label: 'IDE 扩展（VS Code / JetBrains）',
+          desc: '官方编辑器扩展内嵌会话（claude-vscode、jetbrains）',
+        },
+        sdk: {
+          label: 'Claude Agent SDK',
+          desc: '非交互管道模式与 SDK 调用（claude -p / sdk-cli、sdk-ts、sdk-py）',
+        },
+        other: {
+          label: '其他官方集成',
+          desc: 'GitHub Actions、MCP、Slack、Teams 及远程托管入口',
+        },
+      },
     },
     clientProtocols: {
       title: '客户端协议',

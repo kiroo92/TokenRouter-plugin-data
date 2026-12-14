@@ -115,6 +115,7 @@ export interface MarketplaceModelPricing {
   image_price_1k?: number // Image price 1k.
   image_price_2k?: number // Image price 2k.
   image_price_4k?: number // Image price 4k.
+  image_price_8k?: number // Image price 8k.
   request_units?: MarketplaceRequestUnit[] // Per-request or standalone-tool unit prices.
 }
 
@@ -134,6 +135,9 @@ export interface MarketplaceModel {
   output_modalities?: ModelModality[] // Produced output media.
   // Client protocols that this group makes requestable for the model.
   protocols?: ProtocolID[] // Requestable client protocols.
+  // Video reading is a client tool. The listed protocols can request frames
+  // and soundtracks without advertising a file upload modality.
+  video_read_protocols?: ProtocolID[] // Protocols supporting client video reads.
   // The subset of protocols that reaches an upstream without protocol conversion for this
   // model.
   native_protocols?: ProtocolID[] // Direct upstream protocol subset.

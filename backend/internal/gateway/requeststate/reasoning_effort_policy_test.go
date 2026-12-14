@@ -60,6 +60,8 @@ func TestApplyOpenAIReasoningEffortPolicy(t *testing.T) {
 		{name: "nested caps high", body: `{"reasoning":{"effort":"xhigh"}}`, max: "medium", path: "reasoning.effort", want: "medium", changed: true},
 		{name: "flat caps high", body: `{"reasoning_effort":"high"}`, max: "low", path: "reasoning_effort", want: "low", changed: true},
 		{name: "Anthropic output config caps max", body: `{"output_config":{"effort":"max"}}`, max: "xhigh", path: "output_config.effort", want: "xhigh", changed: true},
+		{name: "Gemini camelCase thinkingLevel caps high", body: `{"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`, max: "medium", path: "generationConfig.thinkingConfig.thinkingLevel", want: "medium", changed: true},
+		{name: "Gemini snake_case thinking_level deny over ceiling", body: `{"generation_config":{"thinking_config":{"thinking_level":"HIGH"}}}`, max: "low", overLimit: routing.ReasoningEffortOverLimitDeny, deny: true},
 		{name: "does not raise omitted", body: `{"model":"gpt-5"}`, max: "low", path: "reasoning_effort", want: "", changed: false},
 		{name: "keeps lower value", body: `{"reasoning_effort":"low"}`, max: "high", path: "reasoning_effort", want: "low", changed: false},
 		{name: "normalizes request alias", body: `{"reasoning_effort":"x-high"}`, max: "xhigh", path: "reasoning_effort", want: "xhigh", changed: true},
@@ -232,4 +234,45 @@ func TestRequestedReasoningEffortContext(t *testing.T) {
 	require.NotNil(t, got)
 	require.Equal(t, "max", *got)
 	require.Nil(t, RequestedReasoningEffortFromContext(context.Background()))
+}
+
+// TestApplyOpenAIReasoningEffortPolicyForModel_GeminiOutOfBandModel verifies
+// model-scoped effort mappings on a Gemini payload lacking a top-level model
+// field. Supplying requestModel out of band must select the matching rule.
+func TestApplyOpenAIReasoningEffortPolicyForModel_GeminiOutOfBandModel(t *testing.T) {
+	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`)
+	mappings := []routing.ReasoningEffortMapping{
+		{From: "high", To: "low", MatchType: routing.ReasoningEffortMatchPrefix, Model: "gemini-2.5"},
+	}
+	got, changed, err := ApplyOpenAIReasoningEffortPolicyForModel(body, "", mappings, "", "gemini-2.5-pro")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "low", gjson.GetBytes(got, "generationConfig.thinkingConfig.thinkingLevel").String())
+}
+
+// TestPersistentEffortTransitions simulates Codex pinning the initial effort
+// while selecting new modes through input updates. Only the active fixed
+// effort can be capped, and disabled alone has no reporting label.
+func TestPersistentEffortTransitions(t *testing.T) {
+	body := []byte(`{"reasoning":{"effort":"max"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
+	out, changed, err := ApplyOpenAIReasoningEffortPolicy(body, "low", nil, "deny")
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, body, out)
+	require.Nil(t, ResponsesEffort(out, false))
+	withClock := []byte(`{"reasoning":{"effort":"max"},"tools":[{"type":"namespace","name":"clock","tools":[{"type":"function","name":"sleep"}]}],"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
+	unchanged, changedClock, clockErr := ApplyOpenAIReasoningEffortPolicy(withClock, "low", nil, "deny")
+	require.NoError(t, clockErr)
+	require.False(t, changedClock)
+	require.Equal(t, withClock, unchanged)
+	require.Equal(t, "persistent", *RequestedResponsesEffort(body, true))
+	require.Equal(t, "persistent", *ResponsesEffort(out, true))
+	back := []byte(`{"reasoning":{"effort":"disabled"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}},{"type":"configuration_update","reasoning":{"effort":"high"}}]}`)
+	out, changed, err = ApplyOpenAIReasoningEffortPolicy(back, "low", nil, "downgrade")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "high", *RequestedResponsesEffort(back, true))
+	require.Equal(t, "low", *ResponsesEffort(out, true))
+	require.Equal(t, "disabled", gjson.GetBytes(out, "input.0.reasoning.effort").String())
+	require.Equal(t, "disabled", gjson.GetBytes(out, "reasoning.effort").String())
 }

@@ -3,12 +3,12 @@ package payment_test
 import (
 	"context"
 	"database/sql"
-	"strconv"
 	"testing"
 	"time"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
 
@@ -20,7 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 )
 
-// Payment lifecycle cases combine SQLite order storage with map-backed
+// helpers_test.go combines SQLite order storage with map-backed
 // redemption and configurable balance callbacks. The redemption fixture records
 // code use and usage rows separately, returns shallow copies, and adds no lock
 // in its ForUpdate methods, so these callers exercise use-case decisions rather
@@ -81,7 +81,8 @@ func ensurePaymentAuditOrderActionUniqueIndex(t *testing.T, ctx context.Context,
 
 // createPaymentFulfillmentSubscriptionOrder stores a user and a subscription
 // order with a paid timestamp and plan ID one hundred. The supplied status and
-// updatedAt select the fulfillment lease state used by recovery cases.
+// updatedAt select the fulfillment lease state used by recovery cases. One
+// UUID keeps distinct orders unique even when the clock repeats a timestamp.
 //
 // The user is saved first because the order retains its user ID, email, and
 // name. A failed order save fails the test after the user exists. The helper
@@ -96,8 +97,9 @@ func createPaymentFulfillmentSubscriptionOrder(
 	updatedAt time.Time,
 ) *dbent.PaymentOrder {
 	t.Helper()
+	suffix := uuid.NewString()
 	user, err := client.User.Create().
-		SetEmail("fulfillment-" + strconv.FormatInt(time.Now().UnixNano(), 10) + "@example.com").
+		SetEmail("fulfillment-" + suffix + "@example.com").
 		SetPasswordHash("hash").
 		SetUsername("payment-fulfillment-user").
 		Save(ctx)
@@ -113,8 +115,8 @@ func createPaymentFulfillmentSubscriptionOrder(
 		SetAmount(80).
 		SetPayAmount(80).
 		SetFeeRate(0).
-		SetRechargeCode("PAY-SUB-" + strconv.FormatInt(time.Now().UnixNano(), 10)).
-		SetOutTradeNo("sub2_fulfillment_" + strconv.FormatInt(time.Now().UnixNano(), 10)).
+		SetRechargeCode("PAY-SUB-" + suffix).
+		SetOutTradeNo("sub2_fulfillment_" + suffix).
 		SetPaymentType(payment.TypeAlipay).
 		SetPaymentTradeNo("trade-fulfillment").
 		SetOrderType(payment.OrderTypeSubscription).
@@ -334,7 +336,7 @@ func newPaymentOrderLifecycleTestClient(t *testing.T) *dbent.Client {
 }
 
 // createPaymentOrderLifecycleOrder stores a fixture user followed by a balance
-// order using one nanosecond suffix. The caller selects status and expiresAt
+// order using one UUID suffix. The caller selects status and expiresAt
 // and supplies the context and client used by both writes.
 //
 // The saved user provides the order's owner ID, email, and name, so order
@@ -344,7 +346,7 @@ func newPaymentOrderLifecycleTestClient(t *testing.T) *dbent.Client {
 // registers no separate row cleanup.
 func createPaymentOrderLifecycleOrder(t *testing.T, ctx context.Context, client *dbent.Client, status string, expiresAt time.Time) *dbent.PaymentOrder {
 	t.Helper()
-	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
+	suffix := uuid.NewString()
 	user, err := client.User.Create().
 		SetEmail("payment-lifecycle-" + suffix + "@example.com").
 		SetPasswordHash("hash").

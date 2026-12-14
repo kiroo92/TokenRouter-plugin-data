@@ -10,9 +10,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/batchimage"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/creative"
 )
 
 // subscription_reset_card_scenario_integration_test.go covers paid issuance,
@@ -243,7 +243,7 @@ func TestResetCardEligibilityKeepsUnusedCard(t *testing.T) {
 	require.Zero(t, credited)
 }
 
-// TestResetCardTaskFundingExcludesHolds reserves original quota before card
+// TestResetCardTaskFundingExcludesHolds reserves Creative Studio quota before card
 // redemption, then captures a smaller welfare-funded task. The reward excludes
 // outstanding holds and refunds only its card balance, preserving base counters.
 func TestResetCardTaskFundingExcludesHolds(t *testing.T) {
@@ -264,11 +264,11 @@ func TestResetCardTaskFundingExcludesHolds(t *testing.T) {
 	key, err := client.APIKey.Create().SetUserID(user.ID).SetKey("reset-task-" + uuid.NewString()).SetName("task").Save(ctx)
 	require.NoError(t, err)
 	funds := newTaskFundsFixture(integrationDB)
-	batchID := "imgbatch_" + uuid.NewString()
-	insertBatchImageAllowanceTestJob(t, batchID, user.ID, user.ID, key.ID, nil, now)
+	runID := uuid.NewString()
+	insertCreativeAllowanceTestRun(t, runID, user.ID, key.ID, now)
 	original := &billing.TaskFundsCommand{
-		RequestID: batchimage.BatchImageHoldRequestID(batchID), APIKeyID: key.ID,
-		UserID: user.ID, ActorUserID: user.ID, HoldAmount: 10, ReservedAt: now, Task: batchimage.FundingReference(batchID),
+		RequestID: creative.CreativeHoldRequestID(runID), APIKeyID: key.ID,
+		UserID: user.ID, ActorUserID: user.ID, HoldAmount: 10, ReservedAt: now, Task: creative.FundingReference(runID),
 	}
 	held, err := funds.Reserve(ctx, original)
 	require.NoError(t, err)
@@ -280,24 +280,24 @@ func TestResetCardTaskFundingExcludesHolds(t *testing.T) {
 	// Release the original hold before a new task spends restored welfare.
 	// Its quota refund must leave the independently credited benefit unchanged.
 	release := *original
-	release.RequestID = batchimage.BatchImageReleaseRequestID(batchID)
+	release.RequestID = creative.CreativeReleaseRequestID(runID)
 	release.RequestFingerprint = ""
 	release.SubscriptionHoldAllocations = held.BillingAllocations
 	release.BalanceHoldAmount = held.BalanceAmountUSD
 	release.AllowanceReserved = true
 	_, err = funds.Release(ctx, &release)
 	require.NoError(t, err)
-	secondID := "imgbatch_" + uuid.NewString()
-	insertBatchImageAllowanceTestJob(t, secondID, user.ID, user.ID, key.ID, nil, now)
+	secondID := uuid.NewString()
+	insertCreativeAllowanceTestRun(t, secondID, user.ID, key.ID, now)
 	second := &billing.TaskFundsCommand{
-		RequestID: batchimage.BatchImageHoldRequestID(secondID), APIKeyID: key.ID,
-		UserID: user.ID, ActorUserID: user.ID, HoldAmount: 50, ReservedAt: now, Task: batchimage.FundingReference(secondID),
+		RequestID: creative.CreativeHoldRequestID(secondID), APIKeyID: key.ID,
+		UserID: user.ID, ActorUserID: user.ID, HoldAmount: 50, ReservedAt: now, Task: creative.FundingReference(secondID),
 	}
 	benefitHold, err := funds.Reserve(ctx, second)
 	require.NoError(t, err)
 	require.NotNil(t, benefitHold.BillingAllocations[0].ResetCardID)
 	capture := *second
-	capture.RequestID = batchimage.BatchImageCaptureRequestID(secondID)
+	capture.RequestID = creative.CreativeCaptureRequestID(secondID)
 	capture.RequestFingerprint = ""
 	capture.SubscriptionHoldAllocations = benefitHold.BillingAllocations
 	capture.BalanceHoldAmount = benefitHold.BalanceAmountUSD
@@ -309,11 +309,11 @@ func TestResetCardTaskFundingExcludesHolds(t *testing.T) {
 	require.NoError(t, err)
 	require.InDelta(t, 80, view.WeeklyUsageUSD, 1e-8)
 	require.InDelta(t, 60, billing.AvailableResetCredit(view.ResetCredits, time.Now()), 1e-8)
-	thirdID := "imgbatch_" + uuid.NewString()
-	insertBatchImageAllowanceTestJob(t, thirdID, user.ID, user.ID, key.ID, nil, now)
+	thirdID := uuid.NewString()
+	insertCreativeAllowanceTestRun(t, thirdID, user.ID, key.ID, now)
 	third := &billing.TaskFundsCommand{
-		RequestID: batchimage.BatchImageHoldRequestID(thirdID), APIKeyID: key.ID,
-		UserID: user.ID, ActorUserID: user.ID, HoldAmount: 10, ReservedAt: now, Task: batchimage.FundingReference(thirdID),
+		RequestID: creative.CreativeHoldRequestID(thirdID), APIKeyID: key.ID,
+		UserID: user.ID, ActorUserID: user.ID, HoldAmount: 10, ReservedAt: now, Task: creative.FundingReference(thirdID),
 	}
 	thirdHold, err := funds.Reserve(ctx, third)
 	require.NoError(t, err)
@@ -324,7 +324,7 @@ func TestResetCardTaskFundingExcludesHolds(t *testing.T) {
 	// A late task cancellation refunds its historical card balance only.
 	// Expiry still excludes that returned balance from the next week's funding.
 	lateRelease := *third
-	lateRelease.RequestID = batchimage.BatchImageReleaseRequestID(thirdID)
+	lateRelease.RequestID = creative.CreativeReleaseRequestID(thirdID)
 	lateRelease.RequestFingerprint = ""
 	lateRelease.SubscriptionHoldAllocations = thirdHold.BillingAllocations
 	lateRelease.BalanceHoldAmount = thirdHold.BalanceAmountUSD
@@ -398,11 +398,11 @@ func TestResetCardExcludesHoldCreatedBeforeWeek(t *testing.T) {
 	key, err := client.APIKey.Create().SetUserID(user.ID).SetKey("boundary-" + uuid.NewString()).SetName("boundary").Save(ctx)
 	require.NoError(t, err)
 	createdAt := week.Add(-time.Minute)
-	batchID := "imgbatch_" + uuid.NewString()
-	insertBatchImageAllowanceTestJob(t, batchID, user.ID, user.ID, key.ID, nil, createdAt)
+	runID := uuid.NewString()
+	insertCreativeAllowanceTestRun(t, runID, user.ID, key.ID, createdAt)
 	held, err := newTaskFundsFixture(integrationDB).Reserve(ctx, &billing.TaskFundsCommand{
-		RequestID: batchimage.BatchImageHoldRequestID(batchID), APIKeyID: key.ID, UserID: user.ID, ActorUserID: user.ID,
-		HoldAmount: 10, ReservedAt: createdAt, Task: batchimage.FundingReference(batchID),
+		RequestID: creative.CreativeHoldRequestID(runID), APIKeyID: key.ID, UserID: user.ID, ActorUserID: user.ID,
+		HoldAmount: 10, ReservedAt: createdAt, Task: creative.FundingReference(runID),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, held.BillingAllocations[0].WeeklyWindowStart)

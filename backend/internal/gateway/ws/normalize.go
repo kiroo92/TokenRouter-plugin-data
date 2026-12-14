@@ -9,6 +9,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
@@ -312,7 +313,14 @@ func ApplyReasoningEffortPolicy(payload []byte, hooks *OpenAIIngressHooks, reque
 	if hooks == nil || (hooks.MaxReasoningEffort == "" && len(hooks.ReasoningEffortMappings) == 0) {
 		return payload, nil
 	}
-	updated, changed, err := requeststate.ApplyOpenAIReasoningEffortPolicyForModel(
+	// A previous update already passed the group's policy. Mapping the pinned
+	// root here would rewrite cached history or reject the wrong mode.
+	if hooks.Chain.InheritsEffort(payload) {
+		return payload, nil
+	}
+	ctx := requeststate.WithResponsesFeatures(context.Background(), wire.ResponsesFeatures{Codex: hooks.Chain.Codex()})
+	updated, changed, err := requeststate.ApplyOpenAIReasoningEffortPolicyForContext(
+		ctx,
 		payload,
 		hooks.MaxReasoningEffort,
 		hooks.ReasoningEffortMappings,

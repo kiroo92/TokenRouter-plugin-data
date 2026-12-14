@@ -140,8 +140,8 @@ func CloneGroupForDuplicate(source *Group, operationID string) *Group {
 		DuplicateOperationID:            operationID,
 		SessionIsolationEnabled:         source.SessionIsolationEnabled,
 		AllowImageGeneration:            source.AllowImageGeneration,
-		AllowBatchImageGeneration:       source.AllowBatchImageGeneration,
 		ClaudeCodeOnly:                  source.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:        source.EffectiveClaudeCodeAllowedClients(),
 		FallbackGroupID:                 CloneGroupValuePointer(source.FallbackGroupID),
 		FallbackGroupIDOnInvalidRequest: CloneGroupValuePointer(source.FallbackGroupIDOnInvalidRequest),
 		UnavailableFallbackGroupID:      CloneGroupValuePointer(source.UnavailableFallbackGroupID),
@@ -176,6 +176,7 @@ func CloneGroupForDuplicate(source *Group, operationID string) *Group {
 		// editing either group's count.
 		AvailabilityProbeConfig:     source.AvailabilityProbeConfig,
 		RPMLimit:                    source.RPMLimit,
+		OpenAIPersistentDisabled:    source.OpenAIPersistentDisabled,
 		MaxReasoningEffort:          source.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit: source.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:     append([]ReasoningEffortMapping(nil), source.ReasoningEffortMappings...),

@@ -45,7 +45,7 @@
 ### 网关、图片与创作台目录
 
 - 网关模型列表与 Gemini 模型资源共用同一可请求解析。`gateway/provider.ModelDisplayCatalogue` 按完整 ID 查询统一目录，未知名称返回原始 ID；协议适配器填充字段结构，缺失时间用空值或零值。列表仅代表通过本地规则的候选，上游能否执行以实际请求为准；Key 别名与复合 Key 前缀按各自配置处理。
-- 批量图片从提供商和分组配置中的具体名称生成候选，在分组和提供商映射完成后查询最终型号的图片属性。最终路线的输出模态必须明确包含 `image`，未知或空模态不进入图片目录。
+- 创作台目录从提供商和分组配置中的具体名称生成候选，在分组和提供商映射完成后查询最终型号的图片属性。最终路线的输出模态必须明确包含 `image`，未知或空模态不进入图片目录。
 - Gemini 模型列表和创作台目录在属性配置读取失败时返回不可用错误。
 
 ### 管理端测试、白名单与分组配置
@@ -87,13 +87,15 @@
 - 响应字段 `is_exclusive` 标识专属分组。前端在品牌标签前显示金色皇冠「专属」胶囊并将专属分组置顶，两类内部按后台顺序和 ID 排序，不因临时价格或实时错误重排。
 - 公开市场不读取个人分组权限，个人市场排除 `DisabledPublicGroups` 中的公开分组（与创建 API Key 的分组绑定规则一致），价格沿用分组报价（不叠加个人倍率或团队范围）。切换账户立即清空旧目录，请求代次与账户身份校验阻止迟到响应写回。
 - 展示品牌优先取 `display_brand`，为空时取分组名。公开分组返回描述、品牌、倍率和模型数，不暴露单一上游平台；模型保留自身厂商与能力信息，与展示品牌无关。
-- 分组「基本信息」提供「显示最高优惠标签」和「显示倍率标签」（默认开启），存在 `routing_policy.features_config` 的 `hide_marketplace_max_discount` 和 `hide_marketplace_rate_multiplier`（`true` 隐藏，随创建、编辑、复制保存）。
-- 市场接口将上述开关下发为 `hide_max_discount` 和 `hide_rate_multiplier` 供前端隐藏标题徽章，不影响计价与兑换计算；最高优惠标签仍要求存在有效折扣。
+- 分组「基本信息」的两个展示开关独立，随创建、编辑、复制保存到 `routing_policy.features_config`。仅布尔值 `true` 表示隐藏。「模型广场展示」下的 `hide_marketplace_max_discount` 对应市场响应的 `hide_max_discount`，最高优惠标签还要求存在有效折扣。
+- 「计费与状态 → 向用户显示倍率」使用 `hide_marketplace_rate_multiplier`。市场、可用分组和密钥、使用记录内嵌分组通过 `hide_rate_multiplier` 传递显示偏好。关闭时，模型广场、密钥分组标签、选组和换组菜单、使用记录费用详情均隐藏该组的基础、个人和实际计费倍率。接口保留数值，报价、结算、兑换和管理端展示不变。
+- 用户使用记录和[新生成的 CSV](http_api.md#usage_export_tasks_api) 按请求记录的分组读取当前显示偏好，不使用密钥当前绑定。若记录有分组 ID 但已无法加载分组，也隐藏倍率。用户 CSV 保留列结构，隐藏行的倍率单元格留空。
 - 分组「基本信息」的「模型广场展示」区另提供按需运行数据开关，存在 `routing_policy.features_config.marketplace_runtime_metrics`（含 `ttft`、`tps`、`cache_hit_rate`、`avg_duration` 四项布尔值，默认全部关闭）。市场接口将已开启项按固定顺序下发为 `runtime_metrics`；为空时前端隐藏卡片标题旁的图表入口，服务端拒绝对应查询。
 - 按需运行数据通过 `GET /api/v1/marketplace/groups/:group_id/models/metrics`（公开非专属分组）与 `GET /api/v1/marketplace/available/groups/:group_id/models/metrics`（已登录个人可见分组，`Cache-Control: private, no-store`）按 `(group_id, model)` 查询，最长 90 天（`hour` 粒度限 7 天，默认 48 小时内按小时、超出按天）。响应仅返回该分组已启用的质量指标加权均值与时间桶曲线，不暴露绝对请求数，样本少于 10 条时以 `low_sample=true` 提示。
 
 模型属性与协议展示：
 
+- 模型项的 `video_read_protocols` 列出支持[客户端视频读取工具](openai_upstream.md#responses_native_features)的入口，按映射后路线的有效属性解析（尊重 `reference_model` 继承与 `tool_call:false` 覆盖）。前端按当前协议展示，不把工具标为视频文件上传模态。
 - 模型项携带 `attributes`（有效显示名、长度、模态与能力），`input_modalities` 和 `output_modalities` 保留为兼容字段。未知字段不按价格或名称猜测，仅旧接口缺少 `attributes` 时前端回退历史模态推断；属性读取失败不影响价格展示。
 - `protocols` 取自 `RequestableModel.Protocols`（与 `model_protocols` 同源），普通聊天模型的协议标签过滤 `deepseek_*` 独立工具协议。`native_protocols` 表示承接该模型的每个提供商对该协议都无需转换；只要任一提供商需要转换，就不算原生。
 - 当分组 `allowed_protocols` 与组内可调度 DeepSeek API Key 提供商同时启用某个独立工具协议时，模型广场在该分组下合成独立工具卡片（`deepseek-search`、`deepseek-fetch`、`deepseek-ocr`、`deepseek-tts`、`deepseek-asr`），展示经分组倍率换算的操作单价与协议端点；这些合成标识不注入 `/v1/models` 或分组常规模型列表。
@@ -213,8 +215,8 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 ### 媒体单价与特例规则
 
-- 价格配置的图片输入、输出单价覆盖每个目录阶梯（仅修改请求副本），手动零值与未填在各档含义一致：图片输入未填或为零按所在档文本输入价计费，图片输出未填或为零则不收图片 token 费。
-- 默认目录的图片输出价区分显式零价与缺失：目录或补充明确给 0 时按免费结算，仅该桶缺失时回退文本输出价。
+- 共享价卡和提供商成本规则分别设置图片输入单价 `image_input_price`。留空时沿用当前档的文本输入价，填 `0` 时免费。单独填写的正数单价只适用于未缓存的图片输入。图片输出单价留空或填 `0` 都免费。
+- 默认目录和补充文件中，图片输入或输出单价为 `0` 时，对应的图片 token 免费。缺少单价时，图片输入沿用文本输入价，图片输出沿用文本输出价。
 - 原厂 Gemini 生图条目（不适用于 Deep Research 和中继）的文本、图像输入与图像输出独立报价，补充文件填补缺失维度且目录现价优先，管理员可通过价格配置覆盖用户单价（见 [Google 官方定价](https://ai.google.dev/gemini-api/docs/pricing)）。
 - 文本输出模型缺少完整文本输入输出价时，token 报价保持未定价，独立媒体价仍可查询，明确零价有效。
 - OpenAI `gpt-image-1-mini` 若同时声明文本输出但只有图像输出价，保留图像输出并使用目录图像 token 费率（见 [OpenAI 模型说明](https://developers.openai.com/api/docs/models/gpt-image-1-mini)）。
@@ -226,7 +228,7 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 - 补充只填缺失字段，媒体尺寸表等复合字段整体选一个来源，不因同名覆盖目录现价。补充按「提供方 + 原始模型 ID」同步到同一原厂记录的裸名和限定名（先匹配精确键，再填补等价名称空缺；日期版本和中继不共享）。
 - 官方补充按完整型号保存已核实价格和属性并记录 `source_url`、`verified_at`：价格在条目顶层，展示属性在 `attributes` 对象中（按字段合并，`false` 和空数组有效；旧顶层模态字段保留给价格兼容）。自定义文件删除后恢复内嵌值，文件损坏则保留上一有效目录。
 - 型号专属倍率不写死在 Go 代码中，统一通过 `fast_multiplier`、`ultrafast_multiplier`、`max_reasoning_effort_multiplier`、`cache_write_multiplier`、`cache_write_1h_multiplier` 和 `time_pricing` 声明；Fast 与 Ultrafast 缓存写入价遵循目录或价卡的服务档位规则（5m、1h、30m、12h）。
-- 媒体默认价：`image_prices` 按 1K/2K/4K 存美元/张，旧 `output_cost_per_image` 为不分尺寸单张价；`video_prices` 按分辨率标签（含 `768p`、`2k` 等自定义档位）存美元/秒，缺失维度保持缺价而不套用尺寸倍率。
+- 媒体默认价：`image_prices` 按 512/1K/2K/4K/8K 存美元/张，旧 `output_cost_per_image` 为不分尺寸单张价；`video_prices` 按分辨率标签（含 `768p`、`2k` 等自定义档位）存美元/秒，缺失维度保持缺价而不套用尺寸倍率。
 - 操作默认价存在保留节点 `_billing_defaults`，自定义按字段叠加并保留明确零价，不进入模型列表，随目录一同校验发布；历史账单与任务快照不重算。
 - 发布校验：价格字段类型错误、嵌套阶梯解码失败、非法字段或非对象条目会拒绝本轮更新，返回模型和字段详情，保留原价格、属性、版本、更新时间和磁盘缓存，仅更新错误状态。只有属性没有报价的模型合法；未知模型上无价格的补充不生成计价条目；孤立或单侧缓存阶梯输出诊断，已发布模型的倍率或绝对阶梯消失时输出告警。
 
@@ -261,9 +263,9 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 ### 图片、视频、按次与缺价展示
 
-- 用户售价由价格配置覆盖目录（手动零价优先），无全局默认价卡且不读取 `pricing.override_file`。图片报价、普通图片结算、创作台与批量图片预占均逐尺寸查价（价卡优先，未配尺寸查目录）。
-- 按次模式（`pricing_mode=per_request`）独立于图片尺寸模式，通过 `request_units` 下发已乘分组倍率的显式默认单次价、标签档位或 DeepSeek 工具操作单位（`1k_calls`、`1k_pages`、`10k_chars`、`hour`），供模型卡片、详情面板、计费模式筛选与全局搜索统一展示（无标签区间按上下文变化时省略默认单次行）。按次模式不借目录图片价；实时请求按总输入匹配上下文区间，固定单张预占仅在命中明确标签或全区间与默认价一致时返回固定价。
-- 公开图片报价独立检查完整型号的按张价，token 缺价不隐藏有效图片价。`image_price_1k/2k/4k` 对有价尺寸返回数值（含 0），缺价尺寸省略。缺价时不套用通用按张价或把图片价当视频每秒价；固定按张预留不接受 token 单价，但上游生图返回 token 用量且同型号有 token 报价时结算可按 token 计费。
+- 用户售价由价格配置覆盖目录（手动零价优先），无全局默认价卡且不读取 `pricing.override_file`。图片报价、普通图片结算与创作台按张模式均逐尺寸（`512`/`1K`/`2K`/`4K`/`8K`）查价，价卡优先，未配尺寸查目录。
+- 按次模式（`pricing_mode=per_request`）独立于图片尺寸模式，通过 `request_units` 下发已乘分组倍率的显式默认单次价、标签档位或 DeepSeek 工具操作单位（`1k_calls`、`1k_pages`、`10k_chars`、`hour`），供模型卡片、详情面板、计费模式筛选与全局搜索统一展示（无标签区间按上下文变化时省略默认单次行）。按次模式不借目录图片价；实时请求按总输入匹配上下文区间，固定单次预占仅在命中明确标签或全区间与默认价一致时返回固定价。
+- 公开图片报价独立检查完整型号的按张价，token 缺价不隐藏有效图片价。`image_price_1k/2k/4k/8k` 对有价尺寸返回数值（含 0；`8K` 仅在目录或价卡显式声明该档位时展示），缺价尺寸省略。缺价时不套用通用按张价或把图片价当视频每秒价；网关实时生图与创作台 `token` 模式按上游实测多模态 token 用量结算。
 - 视频报价使用 `pricing_mode=video`，`video_prices` 返回各分辨率每秒售价，`video_price_per_second` 返回显式默认每秒价（含分组倍率，0 为免费，缺价省略）。价卡先匹配分辨率再取显式默认价（命中后缺失档位保持缺价），无有效价卡时查目录视频价。
 - 视频分辨率标签去空白、忽略大小写，保留 SD/HD/FHD 别名，`2k` 与 `1440p` 独立；自定义标签最长 50 字符且不含控制字符，规范化重复项在保存和发布时拒绝，价格档位不代表上游生成能力。
 - 未知或歧义价格使用 `unpriced` 或 unknown，不填 0；仅指针明确为 0 表示免费。Qoder 公开别名和路由键同样按完整身份查目录，见 [Qoder 原生上游](qoder_upstream.md)。
@@ -276,14 +278,14 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 | 接口 | 用途与规则 |
 | --- | --- |
 | `GET /api/v1/admin/pricing/defaults` | 按模型名、平台、计费模式筛选分页；平台标签仅标明来源，不作为自定义价卡查价维度 |
-| `.../defaults/model`、`.../defaults/models` | 按模型自动填价和统一模型名查询，无需上游平台参数 |
+| `.../defaults/model`、`.../defaults/models` | 按模型自动填价和统一模型名查询，无需上游平台参数。单模型响应在目录缺少图片输入价时省略 `image_input_price`，明确免费时返回 `0` |
 | `POST /api/v1/admin/pricing/defaults/update` | 工具栏蓝色「更新目录」按钮调用：有远程来源时重下目录并加载本地补充，无远程来源时重载本地目录与补充；请求中禁用防重，成功保留筛选重查，失败报错并保持列表 |
 
 查询与展示语义：
 
 - 「网关默认价格」只读，日常改价在共享「价格配置」完成（一配置多分组，未关联分组用目录默认价，提供商成本规则独立）。工具栏左侧为搜索框和筛选面板（含平台、计费模式），右侧刷新按钮仅重查列表。
 - 离线手动更新与后台本地重载共用同一流程并内部持有更新锁。缓存文件不可读时优先用内存目录，只读缓存目录不影响本地补充生效；候选价格完整校验失败时保留已发布版本与错误状态。
-- 列表合并目录属性与价格条目（含未定价型号），单次查询固定目录版本与时间，分页后计算当页基础价与分时倍率（分组、用户、订阅倍率在报价与结算阶段应用）。详情标明各类单位与缓存、档位、长上下文规则，区分明确零价与未定价；批量图片和创作台使用任务保存时快照。
+- 列表合并目录属性与价格条目（含未定价型号），单次查询固定目录版本与时间，分页后计算当页基础价与分时倍率（分组、用户、订阅倍率在报价与结算阶段应用）。详情标明各类单位与缓存、档位、长上下文规则，区分明确零价与未定价；创作台使用任务保存时快照。
 - 默认目录与广场按报价时刻选择有效服务档位。绝对上下文阶梯使用本档单价和目录规则，Fast、Ultrafast 与推理倍率继承根价格，与结算一致。
 - 输出模态不决定计费模式：仅目录有明确按张价或命中专用媒体规则时才展示按张/按秒价，历史通用媒体默认价不计入；聊天模型图片元数据不切为图片计费。仅 token 报价按 token 展示，全缺价显示未定价；Gemini Image 图片 token 费率与计费模式分开解释，Omni 与 Deep Research 用普通输出价；价格配置不改写目录来源。
 
@@ -292,7 +294,7 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 ### 图片能力、引用与属性档案
 
-- 图片能力读取映射后最终路线的 `output_modalities`：缺失为未知，空数组或不含 `image` 为不支持，混合 text/image 保留文本协议。图片接口、原生图片工具、创作台、批量图片和图片测试均要求明确 `image` 输出；目录、前缀或价格不能补出能力，管理员可通过属性档案补充，配置读取失败返回不可用错误。
+- 图片能力读取映射后最终路线的 `output_modalities`：缺失为未知，空数组或不含 `image` 为不支持，混合 text/image 保留文本协议。图片接口、原生图片工具、创作台和图片测试均要求明确 `image` 输出；目录、前缀或价格不能补出能力，管理员可通过属性档案补充，配置读取失败返回不可用错误。
 - 属性预览先枚举提供商和分组允许的路线再应用草稿，因此未具备图片能力的配置也可预览新增声明；普通目录在属性解析后按提供商分别筛选协议。
 - 后台价格条目和属性规则支持 `reference_model`，将具体或末尾通配模型映射到具体目标（单层引用：目标不得命中本档案任一映射来源规则，含通配符和不同路线条件）。目标使用同档案生效规则并继承目录缺省值，显示名和译文来自目标，映射与字段覆盖互斥；目标缺失可保存，使用时呈未定价或未知。
 - 属性引用按实际路线的平台、认证、站点和协议上下文解析目标并保留平台与转换器限制；预览返回 `reference_model` 和出站 `target.model`，编辑器支持自定义/映射切换并参考目标目录默认值。
@@ -304,9 +306,11 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 `modelrules.View.Resolve` 按以下顺序合并单条路线属性（省略字段继承下层，显式 `false` 与空数组保留）：
 
-1. 实际服务的目录数据及本地补充。
-2. 提供商声明的字段。
-3. 分组属性配置的显式覆盖（匹配最终上游模型，可限定平台、认证类型、服务模式、站点、入口协议和上游协议；精确优先于通配，同类按配置顺序取首条）。
+1. 实际服务的目录数据及本地补充（含 `modalities.output` 图片格式子类型、`default_reasoning_effort` 及 `media` 尺寸模式与参数集合；未识别第三方 OpenAI 兼容中继在无官方服务身份时可匹配裸型号的原厂公共媒体属性，已识别官方服务入口保持各自服务隔离）。
+2. `provider/modelrules` 模型家族缺省补齐（`FillMissingMedia` 仅填充目录缺失的媒体能力字段，不覆盖目录已声明的非空属性）。
+3. 提供商声明的字段。
+4. 分组属性配置的显式覆盖（匹配最终上游模型，支持 `reference_model` 跨协议引用目标模型属性；可限定平台、认证类型、服务模式、站点、入口协议和上游协议，精确优先于通配，同类按配置顺序取首条）。
+5. 协议与认证线路能力裁剪（如 OAuth 图片端点移除 `input_fidelity`，非 OpenAI Images 路线移除 `inpaint` 与 GIF）。
 
 解析与快照规则：
 
@@ -326,22 +330,22 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 - 规则编辑器默认继承且仅保存修改字段，显示名留空时省略名称及译文以恢复继承（草稿保留译文供重输）；每条规则以首个非通配模型查询目录默认属性作为参考。
 - OpenCode 导出显示名、附件、推理、温度、工具调用、模态和长度；`limit.context` 与 `limit.output` 缺一则省略 `limit`，条件温度与工具调用按 `false` 导出。Grok 模型列表的可调推理档位同样读取分组解析结果。
 
-### GPT Image 2.6 补充
+### 生图模型官方补充
 
-内嵌补充登记 `gpt-image-2.6-sunburst` 和 `gpt-image-2.6-flare` 的文字/图片输入与图片输出，以及官方每百万 token 美元单价：文字输入 5、文字缓存输入 1.25、图片输入 8、图片缓存输入 2、图片输出 30。图片缓存单价存于 `cache_read_input_image_token_cost` 并在默认价格页单独展示，未报告用量不推算。
+内嵌补充为 OpenAI（`gpt-image-2`、`gpt-image-2.5`、`gpt-image-2.6`、`gpt-image-2.5/2.6-sunburst/flare`、`gpt-image-1/1-mini/1.5`、`chatgpt-image-latest`、`dall-e-2`、`dall-e-3`）、Gemini（`gemini-3.1-flash-image*`、`gemini-nano-banana-*`）与 xAI（`grok-imagine-image*`）登记已核实的 `media` 属性（`image_size_mode`、`custom_size`、`image_operations`、`complexities`、`styles`、`input_fidelities`、`output_compression` 等）与官方多模态 token 或按张单价。其中 `gpt-image-2.6-sunburst` 和 `gpt-image-2.6-flare` 登记每百万 token 美元单价（文字输入 5、文字缓存输入 1.25、图片输入 8、图片缓存输入 2、图片输出 30），图片缓存单价存于 `cache_read_input_image_token_cost` 并在默认价格页单独展示，未报告用量不推算。
 
-两型号遵循缺项补充与管理员覆盖规则，不为裸 `gpt-image-2.6` 创建隐式别名，也不从 token 费率推导固定按张售价（创作台仍需按张价卡）。媒体参数支持 `xhigh`、`max` 和 GIF，提供商关闭 GIF 后不参与该格式选路。
+各补充条目遵循缺项补齐与管理员覆盖规则，同时覆盖裸型号与厂商前缀型号（如 `gpt-image-2.5*`、`gpt-image-2.6*` 及其 `openai/` 前缀条目），且不从 token 费率推导固定按张售价；创作台可直接按 `token`、`image` 或 `per_request` 模式使用对应模型。`gpt-image-2.6*` 媒体参数支持 `complexity`（`low` / `medium` / `high`）、`xhigh` 与 `max`（sunburst 与 flare）和 GIF，旧版 OpenAI 生图型号显式登记 `complexities: []`，提供商关闭 GIF 后不参与该格式选路。
 
 ### 平台执行规则
 
-- OpenAI：使用目录 effort 集合；GPT-5.2/5.4 采样参数在 effort 为 `none` 时可用，GPT-6 Chat 工具能力按型号与 effort 设条件。Codex OAuth 禁用采样与输出参数但保留输出容量，Spark 当前仅文本输入，GPT-5.6 Sol/Terra/Luna OAuth Compact 在最终型号确定后将 `max` 编码为 `xhigh`。
+- OpenAI：使用目录 effort 集合；GPT-5.2/5.4 采样参数在 effort 为 `none` 时可用，GPT-6 Chat 工具能力按型号与 effort 设条件，`gpt-6.3-astra` 原生 Responses 路线声明托管时钟、客户端 `video_read` 与持续推理执行规则并随 `tool_call` / `reasoning` 覆盖收窄。Codex OAuth 禁用采样与输出参数但保留输出容量，Spark 当前仅文本输入，GPT-5.6 Sol/Terra/Luna OAuth Compact 在最终型号确定后将 `max` 编码为 `xhigh`。
 - Claude：thinking 预算、开关和档位取自服务条目，温度按 thinking 状态处理，分别表达 adaptive、手动 budget 与 Sonnet 5.5 的 `between_tools`。Bedrock 型号缓存 TTL、tool search 与 adaptive 编码在 `provider/modelrules/bedrock.go`，新增须同步更新清单与报文测试。
 - Grok：Grok 4.7 读取 `xhigh`，Build 0.1 等不可调推理型号显示空集合；Composer reasoning 清理和 4.20 系列 logprobs 规则单独执行。
 - GLM 与 DeepSeek：GLM-5.2/5.3 使用叠加管理员覆盖后的档位集合，兼容别名在最终集合内转换，Messages 编码在读取该能力后执行。DeepSeek 的 `temperature` 与 `top_p` 按 thinking 状态处理。
 - Qoder：路由与能力来自账号模型快照。`provider/qodermodel` 将原始路由和别名索引到同一项，按提供商和快照版本隔离缓存；同一路由键在不同账号上可有不同名称与限制。动态档位不绑定固定厂商身份，全来源缺输入上限时出站报文默认用 200000；转换器仅声明文本与工具能力。
 - Antigravity：Messages Claude 路线限输出 64000，其他 Messages 转换限 65000，Chat 转换限 64000，并与目录取更小值；Gemini 直通沿用自身能力。已登记 Opus 4.6/4.7/4.8 adaptive 请求用 24576 预算；指定 Gemini 私有路由的采样、stop 与 `toolConfig` 单独处理。
 - Gemini：转换按最终模型控制集发送互斥的 `thinkingLevel` 或 `thinkingBudget`，客户端控制取自转换前请求，预算按目录与当前输出空间约束；已知禁止关闭 thinking 的型号不显示可关闭。
-- 媒体与 Ollama Cloud：媒体尺寸、参考图数与细分参数维护在 `provider/modelrules/media.go`，创作台、批量图片和 Responses 图片工具（HTTP/WS 共用，构造末尾读工具属性）按最终路线检查。OAuth 图片接口不发 `input_fidelity`；Ollama Cloud 输出 clamp 用解析上限，非正数关闭。
+- 媒体与 Ollama Cloud：媒体尺寸、参考图数与细分参数维护在 `provider/modelrules/media.go`，创作台和 Responses 图片工具（HTTP/WS 共用，构造末尾读工具属性）按最终路线检查。OAuth 图片接口不发 `input_fidelity`；Ollama Cloud 输出 clamp 用解析上限，非正数关闭。
 
 规则依据：[OpenAI 模型指南](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.4)、[部署检查](https://developers.openai.com/api/docs/guides/deployment-checklist)、[Claude 协议](https://platform.claude.com/docs/en/claude_api_primer)、[Grok 推理](https://docs.x.ai/developers/model-capabilities/text/reasoning)、[GLM-5.3](https://docs.z.ai/guides/llm/glm-5.3)、[DeepSeek thinking](https://api-docs.deepseek.com/guides/thinking_mode/)、[Gemini GenerateContent thinking](https://ai.google.dev/gemini-api/docs/generate-content/thinking)、[Kimi Coding 型号](https://www.kimi.com/code/docs/en/kimi-code/models)；Qoder 以账号实时目录与协议为准，见 [Qoder 原生上游](qoder_upstream.md)。
 
