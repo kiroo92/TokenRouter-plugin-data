@@ -32,6 +32,17 @@
           :label="t('invoicing.enabled')"
           :hint="t('invoicing.enabledHint')"
         />
+        <SettingToggleRow
+          id="payment-invoice-allowlist-enabled"
+          v-model="form.payment_invoice_allowlist_enabled"
+          :label="t('invoicing.restrict')"
+          :hint="t('invoicing.restrictHint')"
+        />
+        <Collapse :open="form.payment_invoice_allowlist_enabled" unmount-on-hide>
+          <SettingsSubpanel>
+            <InvoiceAllowlist v-model="form.payment_invoice_allowed_user_ids" />
+          </SettingsSubpanel>
+        </Collapse>
       </SettingsSection>
       <RechargeBonusSettings :form="form" />
       <SettingsSection>
@@ -652,6 +663,7 @@
 <script setup lang="ts">
 import { computed, toRef } from 'vue'
 import RechargeBonusSettings from './RechargeBonusSettings.vue'
+import InvoiceAllowlist from './InvoiceAllowlist.vue'
 import SubscriptionDiscountCodes from './SubscriptionDiscountCodes.vue'
 import Collapse from '@/components/common/Collapse.vue'
 import SettingRow from '@/components/common/settings/SettingRow.vue'
@@ -676,8 +688,9 @@ import type { usePaymentSettings, PaymentSettingsForm } from './usePaymentSettin
  * while payment fields remain in the shared settings draft and provider
  * dialogs are rendered by the parent outside its settings form. Subscription
  * discount policies use a separate manager with its own immediate save dialog.
- * Invoice application visibility is saved with the payment draft; historical
- * processing remains available through the independent invoice management page.
+ * Invoice access, membership and application availability save together. The
+ * independent management page lets administrators process existing requests
+ * even if the applicant loses access to their history.
  */
 
 // props supply the page-owned controller and draft used by every editable

@@ -454,6 +454,8 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   user_prompt_replacement_config: UserPromptReplacementConfig // User prompt replacement config.
   web_search_emulation_enabled?: boolean // Web search emulation enabled.
   payment_invoice_enabled: boolean // New invoice application availability.
+  payment_invoice_allowlist_enabled: boolean // Restrict buyer invoice visibility.
+  payment_invoice_allowed_user_ids: number[] // Authorized invoice buyer accounts.
   payment_enabled: boolean // Configured payment enabled.
   /**
    * Administrator-only reporting controls use the official bStats defaults: reporting
@@ -758,6 +760,10 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   // Omission retains the stored switch; false blocks new applications while
   // historical invoice processing, records, and authenticated downloads remain available.
   payment_invoice_enabled?: boolean // Requested invoice application switch.
+  // The restriction and membership are independent partial updates. Omitting
+  // either preserves it; an empty list removes every buyer's grant.
+  payment_invoice_allowlist_enabled?: boolean // Restrict access to listed accounts.
+  payment_invoice_allowed_user_ids?: number[] // Replacement buyer account identifiers.
   payment_enabled?: boolean // Requested payment enabled.
   /**
    * Omitted reporting controls retain their stored values. Explicit false disables the

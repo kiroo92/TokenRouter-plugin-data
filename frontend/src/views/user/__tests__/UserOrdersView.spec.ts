@@ -29,7 +29,12 @@ vi.mock('@/api/payment', () => ({
 vi.mock('@/stores', () => ({
   useAppStore: () => ({ showError: vi.fn(), showSuccess: vi.fn() }),
 }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+// The email link query must wait for the buyer's access decision before
+// mounting invoice history, even when an account opens the address directly.
+const query: { invoice?: string } = {}
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: vi.fn(), currentRoute: { value: { query } } }),
+}))
 vi.mock('vue-i18n', async () => ({
   ...(await vi.importActual<typeof import('vue-i18n')>('vue-i18n')),
   useI18n: () => ({ t: (key: string) => key }),
@@ -111,6 +116,7 @@ function mountView() {
 
 describe('UserOrdersView refund actions', () => {
   beforeEach(() => {
+    delete query.invoice
     getConfig.mockReset().mockResolvedValue({ data: { invoice_enabled: true } })
     getMyOrders.mockReset().mockResolvedValue({ data: { items: [orderFixture()], total: 1 } })
     getRefundEligibleProviders
@@ -131,6 +137,36 @@ describe('UserOrdersView refund actions', () => {
     expect(wrapper.text()).not.toContain('invoicing.apply')
     expect(wrapper.find('[data-testid="invoice-42"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('invoicing.records')
+    expect(quoteInvoices).not.toHaveBeenCalled()
+  })
+
+  // An invoice email link must not reveal history during configuration loading.
+  // A denied account retains ordinary orders without any manual invoicing controls.
+  it('hides all invoice controls and rejects history deep links for excluded buyers', async () => {
+    query.invoice = '1'
+    getConfig.mockResolvedValue({ data: { invoice_visible: false, invoice_enabled: false } })
+    const wrapper = mountView()
+    expect(wrapper.find('[data-testid="invoice-history-page"]').exists()).toBe(false)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="invoice-history-page"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('invoicing.records')
+    expect(wrapper.text()).not.toContain('invoicing.oneClick')
+    expect(wrapper.text()).not.toContain('invoicing.chooseOrders')
+    expect(wrapper.text()).toContain('payment.orders.requestRefund')
+  })
+
+  // A buyer may have paid less than the minimum even when credited more.
+  // Bulk selection retains the purchase and displays a shortfall without requesting a fee.
+  it('keeps an insufficient one-click selection out of checkout', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'invoicing.oneClick')!
+      .trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('invoicing.shortfall')
+    expect(wrapper.find('[data-testid="invoice-application-page"]').exists()).toBe(false)
     expect(quoteInvoices).not.toHaveBeenCalled()
   })
 
@@ -250,7 +286,9 @@ describe('UserOrdersView refund actions', () => {
     getMyOrders
       .mockResolvedValueOnce({ data: { items: [orderFixture()], total: 40 } })
       .mockResolvedValueOnce({ data: { items: [orderFixture()], total: 40 } })
-      .mockResolvedValueOnce({ data: { items: [orderFixture({ id: 43 })], total: 40 } })
+      .mockResolvedValueOnce({
+        data: { items: [orderFixture({ id: 43, pay_amount: 80 })], total: 40 },
+      })
     const wrapper = mountView()
     await flushPromises()
     await wrapper
@@ -260,6 +298,8 @@ describe('UserOrdersView refund actions', () => {
     await flushPromises()
     await wrapper.get('[data-testid="invoice-42"]').trigger('click')
     await flushPromises()
+    expect(wrapper.text()).toContain('invoicing.shortfall')
+    expect(quoteInvoices).not.toHaveBeenCalled()
     await wrapper.get('[data-testid="next-page"]').trigger('click')
     await flushPromises()
     await wrapper
@@ -294,7 +334,9 @@ describe('UserOrdersView refund actions', () => {
     getMyOrders
       .mockResolvedValueOnce({ data: { items: [orderFixture()], total: 40 } })
       .mockResolvedValueOnce({ data: { items: [orderFixture()], total: 40 } })
-      .mockResolvedValueOnce({ data: { items: [orderFixture({ id: 43 })], total: 40 } })
+      .mockResolvedValueOnce({
+        data: { items: [orderFixture({ id: 43, pay_amount: 100 })], total: 40 },
+      })
       .mockResolvedValueOnce({
         data: { items: [orderFixture({ invoice_claimed: true })], total: 40 },
       })
@@ -320,7 +362,10 @@ describe('UserOrdersView refund actions', () => {
   // Only the latest selection may publish its total or enable invoice payment controls.
   it('ignores a quote that finishes after a newer invoice selection', async () => {
     getMyOrders.mockResolvedValue({
-      data: { items: [orderFixture(), orderFixture({ id: 43 })], total: 2 },
+      data: {
+        items: [orderFixture({ pay_amount: 152 }), orderFixture({ id: 43, pay_amount: 456 })],
+        total: 2,
+      },
     })
     let first!: (value: unknown) => void
     let second!: (value: unknown) => void

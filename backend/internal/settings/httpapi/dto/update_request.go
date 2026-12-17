@@ -375,7 +375,12 @@ type UpdateSettingsRequest struct {
 	PaymentEnabled *bool `json:"payment_enabled"` // payment system availability switch
 	// PaymentInvoiceEnabled retains the stored switch when omitted; explicit false
 	// disables new applications while preserving historical invoice processing and access.
-	PaymentInvoiceEnabled            *bool                        `json:"payment_invoice_enabled"`
+	PaymentInvoiceEnabled *bool `json:"payment_invoice_enabled"`
+	// PaymentInvoiceAllowlistEnabled and PaymentInvoiceAllowedUserIDs retain omitted
+	// values independently. An empty array clears all authorized accounts even when
+	// the invoice restriction stays active.
+	PaymentInvoiceAllowlistEnabled   *bool                        `json:"payment_invoice_allowlist_enabled"`    // Restrict buyer invoice access.
+	PaymentInvoiceAllowedUserIDs     []int64                      `json:"payment_invoice_allowed_user_ids"`     // Replacement buyer account identifiers.
 	PaymentMinAmount                 *float64                     `json:"payment_min_amount"`                   // minimum recharge payment amount
 	PaymentMaxAmount                 *float64                     `json:"payment_max_amount"`                   // maximum recharge payment amount
 	PaymentDailyLimit                *float64                     `json:"payment_daily_limit"`                  // per-user daily recharge allowance

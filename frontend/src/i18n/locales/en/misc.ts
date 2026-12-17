@@ -865,6 +865,8 @@ export default {
       INVALID_CHECKOUT_ORDER_TYPE: 'Invalid checkout order type.',
       INVALID_SUBSCRIPTION_DISCOUNT: 'Enter a valid code, payable percentage and usage limits.',
       INVOICE_AMOUNT: 'Invalid invoice amount. Select the orders again.',
+      INVOICE_FORBIDDEN: 'This account does not have access to invoicing.',
+      INVOICE_BELOW_MINIMUM: 'Select at least ¥100 in paid orders, excluding the invoicing fee.',
       INVOICE_DISABLED:
         'New invoice applications are disabled. Existing records and downloads remain available.',
       INVOICE_ORDERS: 'Select between 1 and 200 unique eligible orders belonging to your account.',

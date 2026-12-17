@@ -830,6 +830,8 @@ export default {
       INVALID_SUBSCRIPTION_DISCOUNT: '请填写有效的折扣码、支付比例和次数限制。',
       INVOICE_AMOUNT: '开票金额无效，请重新选择订单。',
       INVOICE_DISABLED: '当前已关闭新开票申请，已有开票记录仍可查看和下载。',
+      INVOICE_FORBIDDEN: '当前账号没有开票权限。',
+      INVOICE_BELOW_MINIMUM: '所选订单实付合计需满 ¥100，不含开票服务费。',
       INVOICE_ORDERS: '请选择 1 至 200 笔本人的有效订单，不能重复选择。',
       INVOICE_INELIGIBLE: '仅支持已完成、未退款且未申请退款的人民币订单。',
       INVOICE_DUPLICATE: '所选订单已有关联的开票申请，请查看开票记录。',

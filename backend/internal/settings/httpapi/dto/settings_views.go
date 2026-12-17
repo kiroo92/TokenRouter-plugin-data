@@ -304,6 +304,8 @@ type SystemSettings struct {
 
 	PaymentEnabled                   bool                         `json:"payment_enabled"`                      // payment system availability switch
 	PaymentInvoiceEnabled            bool                         `json:"payment_invoice_enabled"`              // new invoice application switch
+	PaymentInvoiceAllowlistEnabled   bool                         `json:"payment_invoice_allowlist_enabled"`    // Restrict buyer invoice access.
+	PaymentInvoiceAllowedUserIDs     []int64                      `json:"payment_invoice_allowed_user_ids"`     // Authorized buyer account identifiers.
 	PaymentMinAmount                 float64                      `json:"payment_min_amount"`                   // minimum recharge payment amount
 	PaymentMaxAmount                 float64                      `json:"payment_max_amount"`                   // maximum recharge payment amount
 	PaymentDailyLimit                float64                      `json:"payment_daily_limit"`                  // per-user daily recharge allowance

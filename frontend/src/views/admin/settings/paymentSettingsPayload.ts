@@ -80,6 +80,8 @@ export function buildPaymentSettingsPayload(
     SettingsForm,
     | 'payment_enabled'
     | 'payment_invoice_enabled'
+    | 'payment_invoice_allowlist_enabled'
+    | 'payment_invoice_allowed_user_ids'
     | 'payment_base_currency'
     | 'payment_exchange_rates'
     | 'payment_min_amount'
@@ -110,6 +112,8 @@ export function buildPaymentSettingsPayload(
   UpdateSettingsRequest,
   | 'payment_enabled'
   | 'payment_invoice_enabled'
+  | 'payment_invoice_allowlist_enabled'
+  | 'payment_invoice_allowed_user_ids'
   | 'payment_base_currency'
   | 'payment_exchange_rates'
   | 'payment_min_amount'
@@ -147,6 +151,8 @@ export function buildPaymentSettingsPayload(
     // request default for that field when conversion is falsy.
     payment_enabled: form.payment_enabled,
     payment_invoice_enabled: form.payment_invoice_enabled,
+    payment_invoice_allowlist_enabled: form.payment_invoice_allowlist_enabled,
+    payment_invoice_allowed_user_ids: form.payment_invoice_allowed_user_ids,
 
     payment_base_currency: baseCurrency,
 

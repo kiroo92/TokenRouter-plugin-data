@@ -276,6 +276,8 @@ func buildSystemSettingsResponse(
 		ProviderQuotaNotifyEmails:                        identitydto.NotifyEmailEntriesFromIdentity(settings.ProviderQuotaNotifyEmails),
 		PaymentEnabled:                                   paymentCfg.Enabled,
 		PaymentInvoiceEnabled:                            paymentCfg.InvoiceEnabled,
+		PaymentInvoiceAllowlistEnabled:                   paymentCfg.InvoiceAllowlistEnabled,
+		PaymentInvoiceAllowedUserIDs:                     paymentCfg.InvoiceAllowedUserIDs,
 		PaymentMinAmount:                                 paymentCfg.MinAmount,
 		PaymentMaxAmount:                                 paymentCfg.MaxAmount,
 		PaymentDailyLimit:                                paymentCfg.DailyLimit,

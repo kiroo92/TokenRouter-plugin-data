@@ -43,8 +43,11 @@ import (
 const (
 	// checkout system enable setting.
 	SettingPaymentEnabled = "payment_enabled"
-	// SettingInvoiceEnabled controls new applications; absence preserves existing availability.
-	SettingInvoiceEnabled = "payment_invoice_enabled"
+	// These keys separate new applications from buyer access to manual invoices.
+	// Disabling membership checks retains the saved list for subsequent use.
+	SettingInvoiceEnabled          = "payment_invoice_enabled"
+	SettingInvoiceAllowlistEnabled = "payment_invoice_allowlist_enabled"
+	SettingInvoiceAllowedUserIDs   = "payment_invoice_allowed_user_ids"
 	// minimum balance principal setting.
 	SettingMinRechargeAmount = "MIN_RECHARGE_AMOUNT"
 	// maximum balance principal setting.
@@ -109,9 +112,14 @@ const (
 // Stripe publishable key.
 type PaymentConfig struct {
 	Enabled bool `json:"enabled"` // global checkout enable flag.
-	// InvoiceEnabled gates new quotes and applications, while existing records and
-	// paid invoices remain accessible for administration, payment completion and download.
+	// InvoiceEnabled controls admission independently of access to past records.
+	// Buyer responses additionally apply membership before reporting this flag.
 	InvoiceEnabled bool `json:"invoice_enabled"`
+	// InvoiceAllowlistEnabled restricts invoice access to InvoiceAllowedUserIDs.
+	// Only administrator responses include the policy. Buyers receive their own
+	// decision without learning other applicants' identities.
+	InvoiceAllowlistEnabled bool    `json:"-"` // Restrict buyer invoice access.
+	InvoiceAllowedUserIDs   []int64 `json:"-"` // Authorized buyer account identifiers.
 	// minimum balance purchase principal.
 	MinAmount float64 `json:"min_amount"`
 	// maximum balance purchase principal.
@@ -195,6 +203,11 @@ type UpdatePaymentConfigRequest struct {
 	// InvoiceEnabled changes new-application availability only when supplied; nil
 	// retains the stored choice without affecting existing invoice processing or downloads.
 	InvoiceEnabled *bool `json:"invoice_enabled"`
+	// InvoiceAllowlistEnabled and InvoiceAllowedUserIDs update independently. Omitted
+	// fields preserve their values. An explicit empty array clears all grants
+	// without disabling the restriction.
+	InvoiceAllowlistEnabled *bool   `json:"invoice_allowlist_enabled"` // Requested access restriction.
+	InvoiceAllowedUserIDs   []int64 `json:"invoice_allowed_user_ids"`  // Replacement buyer account identifiers.
 	// Enabled supplies system enablement only when nonnil. A supplied false is
 	// written as false text; nil retains its persisted setting.
 	Enabled *bool `json:"enabled"`
@@ -473,7 +486,8 @@ func (s *ConfigService) GetByID(ctx context.Context, id int64) (*SubscriptionPla
 // its stored normalized list.
 func (s *ConfigService) GetPaymentConfig(ctx context.Context) (*PaymentConfig, error) {
 	keys := []string{
-		SettingPaymentEnabled, SettingInvoiceEnabled, SettingMinRechargeAmount, SettingMaxRechargeAmount,
+		SettingPaymentEnabled, SettingInvoiceEnabled, SettingInvoiceAllowlistEnabled, SettingInvoiceAllowedUserIDs,
+		SettingMinRechargeAmount, SettingMaxRechargeAmount,
 		SettingDailyRechargeLimit, SettingOrderTimeoutMinutes, SettingMaxPendingOrders,
 		SettingRechargeBonusTiers, SettingRechargeBonusMode, SettingRechargeBonusNotice, SettingRechargeBonusEndsAt,
 		SettingEnabledPaymentTypes, SettingBalancePayDisabled, SettingBalanceRechargeMult,
@@ -537,6 +551,8 @@ func (s *ConfigService) ConfigParsePaymentConfig(vals map[string]string) *Paymen
 		RechargeBonusEndsAt:       vals[SettingRechargeBonusEndsAt],
 		Enabled:                   vals[SettingPaymentEnabled] == "true",
 		InvoiceEnabled:            vals[SettingInvoiceEnabled] != "false",
+		InvoiceAllowlistEnabled:   vals[SettingInvoiceAllowlistEnabled] == "true",
+		InvoiceAllowedUserIDs:     parseInvoiceAllowedUserIDs(vals[SettingInvoiceAllowedUserIDs]),
 		MinAmount:                 ConfigPcParseFloat(vals[SettingMinRechargeAmount], 1),
 		MaxAmount:                 ConfigPcParseFloat(vals[SettingMaxRechargeAmount], 0),
 		DailyLimit:                ConfigPcParseFloat(vals[SettingDailyRechargeLimit], 0),
@@ -998,6 +1014,20 @@ func PreparePaymentConfigWithCurrent(req UpdatePaymentConfigRequest, current map
 	}
 	if req.InvoiceEnabled != nil {
 		m[SettingInvoiceEnabled] = ConfigFormatBoolOrEmpty(req.InvoiceEnabled)
+	}
+	if req.InvoiceAllowlistEnabled != nil {
+		m[SettingInvoiceAllowlistEnabled] = ConfigFormatBoolOrEmpty(req.InvoiceAllowlistEnabled)
+	}
+	if req.InvoiceAllowedUserIDs != nil {
+		ids, err := normalizeInvoiceAllowedUserIDs(req.InvoiceAllowedUserIDs)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+		m[SettingInvoiceAllowedUserIDs] = string(encoded)
 	}
 	if req.MinAmount != nil {
 		m[SettingMinRechargeAmount] = configFormatPositiveCurrencyAmount(req.MinAmount, effectiveBase)

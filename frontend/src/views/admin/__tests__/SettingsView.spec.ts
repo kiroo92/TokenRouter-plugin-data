@@ -27,6 +27,8 @@ vi.mock('../settings/SubscriptionDiscountCodes.vue', () => ({
 // Hoisted API and notification spies expose persisted values and completion order
 // while each scenario supplies the server responses required by its controls.
 const {
+  findInvoiceUsers,
+  getInvoiceUser,
   getSettings,
   getCreativeModelCandidates,
   getCreativeWorkerStatus,
@@ -62,6 +64,8 @@ const {
   getMarketplaceModels,
   getMarketplaceStats,
 } = vi.hoisted(() => ({
+  findInvoiceUsers: vi.fn(),
+  getInvoiceUser: vi.fn(),
   getSettings: vi.fn(),
   getCreativeModelCandidates: vi.fn(),
   getCreativeWorkerStatus: vi.fn(),
@@ -134,6 +138,7 @@ const localeRef = await vi.hoisted(async () => {
 
 vi.mock('@/api', () => ({
   adminAPI: {
+    users: { list: findInvoiceUsers, getById: getInvoiceUser },
     settings: {
       getSettings,
       getCreativeModelCandidates,
@@ -2593,6 +2598,42 @@ describe('admin SettingsView payment visible method controls', () => {
       expect.objectContaining({
         payment_invoice_enabled: false,
         payment_enabled: true,
+      }),
+    )
+  })
+
+  // The permission editor uses confirmed identities instead of saving email text.
+  // Searching by ID and email, then removing one result, must persist only the remaining grant.
+  it('saves invoice list membership and restriction with the payment draft', async () => {
+    getInvoiceUser.mockResolvedValue({ id: 17, email: 'first@example.com' })
+    findInvoiceUsers.mockResolvedValue({ items: [{ id: 42, email: 'second@example.com' }] })
+    const wrapper = mountView()
+    await flushPromises()
+    await openPaymentTab(wrapper)
+    await wrapper.get('#payment-invoice-allowlist-enabled').setValue(true)
+    await flushPromises()
+    const input = wrapper.get('#invoice-user-search')
+    for (const keyword of ['17', 'second@example.com']) {
+      await input.setValue(keyword)
+      await input.trigger('keydown.enter')
+      await flushPromises()
+      await wrapper.get('[aria-labelledby="invoice-members-heading"] li button').trigger('click')
+    }
+    expect(getInvoiceUser).toHaveBeenCalledWith(17)
+    expect(findInvoiceUsers).toHaveBeenCalledWith(
+      1,
+      10,
+      expect.objectContaining({ search: 'second@example.com' }),
+    )
+    const table = wrapper.get('[aria-labelledby="invoice-members-heading"] table')
+    expect(table.text()).toContain('first@example.com')
+    expect(table.text()).toContain('second@example.com')
+    await table.get('tbody button').trigger('click')
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        payment_invoice_allowlist_enabled: true,
+        payment_invoice_allowed_user_ids: [17],
       }),
     )
   })

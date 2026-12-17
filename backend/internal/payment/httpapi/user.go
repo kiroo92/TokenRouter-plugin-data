@@ -378,16 +378,24 @@ func NewPaymentHandler(paymentService *payment.Runtime, configService *payment.C
 	}
 }
 
-// GetPaymentConfig writes the current checkout configuration returned by
-// ConfigService. Read errors use the shared HTTP error response; the route's
-// supplied buyer middleware controls access before this handler.
+// GetPaymentConfig reports the authenticated buyer's invoice permissions alongside
+// checkout settings. Only the access decisions leave the server; the administrator's
+// membership list must never be serialized into buyer responses.
 func (h *PaymentHandler) GetPaymentConfig(c *gin.Context) {
+	subject, ok := UserRequireAuth(c)
+	if !ok {
+		return
+	}
 	cfg, err := h.configService.GetPaymentConfig(c.Request.Context())
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, cfg)
+	response.Success(c, struct {
+		*payment.PaymentConfig
+		InvoiceVisible bool `json:"invoice_visible"` // Buyer can access invoice history.
+		InvoiceEnabled bool `json:"invoice_enabled"` // Buyer can submit new applications.
+	}{cfg, cfg.InvoiceAccess(subject.UserID) == nil, cfg.CheckInvoiceApplication(subject.UserID) == nil})
 }
 
 // GetPlans delegates the buyer sale-plan response to billing's plan handler.
@@ -648,17 +656,29 @@ func UserApplyWeChatPaymentResumeClaims(req *CreateOrderRequest, claims *payment
 // GetMyOrders lists selected order filters for the authenticated buyer and
 // writes sanitized paginated values. Missing authentication returns
 // immediately; repository errors use the shared HTTP response before
-// count/page data is emitted. The invoice_eligible=true query selects only
-// available invoice sources before the store computes its count and page.
+// count/page data is emitted. The invoice_eligible=true query requires new
+// application permission before filtering purchases or disclosing their count.
 func (h *PaymentHandler) GetMyOrders(c *gin.Context) {
 	subject, ok := UserRequireAuth(c)
 	if !ok {
 		return
 	}
 
+	eligible := c.Query("invoice_eligible") == "true"
+	if eligible {
+		cfg, err := h.configService.GetPaymentConfig(c.Request.Context())
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if err := cfg.CheckInvoiceApplication(subject.UserID); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
 	page, pageSize := response.ParsePagination(c)
 	orders, total, err := h.paymentService.GetUserOrders(c.Request.Context(), subject.UserID, payment.OrderListParams{
-		InvoiceEligible: c.Query("invoice_eligible") == "true",
+		InvoiceEligible: eligible,
 		Page:            page,
 		PageSize:        pageSize,
 		Status:          c.Query("status"),

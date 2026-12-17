@@ -59,9 +59,11 @@ export type RechargeBonusMode = 'bonus' | 'discount'
 // PaymentConfig describes payment availability, limits, fees, and public checkout
 // credentials.
 export interface PaymentConfig {
-  // invoice_enabled controls new applications; older responses omit it and retain
-  // enabled behavior, while existing invoice records and downloads remain accessible.
-  invoice_enabled?: boolean
+  // invoice_visible includes historical records. invoice_enabled also requires
+  // application admission. Older servers without membership restrictions omit
+  // the visibility flag and retain access to past invoices.
+  invoice_visible?: boolean // Current buyer's invoice visibility.
+  invoice_enabled?: boolean // Current buyer's application permission.
   payment_enabled: boolean // Payment checkout availability.
   base_currency?: string // Pricing base currency code.
   exchange_rates?: Record<string, number> // Foreign-to-base exchange rates.

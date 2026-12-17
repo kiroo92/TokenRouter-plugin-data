@@ -80,6 +80,9 @@
         <p v-if="!orders.length" class="text-sm text-gray-500 dark:text-dark-400">{{
           t('invoicing.noSelectedOrders')
         }}</p>
+        <p v-else-if="shortfall > 0" role="status" class="mt-3 text-sm text-ink-secondary">
+          {{ t('invoicing.shortfall', { amount: money(shortfall) }) }}
+        </p>
       </section>
       <div class="rounded-surface border border-gray-200 p-4 dark:border-dark-700">
         <h3 class="mb-4 font-medium">{{ t('invoicing.information') }}</h3>
@@ -129,7 +132,7 @@
           </div>
         </div>
       </div>
-      <div class="rounded-surface border border-gray-200 p-4 dark:border-dark-700">
+      <div v-if="quote" class="rounded-surface border border-gray-200 p-4 dark:border-dark-700">
         <h3 class="mb-4 font-medium">{{ t('invoicing.paymentMethod') }}</h3>
         <PaymentMethodSelector
           :methods="methods"
@@ -167,7 +170,9 @@
             >{{
               submitting
                 ? t('common.processing')
-                : t('invoicing.pay', { amount: money(quote?.service_fee || 0) })
+                : quote
+                  ? t('invoicing.pay', { amount: money(quote.service_fee) })
+                  : t('invoicing.apply')
             }}</button
           >
         </div>
@@ -206,6 +211,7 @@ import type { CreateOrderResult, PaymentOrder } from '@/api/payment.types'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { formatPaymentAmount } from '@/utils/payment/currency'
+import { invoiceShortfall } from '@/utils/payment/invoices'
 import { isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/utils/payment/paymentMethods'
 import { getVisibleMethods } from '@/utils/payment/paymentFlow'
 import { Z_INDEX } from '@/constants/overlay'
@@ -216,7 +222,7 @@ import PaymentStatusPanel from './PaymentStatusPanel.vue'
 import InvoicePreview from './InvoicePreview.vue'
 
 // InvoiceApplication.vue collects invoice identity and initiates its dedicated
-// service payment. A server quote supplies every displayed monetary value, while
+// service payment. A server quote supplies the fee and final invoice amount, while
 // available CNY wallet methods reuse the ordinary payment selector and waiting
 // panel. The parent supplies its selected source orders and handles removal events.
 // Source rows show their saved purchase names, with a translated category for
@@ -266,6 +272,7 @@ const payment = ref<CreateOrderResult | null>(null)
 let active = true
 let quoteGeneration = 0
 const orderIds = computed(() => props.orders.map((order) => order.id))
+const shortfall = computed(() => invoiceShortfall(props.orders))
 
 // selectedMethodAvailable prevents submission when the service charge falls outside
 // the configured channel bounds, independently of the original orders' invoice principal.
@@ -299,7 +306,9 @@ async function load() {
   const generation = ++quoteGeneration
   quote.value = null
   loading.value = true
-  if (!orderIds.value.length) {
+  // Below the minimum, clear stale methods and suppress both requests until
+  // the buyer selects enough purchases to receive a valid server quote.
+  if (!orderIds.value.length || shortfall.value > 0) {
     methods.value = []
     loading.value = false
     return

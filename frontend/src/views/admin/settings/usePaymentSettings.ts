@@ -57,6 +57,8 @@ export type PaymentSettingsForm = Pick<
   | 'payment_daily_limit'
   | 'payment_enabled'
   | 'payment_invoice_enabled'
+  | 'payment_invoice_allowlist_enabled'
+  | 'payment_invoice_allowed_user_ids'
   | 'payment_enabled_types'
   | 'payment_exchange_rates'
   | 'payment_load_balance_strategy'

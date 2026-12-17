@@ -442,7 +442,9 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 
 税号规范化为大写的 15 至 20 位字母数字，公司抬头不超过 200 个字符，备注不超过 1000 个字符，邮箱必须为单独的有效地址。所选订单必须属于当前用户、已付款并完成，币种为人民币且没有退款；已被有效开票申请占用时返回 `INVOICE_DUPLICATE`。普通 `/payment/orders` 不允许客户端直接创建 `service_fee` 订单。鉴权订单查询响应可包含 `pay_url` 和 `qr_code`，用于恢复本人的服务费支付。用户订单列表 `/payment/orders/my` 支持 `invoice_eligible=true`，在计数与分页之前过滤完成、已付、未退款且无有效开票申请占用的人民币购买订单，供选择开票和一键开票使用。列表在存在有效申请占用时返回 `invoice_claimed: true`，未占用时省略；此字段用于提前禁用选择，不替代报价与创建时的服务端检查。鉴权订单响应的 `product_name` 依次取订单保存的 `display_subject`、套餐快照商品名和套餐快照名称；均缺少时省略，用户端按购买类型显示名称，不暴露完整支付渠道快照。
 
-管理设置字段 `payment_invoice_enabled` 映射支付配置的 `invoice_enabled`，省略更新保留原值，未保存时默认启用。关闭时，报价和创建新开票服务订单返回 `INVOICE_DISABLED`，历史记录及管理操作、下载仍可访问。管理操作的浏览器接续指向独立页面 `/admin/orders/invoices`。
+用户端 `GET /api/v1/payment/config` 按登录账号返回 `invoice_visible`（可查看记录和下载）和 `invoice_enabled`（可提交新申请），不返回权限名单。名单外用户调用可开票订单筛选、报价、创建、记录或文件接口返回 `403 INVOICE_FORBIDDEN`。有权限但新申请已关闭时，筛选、报价和创建返回 `403 INVOICE_DISABLED`。实付合计不足[起开金额](../domains/payments_and_entitlements.md#manual_invoices)时，报价和创建返回 `400 INVOICE_BELOW_MINIMUM`。
+
+管理设置 `payment_invoice_enabled`、`payment_invoice_allowlist_enabled` 和 `payment_invoice_allowed_user_ids` 分别对应管理员支付配置的 `invoice_enabled`、`invoice_allowlist_enabled` 和 `invoice_allowed_user_ids`。更新时省略字段会保留原值，名单传 `[]` 清空，重复账号 ID 去重，非正 ID 返回 `INVALID_INVOICE_USER_ID`。管理操作的浏览器接续指向独立页面 `/admin/orders/invoices`。
 
 后台的 `GET /api/v1/admin/payment/invoices` 列出所有申请；`POST /api/v1/admin/payment/invoices/:id/issue` 使用 multipart 字段 `file` 上传 PDF、PNG 或 JPEG，最大 10 MiB，成功后发出并尝试邮件通知。`GET /api/v1/admin/payment/invoices/:id/file` 提供鉴权下载；`POST /api/v1/admin/payment/invoices/:id/email` 主动重试失败的邮件。上述接口均使用管理员认证、限流和审计，并登记 `payment.invoices.*` 管理权限；上传使用 MCP 浏览器接续。
 

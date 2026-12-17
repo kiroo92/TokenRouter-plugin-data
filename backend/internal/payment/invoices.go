@@ -2,10 +2,12 @@ package payment
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,6 +35,7 @@ const (
 	// writes; service orders use a distinct category throughout checkout and fulfillment.
 	OrderTypeServiceFee = "service_fee"
 	InvoiceMaxOrders    = 200
+	InvoiceMinAmount    = 100 // Minimum source principal in CNY before service fees.
 	InvoiceMaxFileBytes = 10 << 20
 )
 
@@ -119,14 +122,17 @@ func NewInvoices(store InvoiceStore, notify func(context.Context, Invoice) error
 	return &Invoices{store: store, notify: notify}
 }
 
-// InvoiceServiceFee computes the selected-order service charge in CNY.
-// Thresholds are inclusive at 500, 1000 and 5000; percentage tiers apply to
-// the whole principal, and monetary results round half up to two decimals.
+// InvoiceServiceFee validates the combined source principal and prices its CNY
+// service charge. The minimum excludes the fee itself. Percentage tiers apply
+// to the whole principal and round half up to two decimals.
 func InvoiceServiceFee(amount float64) (float64, error) {
 	if amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || amount >= 1e12 {
 		return 0, apperror.BadRequest("INVOICE_AMOUNT", "invoice amount must be positive and below one trillion")
 	}
 	switch {
+	// Multiple smaller purchases can jointly satisfy this threshold.
+	case amount < InvoiceMinAmount:
+		return 0, apperror.BadRequest("INVOICE_BELOW_MINIMUM", "select at least CNY 100 in paid orders before service fees")
 	case amount < 500:
 		return 38, nil
 	case amount < 1000:
@@ -136,6 +142,66 @@ func InvoiceServiceFee(amount float64) (float64, error) {
 	default:
 		return decimal.NewFromFloat(amount).Mul(decimal.NewFromFloat(0.06)).Round(2).InexactFloat64(), nil
 	}
+}
+
+// parseInvoiceAllowedUserIDs reads the administrator's saved membership list.
+// Missing or invalid storage grants nobody access under an active restriction;
+// the switch remains independent so malformed data cannot reopen invoicing.
+func parseInvoiceAllowedUserIDs(raw string) []int64 {
+	var ids []int64
+	// Discard partial JSON results: a decoding error can leave some valid IDs
+	// in the destination even when the complete setting could not be read.
+	if raw == "" || json.Unmarshal([]byte(raw), &ids) != nil {
+		return []int64{}
+	}
+	users, err := normalizeInvoiceAllowedUserIDs(ids)
+	if err != nil {
+		// Reject the entire invalid setting just as an administrator write would,
+		// without blocking unrelated checkout configuration reads.
+		return []int64{}
+	}
+	return users
+}
+
+// normalizeInvoiceAllowedUserIDs preserves the first occurrence of each buyer ID.
+// Reject invalid identities before saving any configuration. An explicit empty
+// selection must serialize as an empty array, never an omitted update.
+func normalizeInvoiceAllowedUserIDs(ids []int64) ([]int64, error) {
+	users := make([]int64, 0, len(ids))
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, apperror.BadRequest("INVALID_INVOICE_USER_ID", "invoice user IDs must be positive")
+		}
+		if !seen[id] {
+			users = append(users, id)
+			seen[id] = true
+		}
+	}
+	return users, nil
+}
+
+// InvoiceAccess checks buyer access to manual invoices, including historical
+// records and downloads. Callers supply the authenticated account identifier;
+// administrators process applications separately, without assuming a buyer identity.
+func (cfg *PaymentConfig) InvoiceAccess(userID int64) error {
+	if cfg.InvoiceAllowlistEnabled && !slices.Contains(cfg.InvoiceAllowedUserIDs, userID) {
+		return apperror.Forbidden("INVOICE_FORBIDDEN", "invoice access is restricted for this account")
+	}
+	return nil
+}
+
+// CheckInvoiceApplication checks both invoice visibility and new application
+// admission. Use InvoiceAccess alone for history, which remains available to
+// authorized accounts even while new requests are disabled.
+func (cfg *PaymentConfig) CheckInvoiceApplication(userID int64) error {
+	if err := cfg.InvoiceAccess(userID); err != nil {
+		return err
+	}
+	if !cfg.InvoiceEnabled {
+		return apperror.Forbidden("INVOICE_DISABLED", "new invoice applications are disabled")
+	}
+	return nil
 }
 
 // QuoteInvoice returns server totals for unique positive source order identities.
@@ -163,8 +229,8 @@ func (r *Runtime) QuoteInvoice(ctx context.Context, userID int64, ids []int64) (
 	if err != nil {
 		return nil, err
 	}
-	if !cfg.InvoiceEnabled {
-		return nil, apperror.Forbidden("INVOICE_DISABLED", "new invoice applications are disabled")
+	if err := cfg.CheckInvoiceApplication(userID); err != nil {
+		return nil, err
 	}
 	return r.Invoices.QuoteInvoice(ctx, userID, ids)
 }

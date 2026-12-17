@@ -13,12 +13,54 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/paymentorder"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	paymentpostgres "github.com/TokenFlux/TokenRouter/internal/payment/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
 // invoice_scenario_integration_test.go exercises invoice admission, service order
 // persistence, and protected document publication against migrated PostgreSQL.
 // Fixtures use completed CNY purchases without any real provider or SMTP call,
 // observing rollback, ownership, duplicate claims and persisted invoice amounts.
+
+// TestInvoiceMinimumUsesCombinedPaidCents changes one source by a cent between
+// preview and checkout. The transaction rejects the stale selection without
+// leaving a service order, even though its quoted fee would still be 38.
+func TestInvoiceMinimumUsesCombinedPaidCents(t *testing.T) {
+	ctx := t.Context()
+	client := testEntClient(t)
+	user, err := client.User.Create().SetEmail("invoice-minimum@example.com").SetPasswordHash("fixture").Save(ctx)
+	require.NoError(t, err)
+	store := paymentpostgres.NewOrderStore(client)
+	first := invoiceSourceOrder(t, client, user.ID)
+	second := invoiceSourceOrder(t, client, user.ID)
+	// Remove the two test purchases before the shared fixture releases its user
+	// so foreign keys cannot leak between test cases.
+	t.Cleanup(func() {
+		_, err := client.PaymentOrder.Delete().Where(paymentorder.UserIDEQ(user.ID)).Exec(context.Background())
+		require.NoError(t, err)
+	})
+	require.NoError(t, first.Update().SetPayAmount(60).Exec(ctx))
+	require.NoError(t, second.Update().SetPayAmount(40).Exec(ctx))
+	ids := []int64{first.ID, second.ID}
+	quote, err := store.QuoteInvoice(ctx, user.ID, ids)
+	require.NoError(t, err)
+	require.Equal(t, payment.InvoiceQuote{Count: 2, Amount: 100, ServiceFee: 38, Total: 138}, *quote)
+	require.NoError(t, second.Update().SetPayAmount(39.99).Exec(ctx))
+	_, err = store.QuoteInvoice(ctx, user.ID, ids)
+	require.Equal(t, "INVOICE_BELOW_MINIMUM", apperror.Reason(err))
+	_, err = store.CreateCheckout(ctx, payment.CheckoutDraft{
+		Invoice:    &payment.InvoiceInput{OrderIDs: ids, TaxNumber: "91310000123456789A", Title: "Invoice fixture", Email: user.Email},
+		MaxPending: 10, TimeoutMinutes: 30,
+		Order: payment.Order{
+			UserID: user.ID, UserEmail: user.Email, Amount: 38, PayAmount: 38,
+			OrderType: payment.OrderTypeServiceFee, PaymentType: payment.TypeAlipay,
+			ProviderSnapshot: map[string]any{"currency": "CNY", "display_subject": "服务费"},
+		},
+	})
+	require.Equal(t, "INVOICE_BELOW_MINIMUM", apperror.Reason(err))
+	count, err := client.PaymentOrder.Query().Where(paymentorder.UserIDEQ(user.ID)).Count(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, count)
+}
 
 // TestInvoiceCheckoutAndDocumentOwnership creates a service checkout and issues its invoice.
 // The same source purchase cannot be invoiced twice, failed duplicate admission

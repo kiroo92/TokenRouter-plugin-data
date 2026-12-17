@@ -8,6 +8,7 @@ const routeState = vi.hoisted(() => ({
 
 const routerPush = vi.hoisted(() => vi.fn())
 const pollOrderStatus = vi.hoisted(() => vi.fn())
+const getConfig = vi.hoisted(() => vi.fn())
 const verifyOrder = vi.hoisted(() => vi.fn())
 const verifyOrderPublic = vi.hoisted(() => vi.fn())
 const resolveOrderPublicByResumeToken = vi.hoisted(() => vi.fn())
@@ -40,12 +41,14 @@ vi.mock('@/stores/payment', () => ({
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
+    user: { id: 9 },
     refreshUser,
   }),
 }))
 
 vi.mock('@/api/payment', () => ({
   paymentAPI: {
+    getConfig,
     verifyOrder,
     verifyOrderPublic,
     resolveOrderPublicByResumeToken,
@@ -153,6 +156,7 @@ describe('PaymentResultView', () => {
     routeState.query = {}
     routerPush.mockReset()
     pollOrderStatus.mockReset()
+    getConfig.mockReset()
     verifyOrder.mockReset()
     verifyOrderPublic.mockReset()
     resolveOrderPublicByResumeToken.mockReset()
@@ -160,6 +164,24 @@ describe('PaymentResultView', () => {
     refreshUser.mockResolvedValue({})
     window.localStorage.clear()
   })
+
+  // The same settled service order may be revisited after a permission change.
+  // Only an admitted buyer should see invoice navigation or the invoice-specific status.
+  it.each([true, false])(
+    'uses current invoice visibility %s for service payment returns',
+    async (visible) => {
+      routeState.query = { order_id: '42' }
+      pollOrderStatus.mockResolvedValue({ ...orderFactory('COMPLETED'), order_type: 'service_fee' })
+      getConfig.mockResolvedValue({ data: { invoice_visible: visible, invoice_enabled: false } })
+      const wrapper = mount(PaymentResultView, { global: { stubs: { OrderStatusBadge: true } } })
+      await flushPromises()
+      expect(wrapper.text().includes('invoicing.records')).toBe(visible)
+      expect(wrapper.text().includes('invoicing.status.pending')).toBe(visible)
+      await wrapper.get('button.btn-primary').trigger('click')
+      expect(routerPush).toHaveBeenCalledWith(visible ? '/orders?invoice=1' : '/orders')
+      wrapper.unmount()
+    },
+  )
 
   // A resolved order includes fixed and percentage fee fields. The result view must display the
   // fee split and payable total from that order data.

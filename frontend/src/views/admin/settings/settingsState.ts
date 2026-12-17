@@ -179,6 +179,8 @@ export function createSettingsForm() {
     hide_ccs_import_button: false,
     payment_enabled: false,
     payment_invoice_enabled: true,
+    payment_invoice_allowlist_enabled: false,
+    payment_invoice_allowed_user_ids: [],
     payment_base_currency: 'CNY',
     payment_exchange_rates: {},
     payment_min_amount: 1,

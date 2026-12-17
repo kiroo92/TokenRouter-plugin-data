@@ -1,7 +1,7 @@
 <template>
   <AppLayout>
     <div
-      v-if="currentView !== 'apply'"
+      v-if="invoiceVisible && currentView !== 'apply'"
       v-segmented
       class="segmented mb-4 self-start"
       role="group"
@@ -140,7 +140,14 @@
             t('invoicing.clear')
           }}</button></div
         >
-        <p v-if="invoiceQuote" class="mt-2 text-sm tabular-nums"
+        <p v-if="shortfall > 0" class="mt-2 text-sm tabular-nums text-ink-secondary">
+          {{
+            selectedInvoices.size
+              ? t('invoicing.shortfall', { amount: formatGatewayAmount(shortfall, 'CNY') })
+              : t('invoicing.minimum')
+          }}
+        </p>
+        <p v-else-if="invoiceQuote" class="mt-2 text-sm tabular-nums"
           >{{ t('invoicing.amount') }} {{ formatGatewayAmount(invoiceQuote.amount, 'CNY') }} ·
           {{ t('invoicing.fee') }} {{ formatGatewayAmount(invoiceQuote.service_fee, 'CNY') }} ·
           {{ t('invoicing.total') }} {{ formatGatewayAmount(invoiceQuote.total, 'CNY') }}</p
@@ -170,7 +177,7 @@
       @created="invoiceCreated"
       @paid="fetchOrders"
     />
-    <InvoiceRecordsPanel v-if="currentView === 'invoices'" />
+    <InvoiceRecordsPanel v-if="invoiceVisible && currentView === 'invoices'" />
 
     <!-- Keep the selected cancellation target until confirmation succeeds or the user closes this dialog. -->
     <BaseDialog
@@ -258,14 +265,14 @@ import Icon from '@/components/icons/Icon.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
 import { formatPaymentAmount } from '@/utils/payment/currency'
 import { invoicesAPI, type InvoiceQuote } from '@/api/invoices'
-import { isInvoiceEligible, MAX_INVOICE_ORDERS } from '@/utils/payment/invoices'
+import { invoiceShortfall, isInvoiceEligible, MAX_INVOICE_ORDERS } from '@/utils/payment/invoices'
 import InvoiceApplication from '@/components/payment/InvoiceApplication.vue'
 import InvoiceRecordsPanel from '@/components/payment/InvoiceRecordsPanel.vue'
 
 // UserOrdersView.vue coordinates the current user's order list and its available
 // cancellation, refund, and invoice actions. Invoice source selections retain
 // copied purchases across pages, while versioned server quotes prevent stale
-// selection totals from enabling the application dialog. Status filters and pagination feed
+// selection totals from enabling the application page. Status filters and pagination feed
 // the list request, while order type, completion state, and a separately loaded
 // provider set control refund button visibility. Cancellation and refund targets
 // remain page-local until their request succeeds or the corresponding dialog closes.
@@ -311,9 +318,7 @@ const invoiceQuote = ref<InvoiceQuote | null>(null)
 const quoteLoading = ref(false)
 // View selection keeps orders and history on the same route; application return
 // preserves the selected purchases and current order page until submission succeeds.
-const currentView = ref<'orders' | 'invoices' | 'apply'>(
-  router.currentRoute?.value.query.invoice ? 'invoices' : 'orders',
-)
+const currentView = ref<'orders' | 'invoices' | 'apply'>('orders')
 const invoiceSelectionMode = ref(false)
 const oneClickLoading = ref(false)
 // Each request family owns a generation; stale ordinary-page reads cannot replace
@@ -321,8 +326,10 @@ const oneClickLoading = ref(false)
 let orderListGeneration = 0
 let oneClickGeneration = 0
 const selectedInvoiceOrders = computed(() => Array.from(selectedInvoices.value.values()))
-// invoiceEnabled starts closed until payment settings confirm admission; existing
-// records remain accessible so disabling applications never hides issued documents.
+const shortfall = computed(() => invoiceShortfall(selectedInvoiceOrders.value))
+// Hide all invoice views until this account's permission is known. The application
+// switch can disable new quotes while retaining the admitted buyer's history.
+const invoiceVisible = ref(false)
 const invoiceEnabled = ref(false)
 let invoiceQuoteGeneration = 0
 
@@ -427,7 +434,9 @@ async function oneClickInvoice() {
     invoiceSelectionMode.value = true
     pagination.page = 1
     void fetchOrders()
-    currentView.value = 'apply'
+    // Leave smaller purchases selected in the list. The inline shortfall explains
+    // why opening checkout would fail without losing the collected sources.
+    if (shortfall.value === 0) currentView.value = 'apply'
     if (total > MAX_INVOICE_ORDERS) appStore.showError(t('invoicing.selectionLimit'))
   } catch (error) {
     if (generation === oneClickGeneration)
@@ -445,13 +454,13 @@ async function oneClickInvoice() {
 // Every selection change removes the previous price before requesting another,
 // including deselection across pages. Unmount increments the same generation so
 // navigation cannot publish an earlier account's pending quote into this page's
-// controls. The map retains source observations, but only returned server totals
-// determine the displayed fee and whether the application can be opened.
+// controls. Small purchases remain selectable across pages. Only a selection
+// meeting the combined minimum requests an authoritative fee and total.
 async function loadInvoiceQuote() {
   const generation = ++invoiceQuoteGeneration
   invoiceQuote.value = null
-  quoteLoading.value = invoiceOrderIds.value.length > 0
-  if (!invoiceOrderIds.value.length) return
+  quoteLoading.value = shortfall.value === 0 && invoiceOrderIds.value.length > 0
+  if (!quoteLoading.value) return
   try {
     const result = await invoicesAPI.quote(invoiceOrderIds.value)
     if (generation === invoiceQuoteGeneration) invoiceQuote.value = result.data
@@ -472,13 +481,18 @@ function invoiceCreated() {
   void fetchOrders()
 }
 
-// loadInvoiceSettings reads application visibility without changing historical access.
-// A settings failure keeps new applications disabled and reports the API error;
-// buyers can still open existing records and download previously issued invoices.
+// loadInvoiceSettings admits invoice views only after the buyer configuration
+// arrives. A disabled application switch preserves authorized history. Email
+// links cannot mount the records panel before the visibility decision succeeds.
 async function loadInvoiceSettings() {
   try {
     const result = await paymentAPI.getConfig()
-    invoiceEnabled.value = result.data.invoice_enabled !== false
+    // Older responses omit the membership decision. They have no allowlist and
+    // continue to offer history even when the application switch is off.
+    invoiceVisible.value = result.data.invoice_visible !== false
+    invoiceEnabled.value = invoiceVisible.value && result.data.invoice_enabled !== false
+    if (invoiceVisible.value && router.currentRoute?.value.query.invoice)
+      currentView.value = 'invoices'
   } catch (error) {
     appStore.showError(
       extractI18nErrorMessage(error, t, 'payment.errors', t('invoicing.requestFailed')),

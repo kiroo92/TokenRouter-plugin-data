@@ -9,6 +9,16 @@ import type { PaymentOrder } from '@/api/payment.types'
 // bulk selection must leave additional sources available for a later request.
 export const MAX_INVOICE_ORDERS = 200
 
+// invoiceShortfall returns the remaining CNY principal before an application
+// can be quoted. Use each purchase's paid cents, excluding service charges and
+// credited balance, so independent pages can contribute to the same minimum.
+export function invoiceShortfall(orders: PaymentOrder[]): number {
+  // Match the server's ¥100 floor and per-order cent rounding.
+  const minimumCents = 10000
+  const paidCents = orders.reduce((sum, order) => sum + Math.round(order.pay_amount * 100), 0)
+  return Math.max(0, minimumCents - paidCents) / 100
+}
+
 // isInvoiceEligible reports whether a row can enter a buyer invoice selection.
 // An active claim excludes the purchase; omitted markers retain compatibility
 // with older order responses, and server quotes independently recheck availability.

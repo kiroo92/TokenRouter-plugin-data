@@ -709,17 +709,20 @@ func AdminParseIDParam(c *gin.Context, paramName string) (int64, bool) {
 	return id, true
 }
 
-// GetConfig writes current payment configuration for the administrator route
-// using ConfigService. Repository errors use shared HTTP responses; the same
-// service supplies the checkout configuration representation used by buyer
-// endpoints.
+// GetConfig returns payment settings including the administrator-only invoice
+// policy. The shared checkout representation omits membership, so the guarded
+// administrator route adds these fields explicitly for editing.
 func (h *AdminHandler) GetConfig(c *gin.Context) {
 	cfg, err := h.configService.GetPaymentConfig(c.Request.Context())
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, cfg)
+	response.Success(c, struct {
+		*payment.PaymentConfig
+		InvoiceAllowlistEnabled bool    `json:"invoice_allowlist_enabled"` // Restrict buyer invoice access.
+		InvoiceAllowedUserIDs   []int64 `json:"invoice_allowed_user_ids"`  // Authorized buyer account identifiers.
+	}{cfg, cfg.InvoiceAllowlistEnabled, cfg.InvoiceAllowedUserIDs})
 }
 
 // UpdateConfig binds the partial administrator settings request and delegates

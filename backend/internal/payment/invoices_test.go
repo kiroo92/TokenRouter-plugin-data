@@ -50,6 +50,7 @@ func TestInvoiceServiceFeeThresholds(t *testing.T) {
 		amount float64 // Selected source payments in CNY.
 		fee    float64 // Expected invoice service charge.
 	}{
+		{100, 38},
 		{152, 38},
 		{499.99, 38},
 		{500, 55},
@@ -64,6 +65,10 @@ func TestInvoiceServiceFeeThresholds(t *testing.T) {
 		fee, err := InvoiceServiceFee(tc.amount)
 		require.NoError(t, err)
 		require.Equal(t, tc.fee, fee)
+	}
+	for _, below := range []float64{0.01, 62, 99.99} {
+		_, err := InvoiceServiceFee(below)
+		require.Equal(t, "INVOICE_BELOW_MINIMUM", apperror.Reason(err))
 	}
 	for _, invalid := range []float64{0, -1, math.NaN(), math.Inf(1), math.Inf(-1), 1e12} {
 		_, err := InvoiceServiceFee(invalid)
@@ -93,6 +98,47 @@ func TestInvoiceSwitchRejectsNewRequests(t *testing.T) {
 	require.Equal(t, "INVOICE_DISABLED", apperror.Reason(err))
 	_, err = runtime.ValidateOrderInput(t.Context(), CreateOrderRequest{OrderType: OrderTypeServiceFee, Amount: 38, Invoice: &InvoiceInput{}}, &PaymentConfig{InvoiceEnabled: false})
 	require.Equal(t, "INVOICE_DISABLED", apperror.Reason(err))
+}
+
+// TestInvoiceMembershipAdmission exercises grant replacement, partial settings updates
+// and revocation. A denied buyer cannot obtain a quote or start checkout, even
+// with valid billing details and a service fee that previously qualified.
+func TestInvoiceMembershipAdmission(t *testing.T) {
+	enabled := true
+	values, err := PreparePaymentConfig(UpdatePaymentConfigRequest{
+		InvoiceAllowlistEnabled: &enabled,
+		InvoiceAllowedUserIDs:   []int64{7, 9, 7},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "[7,9]", values[SettingInvoiceAllowedUserIDs])
+	config := NewConfigService(nil, invoiceSettingsStore{values: values}, nil, nil, ConfigurationRuntime{})
+	cfg, err := config.GetPaymentConfig(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, cfg.CheckInvoiceApplication(7))
+	require.NoError(t, cfg.CheckInvoiceApplication(9))
+	runtime := &Runtime{Checkout: &Checkout{configService: config}, Invoices: NewInvoices(nil, nil)}
+	_, err = runtime.QuoteInvoice(t.Context(), 8, []int64{1})
+	require.Equal(t, "INVOICE_FORBIDDEN", apperror.Reason(err))
+	input := InvoiceInput{OrderIDs: []int64{1}, TaxNumber: "91310000123456789A", Title: "Example", Email: "buyer@example.com"}
+	_, err = runtime.CreateInvoiceRequest(t.Context(), 8, input, CreateOrderRequest{})
+	require.Equal(t, "INVOICE_FORBIDDEN", apperror.Reason(err))
+	_, err = runtime.ValidateOrderInput(t.Context(), CreateOrderRequest{UserID: 8, OrderType: OrderTypeServiceFee, Invoice: &input, Amount: 38}, cfg)
+	require.Equal(t, "INVOICE_FORBIDDEN", apperror.Reason(err))
+	disabled := false
+	update, err := PreparePaymentConfigWithCurrent(UpdatePaymentConfigRequest{InvoiceAllowlistEnabled: &disabled}, values)
+	require.NoError(t, err)
+	require.NotContains(t, update, SettingInvoiceAllowedUserIDs)
+	require.NoError(t, config.ConfigParsePaymentConfig(update).CheckInvoiceApplication(8))
+	clear, err := PreparePaymentConfigWithCurrent(UpdatePaymentConfigRequest{InvoiceAllowedUserIDs: []int64{}}, values)
+	require.NoError(t, err)
+	require.NotContains(t, clear, SettingInvoiceAllowlistEnabled)
+	require.Equal(t, "[]", clear[SettingInvoiceAllowedUserIDs])
+	for _, raw := range []string{clear[SettingInvoiceAllowedUserIDs], "", "[7,0]", `[7,"invalid"]`} {
+		values[SettingInvoiceAllowedUserIDs] = raw
+		require.Equal(t, "INVOICE_FORBIDDEN", apperror.Reason(config.ConfigParsePaymentConfig(values).InvoiceAccess(7)))
+	}
+	_, err = PreparePaymentConfig(UpdatePaymentConfigRequest{InvoiceAllowedUserIDs: []int64{7, -1}})
+	require.Equal(t, "INVALID_INVOICE_USER_ID", apperror.Reason(err))
 }
 
 // TestInvoiceSwitchPreservesPartialUpdates verifies default availability and explicit false persistence.

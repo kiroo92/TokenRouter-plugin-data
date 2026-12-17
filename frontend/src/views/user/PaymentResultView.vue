@@ -202,19 +202,9 @@
           </button>
           <button
             class="btn btn-primary flex-1"
-            @click="
-              router.push(
-                order && 'order_type' in order && order.order_type === 'service_fee'
-                  ? '/orders?invoice=1'
-                  : '/orders',
-              )
-            "
+            @click="router.push(showInvoiceHistory ? '/orders?invoice=1' : '/orders')"
           >
-            {{
-              order && 'order_type' in order && order.order_type === 'service_fee'
-                ? t('invoicing.records')
-                : t('payment.result.viewOrders')
-            }}
+            {{ showInvoiceHistory ? t('invoicing.records') : t('payment.result.viewOrders') }}
           </button>
         </div>
       </template>
@@ -228,7 +218,7 @@ import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
 import { vContentReveal } from '@/directives/contentReveal'
 
 import Icon from '@/components/icons/Icon.vue'
-import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
+import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
@@ -261,6 +251,9 @@ import { normalizePaymentMethodForDisplay, paymentMethodI18nKey } from './paymen
  * cadence while other pending statuses use a bounded number of attempts. Gateway return
  * text can be displayed when an eligible older return cannot be resolved, and stored
  * recovery is cleared when the resolved status leaves the pending set.
+ * Returning from a service payment does not establish access to invoice records.
+ * The authenticated buyer's current permissions determine the navigation target
+ * independently of payment success, including when access changed during checkout.
  */
 
 const i18n = useI18n()
@@ -282,6 +275,32 @@ type PaymentResultOrder = PaymentOrder | PublicPaymentOrder | PublicOrderVerifyR
 const order = ref<PaymentResultOrder | null>(null)
 const loading = ref(true)
 const currency = ref('CNY')
+
+// Only service payments need a visibility check. Watching the account ID instead
+// of every order refresh avoids repeated lookups during status polling.
+const invoiceBuyer = computed(() =>
+  order.value && 'order_type' in order.value && order.value.order_type === 'service_fee'
+    ? authStore.user?.id
+    : undefined,
+)
+const showInvoiceHistory = ref(false)
+watch(invoiceBuyer, async (buyer, _, onCleanup) => {
+  showInvoiceHistory.value = false
+  if (!buyer) return
+  // Account changes and navigation invalidate pending access reads. A previous
+  // account's response must not expose the shortcut in another buyer's session.
+  let current = true
+  onCleanup(() => {
+    current = false
+  })
+  try {
+    const { data } = await paymentAPI.getConfig()
+    if (current) showInvoiceHistory.value = data.invoice_visible === true
+  } catch {
+    // Permission lookup failures leave the ordinary order link available without
+    // changing the payment outcome or interrupting pending status polling.
+  }
+})
 
 /**
  * ReturnInfo retains display fields from an unresolved older gateway return.
@@ -357,8 +376,7 @@ const isPending = computed(() => {
 
 const statusTitle = computed(() => {
   if (isSuccess.value) {
-    if (order.value && 'order_type' in order.value && order.value.order_type === 'service_fee')
-      return t('invoicing.status.pending')
+    if (showInvoiceHistory.value) return t('invoicing.status.pending')
     return t('payment.result.success')
   }
   if (isPending.value) {

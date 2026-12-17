@@ -291,15 +291,15 @@ func (s *Checkout) GetBalanceRechargeRates(ctx context.Context, userID int64, gl
 }
 
 // ValidateOrderInput admits internal invoice service drafts and otherwise selects
-// balance or subscription rules. Disabled invoicing rejects internal service
-// drafts before persistence. Public input cannot supply the internal invoice
+// balance or subscription rules. Checkout rechecks the current invoice switch
+// and buyer membership before persistence. Public input cannot supply the internal invoice
 // payload. CreateOrder normalizes omitted types to balance;
 // balance purchases require finite positive principal below PaymentAmountCeiling and within configured limits,
 // while subscriptions delegate sale-plan lookup using nonnil configuration.
 func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig) (*SubscriptionPlan, error) {
 	if req.OrderType == OrderTypeServiceFee && req.Invoice != nil {
-		if !cfg.InvoiceEnabled {
-			return nil, infraerrors.Forbidden("INVOICE_DISABLED", "new invoice applications are disabled")
+		if err := cfg.CheckInvoiceApplication(req.UserID); err != nil {
+			return nil, err
 		}
 		if !IsValidProviderAmount(req.Amount) {
 			return nil, infraerrors.BadRequest("INVOICE_AMOUNT", "invoice service fee must be positive")

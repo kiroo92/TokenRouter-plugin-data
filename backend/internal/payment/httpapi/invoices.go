@@ -72,13 +72,33 @@ func (h *PaymentHandler) CreateInvoiceRequest(c *gin.Context) {
 	response.Success(c, value)
 }
 
-// ListMyInvoices returns only the authenticated applicant's invoice records.
-func (h *PaymentHandler) ListMyInvoices(c *gin.Context) {
+// invoiceReader resolves the authorized buyer before accessing invoice history.
+// Failed configuration reads deny the request. The global application switch
+// does not prevent an admitted buyer from retrieving past documents.
+func (h *PaymentHandler) invoiceReader(c *gin.Context) (int64, bool) {
 	subject, ok := UserRequireAuth(c)
+	if !ok {
+		return 0, false
+	}
+	cfg, err := h.configService.GetPaymentConfig(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return 0, false
+	}
+	if err := cfg.InvoiceAccess(subject.UserID); err != nil {
+		response.ErrorFrom(c, err)
+		return 0, false
+	}
+	return subject.UserID, true
+}
+
+// ListMyInvoices returns only the authorized applicant's invoice records.
+func (h *PaymentHandler) ListMyInvoices(c *gin.Context) {
+	userID, ok := h.invoiceReader(c)
 	if !ok {
 		return
 	}
-	listInvoices(c, h.paymentService.Invoices, subject.UserID)
+	listInvoices(c, h.paymentService.Invoices, userID)
 }
 
 // ListInvoices returns administrator-scoped application records with payment and email states.
@@ -99,13 +119,13 @@ func listInvoices(c *gin.Context, invoices *payment.Invoices, userID int64) {
 	response.Paginated(c, values, int64(total), page, size)
 }
 
-// DownloadMyInvoice streams an issued file belonging to the authenticated applicant.
+// DownloadMyInvoice streams an issued file belonging to the authorized applicant.
 func (h *PaymentHandler) DownloadMyInvoice(c *gin.Context) {
-	subject, ok := UserRequireAuth(c)
+	userID, ok := h.invoiceReader(c)
 	if !ok {
 		return
 	}
-	downloadInvoice(c, h.paymentService.Invoices, subject.UserID)
+	downloadInvoice(c, h.paymentService.Invoices, userID)
 }
 
 // DownloadInvoice streams an issued document within the guarded administrator scope.
