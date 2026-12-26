@@ -145,14 +145,14 @@ import Icon from '@/components/icons/Icon.vue'
 import ModalityIcon from '@/components/common/ModalityIcon.vue'
 import { MODEL_CAPABILITY_ICONS } from '@/components/common/modelCapabilityIcons'
 import type { IconName } from '@/components/icons/registry'
-import type { ModelModality } from '@/utils/modelCapabilities'
+import { MODEL_MODALITIES, type ModelModality } from '@/api/models.types'
 import {
   attributeCapabilities,
   attributeLimits,
-  attributeModalities,
   conditionalCapabilities,
   mediaLimitFields,
   mediaListFields,
+  responsesCapabilityFields,
   type ConditionalCapability,
   type CustomImageSizeCapabilities,
   type ModelAttributes,
@@ -321,7 +321,7 @@ function knownModalities(values: string[] | undefined): ModelModality[] {
    * recognized entries keep their supplied display order.
    */
   return (values ?? []).filter((value): value is ModelModality =>
-    (attributeModalities as readonly string[]).includes(value),
+    (MODEL_MODALITIES as readonly string[]).includes(value),
   )
 }
 
@@ -452,6 +452,7 @@ const detailRows = computed<DetailRow[]>(() => [
           conditionRows(field, props.attributes.conditions?.[field]),
         ),
       ]),
+  ...responsesRows(props.attributes.responses),
   ...mediaRows(props.attributes.media),
 ])
 
@@ -642,6 +643,26 @@ function formatCustomSizeSummary(spec: CustomImageSizeCapabilities): string {
   }
   if (spec.max_aspect_ratio) parts.push(`≤ ${spec.max_aspect_ratio}:1`)
   return parts.length ? parts.join(' · ') : t('admin.modelAttributes.custom')
+}
+
+/**
+ * responsesRows formats populated native OpenAI Responses capability booleans into detail
+ * rows while omitting unset fields.
+ */
+function responsesRows(responses: ModelAttributes['responses']): DetailRow[] {
+  if (!responses) return []
+  const rows: DetailRow[] = []
+  for (const field of responsesCapabilityFields) {
+    if (responses[field] !== undefined) {
+      rows.push({
+        key: `responses.${field}`,
+        label: t(`admin.modelAttributes.responsesFields.${field}`),
+        value: t(`admin.modelAttributes.${responses[field] ? 'supported' : 'unsupported'}`),
+        muted: !responses[field],
+      })
+    }
+  }
+  return rows
 }
 
 /**

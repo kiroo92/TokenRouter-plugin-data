@@ -13,9 +13,11 @@ import (
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/routing/modelmap"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/bedrock"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/vertex"
@@ -63,8 +65,7 @@ type AnthropicProviderTest struct {
 }
 
 // Execute selects the provider's Anthropic transport and emits probe events for
-// the selected model. An empty model uses the Claude test default, and API-key
-// records apply one provider mapping before request preparation.
+// the selected model. API-key records apply one provider mapping before request preparation.
 //
 // Bedrock and service-account records delegate to their dedicated request
 // paths. Ordinary OAuth reads the stored access token, while API keys use a
@@ -76,9 +77,6 @@ func (s *AnthropicProviderTest) Execute(c *TestRun, value *providercore.Record, 
 	ctx := c.Context
 
 	testModelID := modelID
-	if testModelID == "" {
-		testModelID = claude.DefaultTestModel
-	}
 
 	// Apply the API-key mapping before sampling and payload construction, so the
 	// test observes the configured upstream target under the same alias rules as
@@ -190,7 +188,7 @@ func (s *AnthropicProviderTest) Execute(c *TestRun, value *providercore.Record, 
 		return (TestStreamOutput{}).Error(c, errMsg)
 	}
 
-	return (TestStreamOutput{}).Anthropic(c, resp.Body)
+	return (TestStreamOutput{}).Preview(c, resp.Body, protocol.ProtocolAnthropicMessages)
 }
 
 // executeVertex sends a streaming Anthropic probe through Vertex using
@@ -204,7 +202,7 @@ func (s *AnthropicProviderTest) Execute(c *TestRun, value *providercore.Record, 
 // method closes its response and attempts provider error persistence for
 // forbidden replies before emitting the probe failure.
 func (s *AnthropicProviderTest) executeVertex(c *TestRun, ctx context.Context, value *providercore.Record, testModelID string, prompt string) error {
-	if mappedModel, matched := providercore.ResolveMappedModel(providercore.ResolveModelMapping(value, ModelDefaults()), testModelID); matched {
+	if mappedModel, matched := modelmap.ResolveTrimmedFallback(providercore.ResolveModelMapping(value, ModelDefaults()), testModelID); matched {
 		testModelID = mappedModel
 	} else {
 		// An unmapped Claude ID needs Vertex's service spelling for its resource URL.
@@ -281,7 +279,7 @@ func (s *AnthropicProviderTest) executeVertex(c *TestRun, ctx context.Context, v
 		return (TestStreamOutput{}).Error(c, errMsg)
 	}
 
-	return (TestStreamOutput{}).Anthropic(c, resp.Body)
+	return (TestStreamOutput{}).Preview(c, resp.Body, protocol.ProtocolAnthropicMessages)
 }
 
 // ExecuteBedrock sends a nonstreaming probe using the resolved Bedrock model
@@ -377,15 +375,19 @@ func (s *AnthropicProviderTest) ExecuteBedrock(c *TestRun, ctx context.Context, 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	// The available response prefix is parsed even if its read fails. Status
-	// errors use that prefix for diagnostics; successful replies proceed through
-	// JSON decoding.
-	body, _ := io.ReadAll(resp.Body)
+	// A partial body cannot establish Bedrock completion even on HTTP 200.
+	body, readErr := io.ReadAll(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
+	if readErr != nil {
+		return (TestStreamOutput{}).Error(c, "Incomplete Bedrock response")
+	}
+	if _, facts, ok := protocol.ParseEvent(protocol.ProtocolAnthropicMessages, "", body); ok && facts.Failed {
+		return (TestStreamOutput{}).Error(c, "Bedrock returned a protocol error")
+	}
 	// Convert the first nonstreaming content block into one test event. Additional
 	// blocks remain outside this preview, and an absent first text receives the
 	// empty-response label below.
@@ -400,10 +402,10 @@ func (s *AnthropicProviderTest) ExecuteBedrock(c *TestRun, ctx context.Context, 
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Failed to parse response: %s", err.Error()))
 	}
 
-	text := ""
-	if len(result.Content) > 0 {
-		text = result.Content[0].Text
+	if len(result.Content) == 0 {
+		return (TestStreamOutput{}).Error(c, "Bedrock returned no content")
 	}
+	text := result.Content[0].Text
 	// A successful invocation can have no first text block. Supply a visible
 	// placeholder while keeping the success event tied to the accepted HTTP
 	// response.
@@ -439,7 +441,7 @@ func (s *AnthropicProviderTest) resolveTLSProfile(value *providercore.Record) *t
 // Unmatched input is retained, and mapped targets are returned directly so
 // alias chains are not applied repeatedly during preparation.
 func mappedTestModel(value *providercore.Record, model string) string {
-	mapped, _ := providercore.ResolveMappedModel(providercore.ResolveModelMapping(value, ModelDefaults()), model)
+	mapped, _ := modelmap.ResolveTrimmedFallback(providercore.ResolveModelMapping(value, ModelDefaults()), model)
 	return mapped
 }
 
@@ -466,11 +468,10 @@ func (s *AnthropicProviderTest) applyModelAttributes(ctx context.Context, value 
 	// The selected service model supplies these sampling permissions. Remove
 	// explicitly disallowed fields while unknown flags retain the probe builder's
 	// defaults for that target.
-	if resolved.Attributes.Temperature != nil && !*resolved.Attributes.Temperature {
-		delete(payload, "temperature")
-	}
-	if resolved.Attributes.TopP != nil && !*resolved.Attributes.TopP {
-		delete(payload, "top_p")
+	for _, field := range []string{"temperature", "top_p"} {
+		if !resolved.AllowsSampling(field) {
+			delete(payload, field)
+		}
 	}
 	return nil
 }

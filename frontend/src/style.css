@@ -110,14 +110,12 @@
     --surface-badge: rgb(var(--surface-badge-rgb));
     --surface-inverse: rgb(var(--surface-inverse-rgb));
     --surface-selected: rgb(var(--surface-selected-rgb));
-    /*
-     * Semantic ink tokens separate primary content text from chrome/control labels,
-     * secondary helpers, and muted placeholders across light and dark themes.
-     */
+    /* @project-doc docs/architecture/frontend_ui_conventions.md#dark_colors */
+    /* Neutral ink keeps labels and helper text distinct from blue action states. */
     --ink-primary-rgb: 24 24 27;
-    --ink-ui-rgb: 45 79 104;
-    --ink-secondary-rgb: 66 97 119;
-    --ink-muted-rgb: 122 147 166;
+    --ink-ui-rgb: 63 63 70;
+    --ink-secondary-rgb: 91 91 100;
+    --ink-muted-rgb: 111 111 120;
     --ink-primary: rgb(var(--ink-primary-rgb));
     --ink-ui: rgb(var(--ink-ui-rgb));
     --ink-secondary: rgb(var(--ink-secondary-rgb));
@@ -664,10 +662,13 @@
     @apply border text-ink-ui shadow-none;
   }
 
-  :is(.btn-secondary, .control-surface, .input-trigger):hover:not(
+  /*
+   * Open triggers retain their hover fill. Editable fields instead return
+   * to their resting appearance as soon as the caret enters the field.
+   */
+  :is(.btn-secondary, .control-surface, .input-trigger):is(:hover, [aria-expanded='true']):not(
       :disabled,
       [aria-disabled='true'],
-      [aria-expanded='true'],
       [aria-selected='true']
     ),
   .input:read-write:hover:not(:focus),
@@ -752,6 +753,11 @@
     @apply inline-flex h-9 w-9 items-center justify-center rounded-control p-0;
   }
 
+  /* Circular filter triggers stand apart from adjacent square toolbar actions. */
+  .btn-filter {
+    @apply size-9 rounded-full p-0;
+  }
+
   /*
    * Icon buttons use thirty-six-pixel regular and thirty-two-pixel compact sizes,
    * allowing toolbars and dense controls to select the corresponding shared
@@ -785,26 +791,9 @@
     @apply disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:opacity-60;
   }
 
-  /*
-   * Focus and open panels keep a distinct border after the pointer leaves.
-   * Low specificity lets validation and active-filter colors take precedence.
-   * Composite editors retain the border while focus moves between children.
-   */
-  .input:where(:focus-visible),
-  .input-trigger:where([aria-expanded='true']),
-  .btn-secondary:where([aria-expanded='true']),
-  .control-surface:where([aria-expanded='true']),
-  .input-frame:focus-within {
-    @apply border-black/[0.22] dark:border-dark-400/80;
-  }
-
-  /*
-   * Error borders repeat each dark variant because dark selectors outrank this rule
-   * and would otherwise replace the red border, whether or not the field is focused.
-   */
+  /* Validation colors are independent of pointer and keyboard focus. */
   .input-error {
     @apply border-red-500 dark:border-red-500;
-    @apply focus-visible:border-red-500 dark:focus-visible:border-red-500;
   }
 
   .input-label {
@@ -931,6 +920,55 @@
     @apply hover:bg-surface-hover;
   }
 
+  /* @project-doc docs/architecture/frontend_ui_conventions.md#choice_selection */
+  .choice-chip {
+    @apply border border-black/8 bg-surface text-gray-600 transition-colors duration-fast;
+    @apply dark:border-dark-600 dark:text-dark-300;
+  }
+
+  /* Keep hover less specific than selection, including on checked labels. */
+  .choice-chip:where(:hover:not(:disabled, [aria-disabled='true'])) {
+    @apply bg-surface-hover text-ink dark:text-dark-100;
+  }
+
+  /* The attribute tooltip uses an inverse surface even in light mode. */
+  .tooltip-panel .choice-chip[aria-pressed='false'] {
+    @apply border-transparent text-white dark:text-dark-100;
+  }
+
+  .choice-chip[aria-pressed='true'],
+  .choice-chip[aria-selected='true'],
+  .choice-chip:has(> input:checked) {
+    @apply border-transparent bg-primary-100 text-primary-700;
+    @apply dark:border-transparent dark:bg-primary-500/8 dark:text-primary-500;
+  }
+
+  /* Keep the check's slot so toggling a chip cannot reflow the row. */
+  .choice-chip[aria-pressed='false'] > .choice-check {
+    @apply invisible;
+  }
+
+  /* Cards keep their own surface, data and icon colors. */
+  .choice-card-selected {
+    @apply border-primary-600 dark:border-primary-500;
+  }
+
+  .choice-sparkline {
+    @apply text-gray-400 transition-colors duration-fast dark:text-dark-500;
+  }
+
+  .choice-card-selected .choice-sparkline {
+    @apply text-primary-600 dark:text-primary-500;
+  }
+
+  .choice-indicator {
+    @apply border-gray-300 text-transparent dark:border-dark-500;
+  }
+
+  .choice-card-selected .choice-indicator {
+    @apply border-primary-700 bg-primary-700 text-white dark:border-primary-600 dark:bg-primary-600;
+  }
+
   .card-glass {
     @apply bg-surface/75 dark:bg-surface;
     @apply backdrop-blur-xl;
@@ -938,9 +976,36 @@
     @apply shadow-none;
   }
 
+  /*
+   * Card headers sit above an inset content divider that stops at the card's 24px
+   * horizontal inset instead of running edge to edge. Callers with tighter card
+   * padding override mx-* and py-* with utilities.
+   */
   .card-header {
-    @apply border-b border-black/8 dark:border-dark-600;
-    @apply px-6 py-4;
+    @apply mx-6 border-b border-black/6 py-6 dark:border-dark-700;
+  }
+
+  /*
+   * Scrolling panels outside BaseDialog reuse its edge dividers: the header or footer
+   * keeps a transparent border at rest, and binding data-clipped from useScrollEdges
+   * reveals it while the adjacent scroll region hides content beyond that edge.
+   */
+  .scroll-divider-b,
+  .scroll-divider-t {
+    transition: border-color var(--motion-fast) var(--motion-ease);
+  }
+
+  .scroll-divider-b {
+    @apply border-b border-transparent;
+  }
+
+  .scroll-divider-t {
+    @apply border-t border-transparent;
+  }
+
+  .scroll-divider-b[data-clipped],
+  .scroll-divider-t[data-clipped] {
+    @apply border-black/6 dark:border-dark-700;
   }
 
   /*
@@ -1009,13 +1074,13 @@
 
   .table th {
     /*
-     * Headers share DataTable density and primary surface fill so table headers and
-     * data rows stay on the same surface tier separated by a hairline border.
+     * Headers share DataTable density, primary surface fill, and separator border
+     * tone so table headers and data rows stay on one surface tier.
      */
     @apply px-4 py-2 text-left text-xs font-medium tracking-wider;
     @apply text-ink-secondary;
     @apply bg-surface;
-    @apply border-b border-black/8 dark:border-dark-600;
+    @apply border-b border-black/6 dark:border-dark-700;
   }
 
   .table td {
@@ -1063,6 +1128,16 @@
     @apply bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400;
   }
 
+  /* Group names and composite mappings share a 24px single-line height. */
+  .group-tag {
+    @apply inline-flex items-center rounded-compact py-0.5 text-xs leading-5;
+  }
+
+  /* Leave room for the tag within the standard 36px trigger. */
+  .input-trigger:has(.group-tag) {
+    @apply py-1;
+  }
+
   /* Dropdown surfaces provide a shared floating menu appearance. */
   /*
    * Dropdown callers supply stacking, offsets, and motion for their placement while
@@ -1099,11 +1174,12 @@
 
   /*
    * Regular and compact menu items share concentric rounded-compact inset geometry,
-   * neutral ink, and hover fill; vertical padding selects density inside the menu.
+   * neutral ink, and hover fill. Override button centering so a trailing checkmark
+   * can resize the label without moving its leading edge.
    */
   .dropdown-item,
   .dropdown-item-sm {
-    @apply flex w-full items-center gap-2 rounded-compact px-2.5 text-sm;
+    @apply flex w-full items-center gap-2 rounded-compact px-2.5 text-left text-sm;
     @apply text-ink-ui;
     @apply hover:bg-surface-hover;
     @apply cursor-pointer transition-colors;
@@ -1257,11 +1333,21 @@
     @apply flex flex-col;
   }
 
+  /*
+   * Header, body, and footer read as one surface separated by spacing. Their dividers
+   * stay transparent until BaseDialog marks hidden content above or below the scroll
+   * region.
+   */
   .modal-header {
-    @apply border-b border-black/8 px-4 py-3 dark:border-dark-600;
-    @apply sm:px-6 sm:py-4;
+    @apply border-b border-transparent px-4 pb-2 pt-4;
+    @apply sm:px-6 sm:pb-3 sm:pt-6;
     @apply flex items-center justify-between;
     @apply flex-shrink-0;
+    transition: border-color var(--motion-fast) var(--motion-ease);
+  }
+
+  .modal-content[data-overflow-top] > .modal-header {
+    @apply border-black/6 dark:border-dark-700;
   }
 
   .modal-title {
@@ -1269,16 +1355,26 @@
   }
 
   .modal-body {
-    @apply px-4 py-3;
-    @apply sm:px-6 sm:py-4;
+    @apply px-4 py-2;
+    @apply sm:px-6;
     @apply flex-1 overflow-y-auto;
   }
 
+  /* Without a footer, the body supplies the panel's bottom padding itself. */
+  .modal-body:not(.modal-body-flush):last-child {
+    @apply pb-4 sm:pb-6;
+  }
+
   .modal-footer {
-    @apply border-t border-black/8 px-4 py-3 dark:border-dark-600;
-    @apply sm:px-6 sm:py-4;
+    @apply border-t border-transparent px-4 pb-4 pt-3;
+    @apply sm:px-6 sm:pb-6 sm:pt-4;
     @apply flex items-center justify-end gap-3;
     @apply flex-shrink-0;
+    transition: border-color var(--motion-fast) var(--motion-ease);
+  }
+
+  .modal-content[data-overflow-bottom] > .modal-footer {
+    @apply border-black/6 dark:border-dark-700;
   }
 
   /*
@@ -1542,12 +1638,13 @@
 
   .sidebar-link-active {
     /*
-     * Active navigation combines a primary-tinted background with primary text;
-     * hovering keeps that selected emphasis so route state remains visible.
+     * Active navigation combines a primary-tinted background with primary text.
+     * Hover repeats the resting colors, overriding the link hover tint, so a selected
+     * item does not change under the pointer.
      */
     @apply bg-primary-100 dark:bg-primary-500/8;
     @apply text-primary-700 dark:text-primary-500;
-    @apply hover:bg-primary-200 dark:hover:bg-primary-500/8;
+    @apply hover:bg-primary-100 dark:hover:bg-primary-500/8;
   }
 
   .sidebar-section {
@@ -1648,25 +1745,6 @@
     @apply my-4 h-px bg-gray-200 dark:bg-white/8;
   }
 
-  /* Page tabs use a shared subtle track and high-contrast neutral active item. */
-  .tabs {
-    @apply flex gap-1 p-1;
-    @apply rounded-control bg-surface-subtle;
-  }
-
-  .tab {
-    @apply rounded-compact px-4 py-2 text-sm font-medium;
-    @apply text-ink-secondary;
-    @apply transition duration-fast;
-    @apply hover:text-ink-ui dark:hover:text-white;
-  }
-
-  .tab-active {
-    @apply bg-surface dark:bg-surface-strong;
-    @apply text-ink-ui dark:text-white;
-    @apply shadow-none ring-1 ring-black/10 dark:ring-dark-600;
-  }
-
   /* Segmented controls coordinate item styles with the moving selected background. */
   /*
    * The segmented directive positions the selected background, and callers supply
@@ -1730,7 +1808,7 @@
   /* Inline and block code use monospace text with separate surface and scrolling rules. */
   .code {
     @apply font-mono text-sm;
-    @apply bg-primary-100 dark:bg-surface-subtle;
+    @apply bg-primary-100 dark:bg-primary-600/10;
     @apply rounded-compact px-1.5 py-0.5;
     @apply text-primary-700 dark:text-primary-300;
   }
@@ -1809,8 +1887,7 @@
   }
 
   /*
-   * Legacy gray-500 helpers share the secondary slate-blue ink in light mode so
-   * existing helper copy matches semantic text-ink-secondary without drift.
+   * Legacy gray-500 helpers follow text-ink-secondary in light mode.
    * Wrapping html:not(.dark) in :where() keeps specificity at (0,1,0) so
    * hover:text-* and focus:text-* utilities continue to override it cleanly.
    */

@@ -36,6 +36,9 @@ const (
 // ResolvedPricing contains the selected units, amount availability, intervals,
 // and card metadata for one pricing resolution.
 type ResolvedPricing struct {
+	// Peak belongs to the same settings snapshot as the card. Callers apply
+	// it once to token charges, independently of catalog time pricing.
+	Peak PeakWindow `json:"-"`
 	// LookupModel carries the resolved price identity into catalog media reads.
 	// Nil retains the caller's model for resolutions constructed outside PriceResolver.
 	LookupModel *string `json:"-"`
@@ -139,6 +142,9 @@ func ApplyPricingModifiers(resolved *ResolvedPricing, config *ModelPricingEntry)
 	}
 	if config.TimePricing != nil && len(config.TimePricing.Periods) > 0 {
 		merged.TimePricing = config.Clone().TimePricing
+		// Replace any built-in catalog schedule on the shallow base copy so only
+		// one time-pricing layer applies during settlement and display.
+		pricing.TimePricing = nil
 	}
 	resolved.ConfigPricing = &merged
 	ApplyResolvedFastModeMultiplier(resolved, &merged)
@@ -241,14 +247,6 @@ func (r *ResolvedPricing) tokenPricingForInterval(interval *PricingInterval) *Mo
 	pricing := IntervalToModelPricingWithBase(interval, r.SupportsCacheBreakdown, r.ConfigPricing, r.BasePricing)
 	pricing.SupportsServiceTier = r.SupportsServiceTier
 	return pricing
-}
-
-// HasEffectivePricing reports usable configuration-source resolution with an
-// effective card. It excludes unpriced results and catalog-source modifier
-// cards, even when those cards are present. Nil resolution returns false for
-// this narrower configuration check.
-func (r *ResolvedPricing) HasEffectivePricing() bool {
-	return r != nil && !r.IsUnpriced() && r.Source == PricingSourceConfig && r.ConfigPricing != nil && r.ConfigPricing.HasEffectivePricing()
 }
 
 // HasConfiguredPricing reports whether resolution retained a configuration
@@ -442,6 +440,20 @@ func MultiplyModelPricing(pricing *ModelPricing, multiplier float64) *ModelPrici
 	scaled.CacheCreation30mPrice = MultiplyPricePointer(scaled.CacheCreation30mPrice, multiplier)
 	scaled.CacheCreation12hPrice = MultiplyPricePointer(scaled.CacheCreation12hPrice, multiplier)
 	scaled.ImageOutputPricePerToken *= multiplier
+	if len(pricing.ServiceTierPrices) > 0 {
+		rules := slices.Clone(pricing.ServiceTierPrices)
+		for i, rule := range rules {
+			if len(rule.Amounts) == 0 {
+				continue
+			}
+			amounts := make(map[string]float64, len(rule.Amounts))
+			for key, amount := range rule.Amounts {
+				amounts[key] = amount * multiplier
+			}
+			rules[i].Amounts = amounts
+		}
+		scaled.ServiceTierPrices = rules
+	}
 	return &scaled
 }
 
@@ -630,17 +642,6 @@ func IntervalToModelPricingWithBase(iv *PricingInterval, supportsCacheBreakdown 
 	return pricing
 }
 
-// GetRequestTierPrice returns the first matching label amount, or zero on a
-// miss. The value-only result combines missing and explicit free prices;
-// callers needing availability use GetRequestTierPriceValue.
-func GetRequestTierPrice(resolved *ResolvedPricing, tierLabel string) float64 {
-	price, ok := GetRequestTierPriceValue(resolved, tierLabel)
-	if !ok {
-		return 0
-	}
-	return price
-}
-
 // GetRequestTierPriceValue returns the first trimmed, case-insensitive label
 // price and its presence. Nil resolution, blank labels, and unmatched tiers
 // return false. Video labels share canonical resolution aliases, while image
@@ -705,18 +706,6 @@ func GetRequestTierPriceValue(resolved *ResolvedPricing, tierLabel string) (floa
 		}
 	}
 	return 0, false
-}
-
-// GetRequestTierPriceByContext returns the first unlabeled context amount, or
-// zero on a miss. The value-only result merges absence with explicit free
-// prices; callers needing that distinction use
-// GetRequestTierPriceByContextValue.
-func GetRequestTierPriceByContext(resolved *ResolvedPricing, totalContextTokens int) float64 {
-	price, ok := GetRequestTierPriceByContextValue(resolved, totalContextTokens)
-	if !ok {
-		return 0
-	}
-	return price
 }
 
 // GetRequestTierPriceByContextValue returns the first priced unlabeled range

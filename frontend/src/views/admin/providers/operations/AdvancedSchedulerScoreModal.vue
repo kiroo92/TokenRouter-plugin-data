@@ -106,12 +106,7 @@
                 type="button"
                 role="tab"
                 :aria-selected="activeGroupID === group.id"
-                :class="[
-                  'flex min-h-10 items-center gap-2 rounded-control border px-3 text-left text-sm transition-colors',
-                  activeGroupID === group.id
-                    ? 'border-black/30 bg-surface-subtle text-gray-900 dark:border-dark-400 dark:bg-surface-strong dark:text-white'
-                    : 'control-surface text-gray-700 dark:text-dark-300',
-                ]"
+                class="choice-chip flex min-h-10 items-center gap-2 rounded-control px-3 text-left text-sm"
                 @click="selectGroup(group.id)"
               >
                 <span class="max-w-48 truncate font-medium">{{ group.name }}</span>
@@ -168,8 +163,9 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import Select, { type SelectOption } from '@/components/common/Select.vue'
-import { Icon } from '@/components/icons'
+import Select from '@/components/common/Select.vue'
+import type { SelectOption } from '@/types/ui'
+import Icon from '@/components/icons/Icon.vue'
 import { adminAPI } from '@/api/admin'
 import { formatDateTime } from '@/utils/format'
 import type {
@@ -177,8 +173,8 @@ import type {
   AdvancedSchedulerScoreDiagnosticGroupSummary,
   AdvancedSchedulerScoreDiagnosticResponse,
   AdvancedSchedulerScorePreviewRequest,
-} from '@/api/admin/providers'
-import type { Provider } from '@/api/admin/providers.types'
+  Provider,
+} from '@/api/admin/providers.types'
 import ScoreAdvancedPanel from './advancedSchedulerScore/ScoreAdvancedPanel.vue'
 import ScoreComparisonMatrix from './advancedSchedulerScore/ScoreComparisonMatrix.vue'
 import ScoreExcludedList from './advancedSchedulerScore/ScoreExcludedList.vue'

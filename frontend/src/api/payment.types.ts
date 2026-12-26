@@ -99,6 +99,7 @@ export interface MethodFeeConfig {
 export interface MethodLimit {
   currency?: string // Payment currency code.
   display_name?: string // Human-readable display name.
+  billing_info_required?: boolean // Older servers always require billing details for Stripe.
   daily_limit: number // Daily payment ceiling.
   daily_used: number // Daily payment consumption.
   daily_remaining: number // Remaining daily allowance.
@@ -109,14 +110,6 @@ export interface MethodLimit {
   // available can be absent in limits responses, where method presence permits
   // selection. Only explicit false disables a method before its amount-bound checks.
   available?: boolean
-}
-
-// MethodLimitsResponse combines checkout method limits with their widest shared amount
-// bounds.
-export interface MethodLimitsResponse {
-  methods: Record<string, MethodLimit> // Available payment method limits.
-  global_min: number // widest min across all methods; 0 = no minimum
-  global_max: number // widest max across all methods; 0 = no maximum
 }
 
 // CheckoutInfoResponse supplies method limits, plan offerings, and public payment page
@@ -256,19 +249,6 @@ export interface SubscriptionPlan {
   sort_order: number // Display sorting position.
 }
 
-// PaymentChannel advertises a payment channel and the models or features it supports.
-export interface PaymentChannel {
-  id: number // Record numeric identifier.
-  group_id?: number // Routing group identifier.
-  name: string // Record display name.
-  platform: string // Payment channel platform.
-  rate_multiplier: number // Applied billing multiplier.
-  description: string // Human-readable record description.
-  models: string[] // Requestable model identifiers.
-  features: string[] // Channel feature descriptions.
-  enabled: boolean // Feature activation switch.
-}
-
 // ProviderInstance describes an administrator-configured payment integration and its
 // refund permissions.
 export interface ProviderInstance {
@@ -290,6 +270,8 @@ export interface ProviderInstance {
 export interface CreateOrderRequest {
   discount_code?: string // Applied subscription pricing code.
   discount_pay_percent?: number // Expected percentage from applied quote.
+  expected_pay_amount?: number // Buyer-confirmed total including fees, never used to set prices.
+  expected_currency?: string // Settlement currency of the expected total.
   amount: number // Monetary payment amount.
   payment_type: string // Selected payment method.
   order_type: string // Purchased resource kind.

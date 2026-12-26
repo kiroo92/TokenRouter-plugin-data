@@ -9,13 +9,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // native_dependencies.go adapts provider snapshots, resolves persistent model
@@ -155,7 +155,7 @@ func modelRejectionSources(ctx context.Context, providers []gatewayprovider.Exec
 	sources := make([]routing.ModelRejectionSource, len(providers))
 	for i := range providers {
 		value := &providers[i]
-		sources[i] = gatewayprovider.ModelRejectionProvider(ctx, gatewayprovider.ExecutionRecord(value))
+		sources[i] = catalogue.ModelRejectionProvider(ctx, gatewayprovider.ExecutionRecord(value))
 	}
 	return sources
 }
@@ -260,16 +260,6 @@ func (s *Compatible) OpenAIHTTPResponseStickyTTL() time.Duration {
 		return s.options.ResponseTTL
 	}
 	return time.Hour
-}
-
-// stickyStats returns the constructed selector's hash-migration counters for
-// sticky operations. A nil selector gets a fresh empty counter set, so
-// incidental fallback observations do not retain shared runtime state.
-func (s *Compatible) stickyStats() *schedulercore.StickyStats {
-	if s == nil {
-		return &schedulercore.StickyStats{}
-	}
-	return s.stickyMetrics
 }
 
 // resolveProviderUpstreamModel delegates final upstream identity resolution to

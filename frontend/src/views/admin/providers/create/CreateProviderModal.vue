@@ -3,7 +3,7 @@
     :show="show"
     :title="t('admin.providers.createProvider')"
     width="wide"
-    :body-scroll="false"
+    :body-scroll="step !== 1"
     @close="handleClose"
   >
     <!-- Only the current OAuth step carries the primary color. Completed
@@ -740,10 +740,7 @@
                 />
                 <p class="input-hint">{{ geminiProviderTypeHint }}</p>
               </div>
-              <div
-                v-if="!isCNPlatform || apiProtocol !== 'adaptive'"
-                data-provider-field="base-url"
-              >
+              <div v-if="!isCNPlatform" data-provider-field="base-url">
                 <label for="create-provider-base-url" class="input-label">{{
                   t('admin.providers.baseUrl')
                 }}</label>
@@ -760,15 +757,6 @@
                   v-if="form.platform === 'grok'"
                   class="mt-2"
                   @select="apiKeyBaseUrl = $event"
-                />
-                <CnBaseUrlPresets
-                  v-if="isCNPlatform"
-                  class="mt-2"
-                  :platform="cnPresetPlatform"
-                  :mode="providerMode"
-                  :protocol="apiProtocol"
-                  :current-url="apiKeyBaseUrl"
-                  @select="onCnPresetSelect"
                 />
               </div>
               <div class="grid gap-4 md:grid-cols-2">
@@ -1152,6 +1140,7 @@
 
           <UpstreamUsageConfigEditor
             v-if="resolvedUpstreamUsageAdapter"
+            v-model:ge-token-balance-query-key="geTokenBalanceQueryKey"
             :enabled="upstreamUsageEnabled"
             :adapter="resolvedUpstreamUsageAdapter"
             :base-url="upstreamUsageBaseUrl"
@@ -1186,6 +1175,17 @@
             "
           />
 
+          <SettingsSection v-if="form.platform === 'gemini'">
+            <SettingToggleRow
+              id="create-provider-gemini-mixed-tools"
+              v-model="geminiMixedToolsEnabled"
+              :label="t('admin.providers.gemini.mixedTools.title')"
+              :hint="t('admin.providers.gemini.mixedTools.hint')"
+              setting="gemini_mixed_tools_enabled"
+              testid="create-provider-gemini-mixed-tools-toggle"
+            />
+          </SettingsSection>
+
           <SettingsSection
             v-if="isApiKeyCredentials && endpointSlots.length > 0"
             :title="t('admin.providers.cnProviders.apiProtocol.endpoints')"
@@ -1203,9 +1203,7 @@
                 :data-testid="`provider-endpoint-${item.slot}`"
               />
               <CnBaseUrlPresets
-                v-if="
-                  isCNPlatform && apiProtocol === 'adaptive' && isCnNativeApiProtocol(item.slot)
-                "
+                v-if="isCNPlatform && isCnNativeApiProtocol(item.slot)"
                 class="mt-2"
                 :platform="cnPresetPlatform"
                 :mode="providerMode"
@@ -1352,6 +1350,7 @@
                   :hint="t('admin.providers.openai.responsesContinuationSupportedDesc')"
                   testid="create-openai-continuation-supported"
                 />
+                <ResponsesZstdFields v-model="responsesZstd" />
                 <SettingToggleRow
                   id="create-openai-images-url-to-b64-json"
                   v-model="openAIImagesURLToB64JSON"
@@ -1518,8 +1517,8 @@
       </SettingsTabs>
     </form>
 
-    <!-- Step two completes OAuth authorization. -->
-    <div v-else class="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain">
+    <!-- Step two completes OAuth authorization inside the scrolling dialog body. -->
+    <div v-else class="space-y-5">
       <OAuthAuthorizationFlow
         ref="oauthFlowRef"
         :add-method="form.platform === 'anthropic' ? addMethod : 'oauth'"
@@ -1721,7 +1720,7 @@
                 </th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-200 bg-surface dark:divide-dark-600">
+            <tbody class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
               <tr>
                 <td class="px-3 py-2 text-gray-900 dark:text-white">
                   {{ t('admin.providers.gemini.quotaPolicy.rows.gcp.channel') }}
@@ -1842,6 +1841,8 @@ import {
   resetProviderFormDraft,
   supportsClaudeCodeClientRestriction,
   supportsProviderSchedulingThresholdOverridePlatform,
+  supportsTLSFingerprintCapability,
+  type ProviderCreateCategory,
 } from '../form-model/providerFormDraft'
 import {
   applyAntigravityPolicyCredentials,
@@ -1852,7 +1853,9 @@ import {
   applyProviderSchedulingThresholdCredentials,
   applyQoderModelRestriction as writeQoderModelRestriction,
   applyTempUnschedCredentials,
+  applyUpstreamUsageCredentials,
   buildTempUnschedRules,
+  stripRetiredProtocolFields,
 } from '../form-model/providerFormCredentials'
 import CodexImageToolModeSelector from '@/components/provider/CodexImageToolModeSelector.vue'
 import OpenCodeFields from '@/components/provider/form/OpenCodeFields.vue'
@@ -1890,6 +1893,7 @@ import type {
   ProviderPlatform,
   ProviderType,
   CreateProviderRequest,
+  SyncUpstreamModelsResult,
 } from '@/api/admin/providers.types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
@@ -1912,6 +1916,7 @@ import SettingsSection from '@/components/common/settings/SettingsSection.vue'
 import SettingsSegmented from '@/components/common/settings/SettingsSegmented.vue'
 import SettingsSubpanel from '@/components/common/settings/SettingsSubpanel.vue'
 import SettingsTabs from '@/components/common/settings/SettingsTabs.vue'
+import ResponsesZstdFields from '@/components/provider/form/ResponsesZstdFields.vue'
 import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
 import AnthropicOAuthLimitFields from '@/components/provider/form/AnthropicOAuthLimitFields.vue'
 import AnthropicOAuthRequestFields from '@/components/provider/form/AnthropicOAuthRequestFields.vue'
@@ -1933,7 +1938,6 @@ import {
 import { vSegmented } from '@/directives/segmented'
 import { platformIconClass, platformLabel, platformTextClass } from '@/utils/platformColors'
 import { resolveUpstreamUsageConfig } from '@/utils/upstreamUsage'
-import type { SyncUpstreamModelsResult } from '@/api/admin/providers'
 import { applyInterceptWarmup } from '@/components/provider/credentialsBuilder'
 import {
   applyHeaderOverride,
@@ -1952,10 +1956,8 @@ import {
   isCnNativeApiProtocol,
   isCnProviderPlatform,
   providerModeChoices,
-  type CnApiProtocol,
   type CnBaseUrlPreset,
   type CnNativeApiProtocol,
-  type CnProviderMode,
   type CnProviderPlatform,
   type ProviderMode,
 } from '@/components/provider/form/providerEndpoints'
@@ -1995,11 +1997,12 @@ const {
   balanceAlert,
   upstreamUsageAdapter,
   upstreamUsageBaseUrl,
+  geTokenBalanceQueryKey,
   upstreamUsageWalletAccessToken,
   upstreamUsageWalletUserId,
   geminiProviderType,
+  geminiMixedToolsEnabled,
   geminiAIStudioTier: geminiTierAIStudio,
-  editApiProtocol: apiProtocol,
   editProviderMode: providerMode,
   editZhipuOrganization: zhipuOrganization,
   editZhipuProject: zhipuProject,
@@ -2069,6 +2072,7 @@ const {
   openaiFlattenNamespacesEnabled,
   openAICompactMode,
   openAINativeCompactionV2Mode,
+  responsesZstd,
   openAIResponsesContinuationSupported,
   openAIImagesGIFEnabled,
   openAIImagesURLToB64JSON,
@@ -2108,12 +2112,7 @@ interface OAuthFlowExposed {
   authCode: string // pasted authorization input
   oauthState: string // pasted callback state
   projectId: string // selected Google project
-  sessionKey: string // pasted session keys
   refreshToken: string // pasted refresh tokens
-  sessionToken: string // retained session input
-  codexSession: string // pasted session document
-  codexPAT: string // personal access token
-  ssoCookie: string // pasted Grok cookies
   inputMethod: AuthInputMethod // selected authorization method
   reset: () => void // clears child drafts
 }
@@ -2279,9 +2278,7 @@ const oauthFlowRef = ref<OAuthFlowExposed | null>(null)
 // resetForm restores their defaults when the parent hides the creation dialog.
 const step = ref(1)
 const submitting = ref(false)
-const providerCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_account'>(
-  'oauth-based',
-) // UI selection for provider category
+const providerCategory = ref<ProviderCreateCategory>('oauth-based') // UI selection for provider category
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
 
 // OpenCode model protocol tables belong to this dialog and are saved with its credential payload.
@@ -2310,10 +2307,9 @@ const cnAdaptiveProtocolOptions = computed<Array<{ value: CnNativeApiProtocol }>
 // adaptive mode edits every native slot prefilled from presets; root-derived platforms
 // edit optional overrides whose placeholders follow the entered or official root.
 const endpointSlots = computed(() => {
-  const slots =
-    isCNPlatform.value && apiProtocol.value === 'adaptive'
-      ? cnAdaptiveProtocolOptions.value.map(({ value }) => ({ slot: value, placeholder: '' }))
-      : derivedEndpointSlots(form.platform, apiKeyBaseUrl.value, providerMode.value)
+  const slots = isCNPlatform.value
+    ? cnAdaptiveProtocolOptions.value.map(({ value }) => ({ slot: value, placeholder: '' }))
+    : derivedEndpointSlots(form.platform, apiKeyBaseUrl.value, providerMode.value)
   return slots.map((item) => ({
     ...item,
     label: protocolName(ENDPOINT_SLOT_PROTOCOLS[item.slot]),
@@ -2332,68 +2328,32 @@ function selectCNPlatform(platform: CnProviderPlatform) {
   form.platform = platform
   form.type = 'apikey'
   providerCategory.value = 'apikey'
-  apiProtocol.value = 'adaptive'
   if (platform !== 'zhipu') {
     zhipuOrganization.value = ''
     zhipuProject.value = ''
   }
-  apiKeyBaseUrl.value = defaultCNBaseUrl(platform, providerMode.value, apiProtocol.value)
+  apiKeyBaseUrl.value = defaultCNBaseUrl(platform, providerMode.value, 'adaptive')
   resetAdaptiveBaseUrls(platform, providerMode.value)
 }
 
 // Mode changes replace only untouched preset endpoints; administrator-edited
-// native URLs survive. Protocol selection then chooses the corresponding URL
-// without changing the resolved credential category.
+// native URLs survive.
 watch(providerMode, (mode, previousMode) => {
   if (!isCNPlatform.value) return
-  if (apiProtocol.value === 'adaptive') {
-    // Compare against the previous mode's defaults before replacing endpoints;
-    // custom URLs must survive billing-mode changes while untouched presets follow the new mode.
-    const previousDefaults = defaultCNAdaptiveBaseUrls(cnPresetPlatform.value, previousMode)
-    const nextDefaults = defaultCNAdaptiveBaseUrls(cnPresetPlatform.value, mode)
-    for (const item of cnAdaptiveProtocolOptions.value) {
-      if (
-        !adaptiveBaseUrls.value[item.value] ||
-        adaptiveBaseUrls.value[item.value] === previousDefaults[item.value]
-      ) {
-        adaptiveBaseUrls.value[item.value] = nextDefaults[item.value]
-      }
+  // Compare against the previous mode's defaults before replacing endpoints;
+  // custom URLs must survive billing-mode changes while untouched presets follow the new mode.
+  const previousDefaults = defaultCNAdaptiveBaseUrls(cnPresetPlatform.value, previousMode)
+  const nextDefaults = defaultCNAdaptiveBaseUrls(cnPresetPlatform.value, mode)
+  for (const item of cnAdaptiveProtocolOptions.value) {
+    if (
+      !adaptiveBaseUrls.value[item.value] ||
+      adaptiveBaseUrls.value[item.value] === previousDefaults[item.value]
+    ) {
+      adaptiveBaseUrls.value[item.value] = nextDefaults[item.value]
     }
-    apiKeyBaseUrl.value = adaptiveBaseUrls.value.chat_completions
-    return
   }
-  apiKeyBaseUrl.value = defaultCNBaseUrl(form.platform, mode, apiProtocol.value)
-})
-watch(apiProtocol, (protocol) => {
-  if (!isCNPlatform.value) return
-  if (protocol === 'adaptive') {
-    // Fill only absent adaptive endpoints when returning from one protocol;
-    // populated URLs remain administrator choices and must not be overwritten with presets.
-    const defaults = defaultCNAdaptiveBaseUrls(cnPresetPlatform.value, providerMode.value)
-    for (const item of cnAdaptiveProtocolOptions.value) {
-      if (!adaptiveBaseUrls.value[item.value])
-        adaptiveBaseUrls.value[item.value] = defaults[item.value]
-    }
-    apiKeyBaseUrl.value = adaptiveBaseUrls.value.chat_completions
-    return
-  }
-  apiKeyBaseUrl.value = defaultCNBaseUrl(form.platform, providerMode.value, protocol)
-})
-
-// onCnPresetSelect selects the preset billing mode and adaptive editing.
-// Native protocol presets replace their endpoint slot before the Chat preview updates.
-// Queued mode and protocol watchers fill remaining defaults while retaining
-// custom entries according to their previous-default and blank-value checks.
-function onCnPresetSelect(preset: {
-  mode: CnProviderMode // preset billing mode
-  protocol: CnApiProtocol // target endpoint slot
-  url: string // preset endpoint URL
-}) {
-  providerMode.value = preset.mode
-  apiProtocol.value = 'adaptive'
-  if (preset.protocol !== 'adaptive') adaptiveBaseUrls.value[preset.protocol] = preset.url
   apiKeyBaseUrl.value = adaptiveBaseUrls.value.chat_completions
-}
+})
 
 // onCnAdaptiveSlotPresetSelect applies a regional or official endpoint preset inside the
 // adaptive request tab without overwriting the chosen billing mode. Untouched sibling
@@ -2412,10 +2372,9 @@ function onCnAdaptiveSlotPresetSelect(preset: CnBaseUrlPreset) {
 // Platforms with provider modes also send the drafted mode.
 const syncPreviewCredentials = computed(() => {
   if (!apiKeyValue.value) return undefined
-  const baseUrl =
-    isCNPlatform.value && apiProtocol.value === 'adaptive'
-      ? adaptiveBaseUrls.value.chat_completions.trim() || apiKeyBaseUrl.value.trim()
-      : apiKeyBaseUrl.value.trim()
+  const baseUrl = isCNPlatform.value
+    ? adaptiveBaseUrls.value.chat_completions.trim() || apiKeyBaseUrl.value.trim()
+    : apiKeyBaseUrl.value.trim()
   return {
     platform: form.platform,
     type: form.type,
@@ -2839,10 +2798,10 @@ const showHeaderOverride = computed(
 )
 // TLS fingerprint controls appear only for supported client-emulation flows; null hides the section for other provider categories.
 const tlsFingerprintTestIdPrefix = computed<string | null>(() => {
+  if (!supportsTLSFingerprintCapability(form.platform, form.type)) return null
   if (form.platform === 'qoder') return 'create-qoder-tls-fingerprint'
-  if (isOpenAIOAuthCategory.value) return 'create-openai-tls-fingerprint'
-  if (isAnthropicOAuthCategory.value) return ''
-  return null
+  if (form.platform === 'openai') return 'create-openai-tls-fingerprint'
+  return ''
 })
 // platformApiKeyPreset resolves the selected platform's API-key defaults for the current
 // provider mode; the placeholders below apply the Gemini relay source on top of it.
@@ -3177,6 +3136,7 @@ async function createProtocolProvider(payload: CreateProviderRequest) {
     }
   } else if (payload.platform === 'gemini') {
     applyPersistedModelRestriction(payload.credentials)
+    payload.extra = { ...payload.extra, gemini_mixed_tools_enabled: geminiMixedToolsEnabled.value }
   }
   await loadProtocolCatalog()
   const options = nativeProtocolOptions(
@@ -3217,9 +3177,10 @@ async function createProtocolProvider(payload: CreateProviderRequest) {
   if (payload.platform === 'openai' && payload.type === 'apikey') {
     Object.assign(payload.credentials, imageModes.value)
   }
-  delete payload.credentials.api_protocol
-  delete payload.credentials.openai_workload_capabilities
-  if (payload.extra) delete payload.extra.openai_text_route_mode
+  stripRetiredProtocolFields(
+    payload.credentials,
+    payload.extra as Record<string, unknown> | undefined,
+  )
   return adminAPI.providers.create(payload)
 }
 
@@ -3344,6 +3305,7 @@ const buildOpenAIExtra = (base?: Record<string, unknown>) =>
       openAINativeCompactionV2Mode: openAINativeCompactionV2Mode.value,
       openAIImagesGIFEnabled: openAIImagesGIFEnabled.value,
       openAIImagesURLToB64JSON: openAIImagesURLToB64JSON.value,
+      responsesZstd: responsesZstd.value,
       openAIResponsesContinuationSupported: openAIResponsesContinuationSupported.value,
     },
     base,
@@ -3621,15 +3583,14 @@ const handleSubmit = async () => {
   }
   if (modeChoices.value.length > 0) credentials.provider_mode = providerMode.value
 
-  // New API wallet queries use a user access token; keep that secret in
-  // Credentials alongside the wallet user ID rather than exposing it through Extra.
-  if (upstreamUsageAdapter.value === 'new_api') {
-    if (upstreamUsageWalletAccessToken.value.trim()) {
-      credentials.new_api_user_access_token = upstreamUsageWalletAccessToken.value.trim()
-    }
-    if (upstreamUsageWalletUserId.value.trim()) {
-      credentials.new_api_user_id = upstreamUsageWalletUserId.value.trim()
-    }
+  const walletError = applyUpstreamUsageCredentials(
+    draft,
+    resolvedUpstreamUsageAdapter.value,
+    credentials,
+  )
+  if (walletError) {
+    failAt(t(walletError), 'getoken-balance-query-key')
+    return
   }
   if (form.platform === 'gemini') {
     credentials.provider_type = geminiProviderType.value
@@ -3645,29 +3606,18 @@ const handleSubmit = async () => {
     Object.assign(credentials, openCodeCredentials(openCodeProtocols.value))
   }
 
-  // CN credentials carry the protocol selector and per-protocol endpoint settings. The
-  // shared creation boundary subsequently replaces the legacy protocol selector
-  // with the supported native protocol set before the provider API receives it.
+  // CN credentials carry per-protocol endpoint settings paired with the shared
+  // Chat base URL.
   if (isCnProviderPlatform(form.platform)) {
-    credentials.api_protocol = apiProtocol.value
-    if (apiProtocol.value === 'adaptive') {
-      const defaults = defaultCNAdaptiveBaseUrls(form.platform, providerMode.value)
-      const protocolBaseUrls: Record<string, string> = {}
-      for (const item of cnAdaptiveProtocolOptions.value) {
-        protocolBaseUrls[item.value] = (
-          adaptiveBaseUrls.value[item.value] || defaults[item.value]
-        ).trim()
-      }
-      credentials.api_base_urls = protocolBaseUrls
-      credentials.base_url = protocolBaseUrls.chat_completions
+    const defaults = defaultCNAdaptiveBaseUrls(form.platform, providerMode.value)
+    const protocolBaseUrls: Record<string, string> = {}
+    for (const item of cnAdaptiveProtocolOptions.value) {
+      protocolBaseUrls[item.value] = (
+        adaptiveBaseUrls.value[item.value] || defaults[item.value]
+      ).trim()
     }
-    const resolvedCNBase = (
-      apiKeyBaseUrl.value.trim() ||
-      defaultCNBaseUrl(form.platform, providerMode.value, apiProtocol.value)
-    ).trim()
-    if (apiProtocol.value !== 'adaptive' && resolvedCNBase) {
-      credentials.base_url = resolvedCNBase
-    }
+    credentials.api_base_urls = protocolBaseUrls
+    credentials.base_url = protocolBaseUrls.chat_completions
     if (form.platform === 'zhipu' && providerMode.value === 'coding') {
       const organization = zhipuOrganization.value.trim()
       const project = zhipuProject.value.trim()

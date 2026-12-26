@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
@@ -32,10 +34,6 @@ import (
 // continuation and input edits succeed. Completion precedes affinity writes,
 // and lease cleanup marks unfinished relay work broken while retaining
 // independently marked transport failures.
-
-// wsTurnStateHeader names the canonical response header carrying the opaque
-// continuation state read by HTTP bridge turns for subsequent session affinity.
-const wsTurnStateHeader = "X-Codex-Turn-State"
 
 // payloadString returns the trimmed gjson string form at key for ingress
 // decisions. Missing values produce empty; this helper does not validate the
@@ -77,7 +75,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 	if err != nil {
 		return err
 	}
-	state.SessionHash = p.GenerateHash(firstPayload.RawForHash)
+	state.SessionHash = p.GenerateHash(firstPayload.ClientRaw)
 	// Load cached turn metadata only when no current value was supplied, letting
 	// an existing handshake value remain the session's selected continuation
 	// header.
@@ -246,7 +244,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 				// unsafe result for entry to reject.
 				if turn > 1 && p.IsFailover(bridgeErr) {
 					retryPayload, retrySafe, retryPayloadErr := codec.RetryPayload(
-						currentBridgePayload.ProviderIdentitySourceRaw,
+						currentBridgePayload.ClientRaw,
 						turnProviderFailoverInput,
 						turnProviderFailoverInputExists,
 						currentBridgePayload.OriginalModel,
@@ -255,7 +253,11 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 						return fmt.Errorf("build websocket current-turn failover payload: %w", retryPayloadErr)
 					}
 					if !retrySafe {
-						retryPayload = nil
+						return NewCurrentTurnFailoverError(bridgeErr, nil)
+					}
+					retryPayload, retryPayloadErr = restoreReplayUpdate(retryPayload, currentBridgePayload.RequestedReasoningEffort)
+					if retryPayloadErr != nil {
+						return fmt.Errorf("restore client reasoning update: %w", retryPayloadErr)
 					}
 					return NewCurrentTurnFailoverError(bridgeErr, retryPayload)
 				}
@@ -286,7 +288,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 			// callback, then write session, response-provider, and owner records
 			// independently; local generate=false warmups omit upstream provider
 			// affinity because no server-stored response exists.
-			if bridgeTurnState := strings.TrimSpace(responseHeaderValue(result.ResponseHeaders, wsTurnStateHeader)); bridgeTurnState != "" {
+			if bridgeTurnState := strings.TrimSpace(responseHeaderValue(result.ResponseHeaders, wire.CodexTurnStateHeader)); bridgeTurnState != "" {
 				state.TurnState = bridgeTurnState
 				if stateStore != nil && state.SessionHash != "" {
 					stateStore.BindSessionTurnState(groupID, state.SessionHash, bridgeTurnState, o.SessionStickyTTL)
@@ -862,7 +864,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 						))
 					}
 					resetSessionLease(true)
-					return p.CloseError(
+					return NewClientCloseError(
 						1008,
 						"upstream continuation connection is unavailable; please restart the conversation",
 						pingErr,
@@ -930,6 +932,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 					RequestBody:        append([]byte(nil), currentPayload...),
 					OriginalModel:      currentOriginalModel,
 					PreviousResponseID: currentPreviousResponseID,
+					Result:             result,
 					Err:                finalErr,
 					PayloadSource:      "ctx_pool",
 				})
@@ -1093,14 +1096,37 @@ func detachedIngressBindContext(ctx context.Context) context.Context {
 	return context.WithoutCancel(ctx)
 }
 
+// canonicalHeaderKey formats an ASCII HTTP header name into canonical MIME
+// header casing without importing net/http into the core package.
+func canonicalHeaderKey(name string) string {
+	buf := make([]byte, len(name))
+	upper := true
+	for i := range len(name) {
+		c := name[i]
+		if upper && c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		} else if !upper && c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[i] = c
+		upper = c == '-'
+	}
+	return string(buf)
+}
+
 // responseHeaderValue returns the first header value matching name
 // case-insensitively without importing net/http into the core package.
-// It prefers an exact key lookup for canonical HTTP headers before scanning
+// It prefers canonical HTTP header casing and exact key lookup before scanning
 // remaining keys, and returns empty when headers is nil or no non-empty value
 // slice matches.
 func responseHeaderValue(headers map[string][]string, name string) string {
 	if len(headers) == 0 {
 		return ""
+	}
+	if canonical := canonicalHeaderKey(name); canonical != "" {
+		if values := headers[canonical]; len(values) > 0 {
+			return values[0]
+		}
 	}
 	if values := headers[name]; len(values) > 0 {
 		return values[0]
@@ -1135,7 +1161,7 @@ func (s *IngressSession) parseContinuation(body []byte, turn int, parent string,
 		if bridge && previous != parent {
 			requested, _ := s.Hooks.Chain.Lookup(previous)
 			if last.Effective != requested.Effective {
-				return ClientPayload{}, s.Port.CloseError(1008, "reasoning history unavailable for this response, replay the full input", nil)
+				return ClientPayload{}, NewClientCloseError(1008, "reasoning history unavailable for this response, replay the full input", nil)
 			}
 		}
 		return s.Port.Parse(body, true, turn)
@@ -1156,11 +1182,11 @@ func (s *IngressSession) parseContinuation(body []byte, turn int, parent string,
 	// Validate the original shape before adding an inferred field. Otherwise
 	// a byte patch could hide an ambiguous key from the normal parser.
 	if err := wirejson.ValidateRequestObject(body); err != nil {
-		return ClientPayload{}, s.Port.CloseError(1008, "invalid websocket request payload", err)
+		return ClientPayload{}, NewClientCloseError(1008, "invalid websocket request payload", err)
 	}
 	anchored, err := s.Codec.SetPrevious(body, parent)
 	if err != nil {
-		return ClientPayload{}, s.Port.CloseError(1008, "cannot restore tool continuation", err)
+		return ClientPayload{}, NewClientCloseError(1008, "cannot restore tool continuation", err)
 	}
 	return s.Port.Parse(anchored, true, turn)
 }
@@ -1179,4 +1205,19 @@ func continuationSignals(codec ReplayCodec, body []byte) wire.ToolContinuationSi
 		}
 	}
 	return signals
+}
+
+// restoreReplayUpdate restores only the active effort in expanded history.
+// The root comes from ClientRaw, but merged input contains the old provider's
+// admitted configuration updates. The replacement applies policy to client
+// values, including an update inherited from an earlier turn.
+func restoreReplayUpdate(payload []byte, requested *string) ([]byte, error) {
+	if requested == nil || protocol.NormalizeReasoningEffort(*requested) == "" {
+		return payload, nil
+	}
+	selected := wire.SelectedReasoning(payload, false)
+	if selected.UpdatePath == "" || selected.Persistent() || selected.Effort == *requested {
+		return payload, nil
+	}
+	return sjson.SetBytes(payload, selected.Path, *requested)
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	sitedto "github.com/TokenFlux/TokenRouter/internal/site/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // update_request.go defines the submitted JSON fields for combined
@@ -64,7 +64,7 @@ type UpdateSettingsRequest struct {
 	// LoginAgreementDocuments is converted to selected source records before
 	// validation. An empty converted list retains prior documents, including a
 	// supplied [] or records with no selected title/body.
-	LoginAgreementDocuments []sitedto.LoginAgreementDocument `json:"login_agreement_documents"` // editable login agreement document records
+	LoginAgreementDocuments []content.LoginAgreementDocument `json:"login_agreement_documents"` // editable login agreement document records
 
 	SMTPHost     string `json:"smtp_host"`       // outgoing mail server hostname
 	SMTPPort     int    `json:"smtp_port"`       // SMTP connection port number
@@ -179,11 +179,12 @@ type UpdateSettingsRequest struct {
 	GoogleOAuthRedirectURL         string `json:"google_oauth_redirect_url"`          // Google registered backend callback URL
 	GoogleOAuthFrontendRedirectURL string `json:"google_oauth_frontend_redirect_url"` // Google frontend authorization completion destination
 
-	LocalizedSettings locale.TextUpdates     `json:"localized_settings"` // localized operational text editor updates
-	SiteTexts         sitedto.LocalizedTexts `json:"site_texts"`         // localized site text editor updates
-	DefaultLocale     string                 `json:"default_locale"`     // default user-facing language code
-	SiteName          string                 `json:"site_name"`          // source site display name
-	SiteLogo          string                 `json:"site_logo"`          // site logo reference text
+	LocalizedSettings locale.TextUpdates `json:"localized_settings"` // localized operational text editor updates
+	SiteTexts         locale.TextUpdates `json:"site_texts"`         // localized site text editor updates
+	DefaultLocale     string             `json:"default_locale"`     // default user-facing language code
+	SiteName          string             `json:"site_name"`          // source site display name
+	SiteLogo          string             `json:"site_logo"`          // site logo reference text
+	SiteFavicon       string             `json:"site_favicon"`       // PNG submitted with the source logo when generated
 	// SiteShareImage carries a cover data URL. Omission preserves the stored
 	// image; an explicitly empty value removes it through the site participant.
 	SiteShareImage      string `json:"site_share_image"`       // Saved cover image data URL.
@@ -212,9 +213,9 @@ type UpdateSettingsRequest struct {
 	UsageRankingShowTotalTokens *bool                      `json:"usage_ranking_show_total_tokens"` // ranking token metric visibility
 	UsageRankingShowRequests    *bool                      `json:"usage_ranking_show_requests"`     // ranking request metric visibility
 	UsageRankingShowActualCost  *bool                      `json:"usage_ranking_show_actual_cost"`  // ranking cost metric visibility
-	CustomMenuItems             *[]sitedto.CustomMenuItem  `json:"custom_menu_items"`               // custom administrator menu entries
-	CustomEndpoints             *[]sitedto.CustomEndpoint  `json:"custom_endpoints"`                // custom endpoint description entries
-	FooterLinks                 *[]sitedto.FooterLinkGroup `json:"footer_links"`                    // footer groups and link entries
+	CustomMenuItems             *[]content.CustomMenuItem  `json:"custom_menu_items"`               // custom administrator menu entries
+	CustomEndpoints             *[]content.CustomEndpoint  `json:"custom_endpoints"`                // custom endpoint description entries
+	FooterLinks                 *[]content.FooterLinkGroup `json:"footer_links"`                    // footer groups and link entries
 	FooterText                  *string                    `json:"footer_text"`                     // source footer display text
 	HomeFeaturedModels          *[]string                  `json:"home_featured_models"`            // ordered featured model identifier list
 	// CreativeModelSettings uses nil to retain prior selections, while an empty
@@ -245,6 +246,8 @@ type UpdateSettingsRequest struct {
 	USDExchangeRate                      *float64                                 `json:"usd_exchange_rate"`                       // RMB amount per USD conversion
 	MarketplaceAvailabilityWindowDays    *float64                                 `json:"marketplace_availability_window_days"`    // fractional days
 	MarketplaceAvailabilityBucketMinutes *int                                     `json:"marketplace_availability_bucket_minutes"` // minutes
+	MarketplaceMetricsMinSamples         *int                                     `json:"marketplace_metrics_min_samples"`         // minimum eligible samples
+	MarketplaceMetricsMinInputTokens     *int                                     `json:"marketplace_metrics_min_input_tokens"`    // minimum cache denominator
 	// The AuthSourceDefault fields for Email, LinuxDo, OIDC, WeChat, GitHub,
 	// Google, and DingTalk share the same merge rule across their Balance,
 	// Concurrency, Subscriptions, GrantOnSignup, and GrantOnFirstBind values.
@@ -286,12 +289,6 @@ type UpdateSettingsRequest struct {
 	AuthSourceDefaultDingTalkGrantOnSignup    *bool                                     `json:"auth_source_default_dingtalk_grant_on_signup"`     // DingTalk signup grant application switch
 	AuthSourceDefaultDingTalkGrantOnFirstBind *bool                                     `json:"auth_source_default_dingtalk_grant_on_first_bind"` // DingTalk first-identity-bind grant application switch
 	ForceEmailOnThirdPartySignup              *bool                                     `json:"force_email_on_third_party_signup"`                // third-party signup email completion switch
-
-	EnableModelFallback      bool   `json:"enable_model_fallback"`      // global fallback model selection switch
-	FallbackModelAnthropic   string `json:"fallback_model_anthropic"`   // Anthropic fallback model identifier
-	FallbackModelOpenAI      string `json:"fallback_model_openai"`      // OpenAI fallback model identifier
-	FallbackModelGemini      string `json:"fallback_model_gemini"`      // Gemini fallback model identifier
-	FallbackModelAntigravity string `json:"fallback_model_antigravity"` // Antigravity fallback model identifier
 
 	// GrokDefaultTextModel and GrokDefaultBaseURLMode keep prior values when nil.
 	// A supplied string is trimmed before gateway preparation validates its model
@@ -357,52 +354,48 @@ type UpdateSettingsRequest struct {
 	// flag used for the wider Ops JSON merge.
 	OpenAIQuotaAutoPauseSettings *provider.QuotaAutoPauseSettings `json:"openai_provider_quota_auto_pause"` // global OpenAI quota pause thresholds
 
-	BalanceLowNotifyEnabled         *bool                           `json:"balance_low_notify_enabled"`          // low-balance mail notification switch
-	BalanceLowNotifyThreshold       *float64                        `json:"balance_low_notify_threshold"`        // low-balance mail trigger amount
-	BalanceLowNotifyRechargeURL     *string                         `json:"balance_low_notify_recharge_url"`     // source low-balance recharge destination
-	SubscriptionExpiryNotifyEnabled *bool                           `json:"subscription_expiry_notify_enabled"`  // subscription expiry mail notification switch
-	ChatCostGuardEnabled            *bool                           `json:"chat_cost_guard_enabled"`             // enables chat cost precheck and holds
-	ChatCostGuardMaxRequestCost     *float64                        `json:"chat_cost_guard_max_request_cost"`    // global single-request cap, 0 disables
-	ChatCostGuardOverdraftTolerance *float64                        `json:"chat_cost_guard_overdraft_tolerance"` // allowed overdraft buffer for positive accounts
-	ChatCostGuardEstimateMultiplier *float64                        `json:"chat_cost_guard_estimate_multiplier"` // safety multiplier applied to base estimate
-	ProviderQuotaNotifyEnabled      *bool                           `json:"provider_quota_notify_enabled"`       // provider quota mail notification switch
-	ProviderQuotaNotifyEmails       *[]identitydto.NotifyEmailEntry `json:"provider_quota_notify_emails"`        // provider quota mail recipient records
+	BalanceLowNotifyEnabled         *bool                           `json:"balance_low_notify_enabled"`         // low-balance mail notification switch
+	BalanceLowNotifyThreshold       *float64                        `json:"balance_low_notify_threshold"`       // low-balance mail trigger amount
+	BalanceLowNotifyRechargeURL     *string                         `json:"balance_low_notify_recharge_url"`    // source low-balance recharge destination
+	SubscriptionExpiryNotifyEnabled *bool                           `json:"subscription_expiry_notify_enabled"` // subscription expiry mail notification switch
+	APICostGuardEnabled             *bool                           `json:"api_cost_guard_enabled"`             // enables API cost precheck and holds
+	APICostGuardMaxRequestCost      *float64                        `json:"api_cost_guard_max_request_cost"`    // global single-request cap, 0 disables
+	APICostGuardOverdraftTolerance  *float64                        `json:"api_cost_guard_overdraft_tolerance"` // allowed overdraft buffer for positive accounts
+	APICostGuardEstimateMultiplier  *float64                        `json:"api_cost_guard_estimate_multiplier"` // safety multiplier applied to base estimate
+	ProviderQuotaNotifyEnabled      *bool                           `json:"provider_quota_notify_enabled"`      // provider quota mail notification switch
+	ProviderQuotaNotifyEmails       *[]identitydto.NotifyEmailEntry `json:"provider_quota_notify_emails"`       // provider quota mail recipient records
 
 	// Payment pointer fields use nil for omitted or null input. The payment
 	// participant skips literal null before preparing its partial configuration;
 	// PaymentEnabledTypes and PaymentMethodFees preserve supplied empty collections
 	// as clearing instructions while nil collections keep prior settings.
-	PaymentEnabled *bool `json:"payment_enabled"` // payment system availability switch
-	// PaymentInvoiceEnabled retains the stored switch when omitted; explicit false
-	// disables new applications while preserving historical invoice processing and access.
-	PaymentInvoiceEnabled *bool `json:"payment_invoice_enabled"`
-	// PaymentInvoiceAllowlistEnabled and PaymentInvoiceAllowedUserIDs retain omitted
-	// values independently. An empty array clears all authorized accounts even when
-	// the invoice restriction stays active.
-	PaymentInvoiceAllowlistEnabled   *bool                        `json:"payment_invoice_allowlist_enabled"`    // Restrict buyer invoice access.
-	PaymentInvoiceAllowedUserIDs     []int64                      `json:"payment_invoice_allowed_user_ids"`     // Replacement buyer account identifiers.
-	PaymentMinAmount                 *float64                     `json:"payment_min_amount"`                   // minimum recharge payment amount
-	PaymentMaxAmount                 *float64                     `json:"payment_max_amount"`                   // maximum recharge payment amount
-	PaymentDailyLimit                *float64                     `json:"payment_daily_limit"`                  // per-user daily recharge allowance
-	PaymentOrderTimeoutMin           *int                         `json:"payment_order_timeout_minutes"`        // minutes
-	PaymentMaxPendingOrders          *int                         `json:"payment_max_pending_orders"`           // per-user pending payment order allowance
-	PaymentEnabledTypes              []string                     `json:"payment_enabled_types"`                // enabled payment method type list
-	PaymentBalanceDisabled           *bool                        `json:"payment_balance_disabled"`             // subscription balance-payment disable switch
-	PaymentBalanceRechargeMultiplier *float64                     `json:"payment_balance_recharge_multiplier"`  // recharge balance grant multiplier
-	PaymentRechargeBonusTiers        *[]payment.RechargeBonusTier `json:"payment_recharge_bonus_tiers"`         // recharge benefit threshold collection
-	PaymentRechargeBonusMode         *string                      `json:"payment_recharge_bonus_mode"`          // bonus or discount selection
-	PaymentRechargeBonusNotice       *string                      `json:"payment_recharge_bonus_notice"`        // campaign Markdown display text
-	PaymentRechargeBonusEndsAt       *string                      `json:"payment_recharge_bonus_ends_at"`       // RFC3339 deadline, empty is ongoing
-	PaymentBaseCurrency              *string                      `json:"payment_base_currency"`                // three-letter ISO pricing base currency
-	PaymentExchangeRates             payment.ExchangeRateSettings `json:"payment_exchange_rates"`               // foreign currency rates in base currency
-	PaymentSubscriptionUSDToCNYRate  *float64                     `json:"payment_subscription_usd_to_cny_rate"` // subscription USD-to-CNY conversion rate
-	PaymentRechargeFeeRate           *float64                     `json:"payment_recharge_fee_rate"`            // global recharge fee percentage
-	PaymentMethodFees                payment.MethodFeeSettings    `json:"payment_method_fees"`                  // per-method recharge fee settings
-	PaymentLoadBalanceStrat          *string                      `json:"payment_load_balance_strategy"`        // payment instance selection strategy
-	PaymentProductNamePrefix         *string                      `json:"payment_product_name_prefix"`          // source payment product-name prefix
-	PaymentProductNameSuffix         *string                      `json:"payment_product_name_suffix"`          // source payment product-name suffix
-	PaymentHelpImageURL              *string                      `json:"payment_help_image_url"`               // source payment help image reference
-	PaymentHelpText                  *string                      `json:"payment_help_text"`                    // source payment help display text
+	PaymentEnabled                    *bool                        `json:"payment_enabled"`                       // payment system availability switch
+	PaymentMinAmount                  *float64                     `json:"payment_min_amount"`                    // minimum recharge payment amount
+	PaymentMaxAmount                  *float64                     `json:"payment_max_amount"`                    // maximum recharge payment amount
+	PaymentDailyLimit                 *float64                     `json:"payment_daily_limit"`                   // per-user daily recharge allowance
+	PaymentOrderTimeoutMin            *int                         `json:"payment_order_timeout_minutes"`         // minutes
+	PaymentMaxPendingOrders           *int                         `json:"payment_max_pending_orders"`            // per-user pending payment order allowance
+	PaymentEnabledTypes               []string                     `json:"payment_enabled_types"`                 // enabled payment method type list
+	PaymentBalanceDisabled            *bool                        `json:"payment_balance_disabled"`              // subscription balance-payment disable switch
+	PaymentBalanceRechargeMultiplier  *float64                     `json:"payment_balance_recharge_multiplier"`   // recharge balance grant multiplier
+	PaymentBaseCurrency               *string                      `json:"payment_base_currency"`                 // three-letter ISO pricing base currency
+	PaymentExchangeRates              payment.ExchangeRateSettings `json:"payment_exchange_rates"`                // foreign currency rates in base currency
+	PaymentExchangeRateAutoCurrencies []string                     `json:"payment_exchange_rate_auto_currencies"` // server-managed currency codes
+	PaymentSubscriptionUSDToCNYRate   *float64                     `json:"payment_subscription_usd_to_cny_rate"`  // subscription USD-to-CNY conversion rate
+	PaymentRechargeFeeRate            *float64                     `json:"payment_recharge_fee_rate"`             // global recharge fee percentage
+	PaymentMethodFees                 payment.MethodFeeSettings    `json:"payment_method_fees"`                   // per-method recharge fee settings
+	PaymentLoadBalanceStrat           *string                      `json:"payment_load_balance_strategy"`         // payment instance selection strategy
+	PaymentProductNamePrefix          *string                      `json:"payment_product_name_prefix"`           // source payment product-name prefix
+	PaymentProductNameSuffix          *string                      `json:"payment_product_name_suffix"`           // source payment product-name suffix
+	PaymentHelpImageURL               *string                      `json:"payment_help_image_url"`                // source payment help image reference
+	PaymentHelpText                   *string                      `json:"payment_help_text"`                     // source payment help display text
+	PaymentInvoiceEnabled             *bool                        `json:"payment_invoice_enabled"`               // New invoice application switch.
+	PaymentInvoiceAllowlistEnabled    *bool                        `json:"payment_invoice_allowlist_enabled"`     // Restrict buyer invoice access.
+	PaymentInvoiceAllowedUserIDs      []int64                      `json:"payment_invoice_allowed_user_ids"`      // Replacement buyer account identifiers.
+	PaymentRechargeBonusTiers         *[]payment.RechargeBonusTier `json:"payment_recharge_bonus_tiers"`          // recharge benefit threshold collection
+	PaymentRechargeBonusMode          *string                      `json:"payment_recharge_bonus_mode"`           // bonus or discount selection
+	PaymentRechargeBonusNotice        *string                      `json:"payment_recharge_bonus_notice"`         // campaign Markdown display text
+	PaymentRechargeBonusEndsAt        *string                      `json:"payment_recharge_bonus_ends_at"`        // RFC3339 deadline, empty is ongoing
 
 	PaymentCancelRateLimitEnabled *bool   `json:"payment_cancel_rate_limit_enabled"`     // payment cancellation throttle switch
 	PaymentCancelRateLimitMax     *int    `json:"payment_cancel_rate_limit_max"`         // allowed cancellations per selected window

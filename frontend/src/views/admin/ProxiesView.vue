@@ -5,16 +5,13 @@
         <div class="flex flex-col gap-2 xl:flex-row xl:items-start xl:justify-between">
           <!-- Left: Search + Filters -->
           <div class="flex min-w-0 flex-1 flex-nowrap items-center gap-2">
-            <div class="input-icon-wrap min-w-0 flex-1 sm:flex-none sm:w-64">
-              <Icon name="search" size="md" class="input-icon text-gray-400 dark:text-gray-500" />
-              <input
-                v-model="searchQuery"
-                type="text"
-                :placeholder="t('admin.proxies.searchProxies')"
-                class="input input-has-icon"
-                @input="handleSearch"
-              />
-            </div>
+            <SearchInput
+              v-model="searchQuery"
+              class="min-w-0 flex-1 sm:flex-none sm:w-64"
+              :placeholder="t('admin.proxies.searchProxies')"
+              :aria-label="t('admin.proxies.searchProxies')"
+              @search="handleSearch"
+            />
             <FilterDropdown :active-count="activeFilterCount" @reset="resetProxyFilters">
               <FilterField :label="t('admin.proxies.columns.protocol')" icon="link">
                 <FilterOptions
@@ -179,12 +176,8 @@
             <template #cell-protocol="{ value }">
               <span
                 v-if="value"
-                :class="[
-                  'badge',
-                  value.startsWith('socks5')
-                    ? 'border border-black/8 bg-surface-badge text-gray-800 dark:border-dark-600 dark:text-dark-100'
-                    : 'badge-gray',
-                ]"
+                class="badge ring-1 ring-inset"
+                :class="protocolBadgeClasses[value as ProxyProtocol]"
               >
                 {{ value.toUpperCase() }}
               </span>
@@ -874,11 +867,13 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
+import { isAbortError } from '@/utils/abortError'
 import type {
   Proxy,
   ProxyProviderSummary,
   ProxyProtocol,
   ProxyQualityCheckResult,
+  ProxyStatus,
 } from '@/api/admin/proxies.types'
 import type { Column } from '@/components/common/table/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -890,6 +885,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ImportDataModal from '@/components/admin/proxy/ImportDataModal.vue'
 import Select from '@/components/common/Select.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import FilterDropdown from '@/components/common/FilterDropdown.vue'
 import FilterField from '@/components/common/FilterField.vue'
 import FilterOptions from '@/components/common/FilterOptions.vue'
@@ -901,12 +897,7 @@ import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
 import { useClipboard } from '@/composables/useClipboard'
 import { useSwipeSelect } from '@/composables/useSwipeSelect'
 import { useTableSelection } from '@/composables/useTableSelection'
-import {
-  useStepUp,
-  isStepUpBlocked,
-  isStepUpCancelled,
-  stepUpBlockReason,
-} from '@/composables/useStepUp'
+import { useStepUp, isStepUpBlocked, isStepUpCancelled } from '@/composables/useStepUp'
 import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { formatDateTime } from '@/utils/format'
@@ -960,6 +951,17 @@ const columns = computed<Column[]>(() => [
   { key: 'status', label: t('admin.proxies.columns.status'), sortable: true },
   { key: 'actions', label: t('admin.proxies.columns.actions'), sortable: false },
 ])
+
+// Inset outlines preserve the height of adjacent badges across all four transports.
+const protocolBadgeClasses: Record<ProxyProtocol, string> = {
+  http: 'bg-blue-50 text-blue-700 ring-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-400/30',
+  https:
+    'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-400/30',
+  socks5:
+    'bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-400/30',
+  socks5h:
+    'bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-400/30',
+}
 
 // Protocol and status filter choices include unrestricted values, while form selector options
 // restrict the values administrators may persist.
@@ -1169,7 +1171,7 @@ const editForm = reactive({
   // Only a dirty password is submitted; blank edited text sends null and the
   // current backend retains the saved secret.
   password: '', // authentication password draft
-  status: 'active' as 'active' | 'inactive' | 'expired', // configured activation status
+  status: 'active' as ProxyStatus, // configured activation status
   // A populated date is converted from browser milliseconds to Unix seconds; blank
   // input sends null to clear expiry.
   expires_at: '' as string, // date input text
@@ -1199,16 +1201,6 @@ const backupProxyOptions = (excludeId?: number) =>
 // previous selection.
 let abortController: AbortController | null = null
 
-// isAbortError recognizes browser and HTTP-client cancellation errors by their marker fields.
-const isAbortError = (error: unknown) => {
-  if (!error || typeof error !== 'object') return false
-  const maybeError = error as {
-    name?: string // transport exception name
-    code?: string // HTTP-client error code
-  }
-  return maybeError.name === 'AbortError' || maybeError.code === 'ERR_CANCELED'
-}
-
 // toggleSelectRow forwards the checkbox state into the table selection store.
 const toggleSelectRow = (id: number, event: Event) => {
   const target = event.target as HTMLInputElement
@@ -1228,7 +1220,7 @@ const toggleSelectAllVisible = (event: Event) => {
 // buildProxyQueryFilters constructs current proxy filters and ordering for API requests.
 const buildProxyQueryFilters = () => ({
   protocol: filters.protocol || undefined, // optional transport filter
-  status: (filters.status || undefined) as 'active' | 'inactive' | 'expired' | undefined, // optional activation filter
+  status: (filters.status || undefined) as ProxyStatus | undefined, // optional activation filter
   search: searchQuery.value || undefined, // optional text query
   sort_by: sortState.sort_by, // server sorting field
   sort_order: sortState.sort_order, // server sorting direction
@@ -1279,20 +1271,10 @@ const loadProxies = async () => {
   }
 }
 
-// searchTimeout owns the pending search debounce timer, which a subsequent input clears before
-// scheduling another query.
-let searchTimeout: ReturnType<typeof setTimeout>
-// handleSearch debounces proxy text search and reloads from the first page. Each input clears
-// the previous timer, while loadProxies cancels older list requests when the latest timer
-// starts its query.
+// Start a new result set when SearchInput publishes the debounced query.
 const handleSearch = () => {
-  // Replace the pending delay on each input so only the latest search text
-  // schedules a first-page reload after typing pauses.
-  clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    pagination.page = 1
-    loadProxies()
-  }, 300)
+  pagination.page = 1
+  loadProxies()
 }
 
 // handlePageChange selects the requested proxy page and reloads its records.
@@ -2073,11 +2055,7 @@ const handleExportData = async () => {
       // Canceling step-up verification is a user dismissal, so leave error notifications
       // unchanged and let finally close the export confirmation.
     } else if (isStepUpBlocked(error)) {
-      appStore.showError(
-        stepUpBlockReason(error) === 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
-          ? t('stepUp.adminApiKeyForbidden')
-          : t('stepUp.notEnabled'),
-      )
+      appStore.showError(t('stepUp.notEnabled'))
     } else {
       appStore.showError(error?.message || t('admin.proxies.dataExportFailed'))
     }
@@ -2257,10 +2235,9 @@ onMounted(() => {
   document.addEventListener('click', handleProxyClickOutside)
 })
 
-// Clear delayed searches, abort the current table request, and remove the document listener
+// Abort the current table request, and remove the document listener
 // so the page releases its list and menu work.
 onUnmounted(() => {
-  clearTimeout(searchTimeout)
   abortController?.abort()
   document.removeEventListener('click', handleProxyClickOutside)
 })

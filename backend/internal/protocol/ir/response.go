@@ -1,7 +1,7 @@
 package ir
 
-// response.go defines the buffered response intermediate representation,
-// normalized completion finish reasons, and independent response cloning.
+// response.go defines the buffered response intermediate representation and
+// normalized completion finish reasons.
 // Buffered upstream decoders and stream accumulators both produce Response
 // values so non-streaming client encoders share one output representation
 // regardless of whether the upstream answered in JSON or SSE.
@@ -52,21 +52,98 @@ func (r FinishReason) IsValid() bool {
 	}
 }
 
-// Clone returns an independent deep copy of r with cloned Parts, Usage, and
-// Extra maps. Nil receivers return nil, while non-nil empty Parts slices retain
-// their non-nil shape for JSON array serialization.
-func (r *Response) Clone() *Response {
-	if r == nil {
-		return nil
+// Events converts a buffered Response into a canonical
+// sequential Event slice suitable for StreamEncoder synthesis.
+func (resp *Response) Events() []Event {
+	events := []Event{{
+		Kind: EventResponseStart,
+		Response: &ResponseMeta{
+			ID:          resp.ID,
+			Model:       resp.Model,
+			CreatedAt:   resp.CreatedAt,
+			ServiceTier: resp.ServiceTier,
+		},
+	}}
+	for i, part := range resp.Parts {
+		skel := partSkeletonForStream(part)
+		events = append(events, Event{
+			Kind:  EventPartStart,
+			Index: i,
+			Part:  &skel,
+		})
+		switch part.Kind {
+		case PartText, PartRefusal:
+			if part.Text != "" {
+				events = append(events, Event{
+					Kind:  EventPartDelta,
+					Index: i,
+					Delta: &Delta{Text: part.Text},
+				})
+			}
+		case PartReasoning:
+			if part.Reasoning != nil && !part.Reasoning.Redacted {
+				for _, seg := range part.Reasoning.Segments {
+					if seg != "" {
+						events = append(events, Event{
+							Kind:  EventPartDelta,
+							Index: i,
+							Delta: &Delta{Text: seg},
+						})
+					}
+				}
+			}
+		case PartToolCall:
+			if part.Call != nil && part.Call.Arguments != "" && part.Call.Tool.Kind != ToolClientSearch {
+				events = append(events, Event{
+					Kind:  EventPartDelta,
+					Index: i,
+					Delta: &Delta{Arguments: part.Call.Arguments},
+				})
+			}
+		}
+		endCopy := part.Clone()
+		events = append(events, Event{
+			Kind:  EventPartEnd,
+			Index: i,
+			Part:  &endCopy,
+		})
 	}
-	out := *r
-	if r.Parts != nil {
-		out.Parts = make([]Part, len(r.Parts))
-		for i, p := range r.Parts {
-			out.Parts[i] = p.Clone()
+	if resp.Usage != nil {
+		events = append(events, Event{
+			Kind:  EventUsage,
+			Usage: resp.Usage.Clone(),
+		})
+	}
+	fin := resp.Finish
+	if fin.Reason == "" {
+		fin.Reason = FinishStop
+	}
+	events = append(events, Event{
+		Kind:        EventResponseEnd,
+		Finish:      &fin,
+		ServiceTier: resp.ServiceTier,
+	})
+	return events
+}
+
+// partSkeletonForStream builds an EventPartStart skeleton from a completed Part.
+func partSkeletonForStream(part Part) Part {
+	skel := part.Clone()
+	switch skel.Kind {
+	case PartText, PartRefusal:
+		skel.Text = ""
+	case PartReasoning:
+		if skel.Reasoning != nil {
+			skel.Reasoning.Segments = nil
+			if !skel.Reasoning.Redacted {
+				skel.Reasoning.Token = nil
+			}
+		}
+	case PartToolCall:
+		if skel.Call != nil {
+			skel.Call.Arguments = ""
+			skel.Call.Token = nil
 		}
 	}
-	out.Usage = r.Usage.Clone()
-	out.Extra = r.Extra.Clone()
-	return &out
+	return skel
 }

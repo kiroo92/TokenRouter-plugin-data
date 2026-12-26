@@ -13,6 +13,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 )
@@ -48,8 +49,9 @@ import (
 // rights intact. The order store rechecks policy and capacity under its code
 // lock, rejecting stale rates before an external charge can be initiated.
 // Pricing-to-settlement currency conversion precedes fees, and a selected currency
-// difference recalculates gateway charge after instance selection. Stripe
-// retains validated billing information; other providers discard it.
+// difference recalculates gateway charge after instance selection. Only invoiced Stripe
+// orders retain validated billing information. Missing exchange rates reject
+// orders before payment and changed totals require buyer confirmation.
 // Internal invoice service orders use their server-quoted CNY charge without
 // recharge benefits or extra channel fees and persist the application with the draft.
 // OAuth-required output returns before local creation. Otherwise the store
@@ -215,7 +217,10 @@ func (s *Checkout) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Cr
 	if err := ValidateSelectedCreateOrderAmountCurrency(payAmountStr, sel); err != nil {
 		return nil, err
 	}
-	if sel.ProviderKey == TypeStripe {
+	if err := validateExpectedCharge(req, selectedCurrency, payAmountStr); err != nil {
+		return nil, err
+	}
+	if requiresBillingInfo(sel.ProviderKey, sel.Config) {
 		req.BillingInfo = TrimBillingInfo(req.BillingInfo)
 		if err := ValidateBillingInfo(req.BillingInfo, user.Email); err != nil {
 			return nil, err
@@ -296,7 +301,7 @@ func (s *Checkout) GetBalanceRechargeRates(ctx context.Context, userID int64, gl
 // payload. CreateOrder normalizes omitted types to balance;
 // balance purchases require finite positive principal below PaymentAmountCeiling and within configured limits,
 // while subscriptions delegate sale-plan lookup using nonnil configuration.
-func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig) (*SubscriptionPlan, error) {
+func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderRequest, cfg *PaymentConfig) (*billing.SubscriptionPlan, error) {
 	if req.OrderType == OrderTypeServiceFee && req.Invoice != nil {
 		if err := cfg.CheckInvoiceApplication(req.UserID); err != nil {
 			return nil, err
@@ -335,7 +340,7 @@ func (s *Checkout) ValidateOrderInput(ctx context.Context, req CreateOrderReques
 // plan. A lookup error is converted to PLAN_NOT_AVAILABLE; the configuration
 // dependency must return a nonnil plan on nil error, and a negative nonzero ID
 // is delegated to lookup.
-func (s *Checkout) ValidateSubOrder(ctx context.Context, req CreateOrderRequest) (*SubscriptionPlan, error) {
+func (s *Checkout) ValidateSubOrder(ctx context.Context, req CreateOrderRequest) (*billing.SubscriptionPlan, error) {
 	if req.PlanID == 0 {
 		return nil, infraerrors.BadRequest("INVALID_INPUT", "subscription order requires a plan")
 	}
@@ -353,7 +358,7 @@ func (s *Checkout) ValidateSubOrder(ctx context.Context, req CreateOrderRequest)
 // transaction to the store. The caller supplies validated buyer,
 // plan/configuration, selected merchant and separate entitlement/principal/fee
 // values before later provider initiation.
-func (s *Checkout) CreateOrderInTx(ctx context.Context, req CreateOrderRequest, user *Buyer, plan *SubscriptionPlan, cfg *PaymentConfig, orderAmount, limitAmount float64, fee FeeBreakdown, sel *InstanceSelection) (*Order, error) {
+func (s *Checkout) CreateOrderInTx(ctx context.Context, req CreateOrderRequest, user *Buyer, plan *billing.SubscriptionPlan, cfg *PaymentConfig, orderAmount, limitAmount float64, fee FeeBreakdown, sel *InstanceSelection) (*Order, error) {
 	return s.store.CreateCheckout(ctx, BuildCheckoutDraft(req, user, plan, cfg, orderAmount, limitAmount, fee, sel))
 }
 
@@ -545,7 +550,7 @@ func (s *Checkout) UsesOfficialWxpayVisibleMethod(ctx context.Context) bool {
 // ordinary creation audit. Persistence failure can follow external progress,
 // and CreateOrder performs separate best-effort failure marking. Output keeps
 // the supplied result type or its default and records shared JSAPI aliases.
-func (s *Checkout) InvokeProvider(ctx context.Context, order *Order, req CreateOrderRequest, cfg *PaymentConfig, limitAmount float64, payAmountStr string, payAmount float64, plan *SubscriptionPlan, sel *InstanceSelection) (*CreateOrderResponse, error) {
+func (s *Checkout) InvokeProvider(ctx context.Context, order *Order, req CreateOrderRequest, cfg *PaymentConfig, limitAmount float64, payAmountStr string, payAmount float64, plan *billing.SubscriptionPlan, sel *InstanceSelection) (*CreateOrderResponse, error) {
 	prov, err := s.runtime.CreateProvider(sel.ProviderKey, sel.InstanceID, sel.Config)
 	if err != nil {
 		s.runtime.Error("[PaymentService] CreateProvider failed", "provider", sel.ProviderKey, "instance", sel.InstanceID, "error", err)
@@ -733,12 +738,6 @@ func SelectedInstanceSupportedTypes(sel *InstanceSelection) string {
 	return sel.SupportedTypes
 }
 
-// BuildPaymentSubject returns the checkout product title using the default
-// display locale.
-func (s *Checkout) BuildPaymentSubject(plan *SubscriptionPlan, limitAmount float64, cfg *PaymentConfig, sel *InstanceSelection) string {
-	return PaymentSubject(plan, limitAmount, cfg, sel, locale.Default())
-}
-
 // PaymentSubject builds the recorded product title from the supplied plan or
 // balance principal, selected currency and configured affixes. A plan product
 // name wins; an absent name uses a language-specific subscription label plus
@@ -750,7 +749,7 @@ func (s *Checkout) BuildPaymentSubject(plan *SubscriptionPlan, limitAmount float
 // receive those affixes. This helper consumes plan display text rather than
 // localizing it, and CreateOrder records its returned subject for later
 // initiation to reuse.
-func PaymentSubject(plan *SubscriptionPlan, limitAmount float64, cfg *PaymentConfig, sel *InstanceSelection, language string) string {
+func PaymentSubject(plan *billing.SubscriptionPlan, limitAmount float64, cfg *PaymentConfig, sel *InstanceSelection, language string) string {
 	if plan != nil {
 		productName := plan.ProductName
 		// An absent explicit product name needs a title for the payment gateway.
@@ -877,6 +876,25 @@ func (s *Checkout) ValidateSelectedCreateOrderInstance(ctx context.Context, req 
 	return nil
 }
 
+// validateExpectedCharge compares only the currency-rounded total. Client data
+// can veto a changed charge but never determines the settlement amount.
+// @project-doc docs/interfaces/http_api.md#payment_quote_confirmation
+func validateExpectedCharge(req CreateOrderRequest, currency, total string) error {
+	if req.ExpectedPayAmount == nil && req.ExpectedCurrency == "" {
+		return nil
+	}
+	code, err := NormalizePaymentCurrency(req.ExpectedCurrency)
+	if err != nil || strings.TrimSpace(req.ExpectedCurrency) == "" || req.ExpectedPayAmount == nil || !IsValidPaymentAmount(*req.ExpectedPayAmount) {
+		return infraerrors.BadRequest("INVALID_PAYMENT_QUOTE", "expected charge and currency must be provided together")
+	}
+	if code != currency || FormatAmountForCurrency(*req.ExpectedPayAmount, code) != total {
+		return infraerrors.Conflict("PAYMENT_QUOTE_CHANGED", "payment total changed; review the updated quote").WithMetadata(map[string]string{
+			"pay_amount": total, "currency": currency, "amount": strconv.FormatFloat(req.Amount, 'f', -1, 64), "plan_id": strconv.FormatInt(req.PlanID, 10), "order_type": req.OrderType,
+		})
+	}
+	return nil
+}
+
 // CalculateCreateOrderPayAmount validates principal bounds and input currency
 // precision, computes configured fees, and returns the formatted and float
 // gateway charge. Both the settlement principal and the fee-inclusive gateway
@@ -939,43 +957,6 @@ func CalculateOrderSettlementAmounts(pricingAmount float64, pricingCurrency stri
 			WithMetadata(map[string]string{"currency": settlementCurrency})
 	}
 	return CalculateCreateOrderPayAmount(settlementBase, methodFee, settlementCurrency)
-}
-
-// CalculateCreateOrderPayAmountForOrderType converts the subscription
-// principal when applicable before calculating gateway fees and formatting.
-// Other order types use the supplied principal directly; callers provide
-// validated finite purchase/fee quantities and the selected currency.
-func CalculateCreateOrderPayAmountForOrderType(limitAmount float64, methodFee FeeConfig, currency, orderType string, usdToCnyRate float64) (FeeBreakdown, string, float64, error) {
-	paymentAmount := limitAmount
-	if orderType == OrderTypeSubscription {
-		paymentAmount = CalculateSubscriptionGatewayBaseAmount(limitAmount, usdToCnyRate, currency)
-	}
-	return CalculateCreateOrderPayAmount(paymentAmount, methodFee, currency)
-}
-
-// CalculateSubscriptionGatewayBaseAmount converts a finite subscription price
-// with a normalized positive rate only for exact CNY currency.
-// Nonpositive/invalid rate or other currency uses the supplied price directly
-// before fee calculation.
-//
-// Decimal multiplication rounds the converted base to the currency's accepted
-// fraction digits before returning its approximate float representation. That
-// base feeds fixed/percentage fee calculation, keeping the recorded plan price
-// distinct from gateway currency money. Callers supply finite amount; this
-// helper performs conversion and rate normalization rather than plan sale or
-// positive-price validation.
-func CalculateSubscriptionGatewayBaseAmount(amount, usdToCnyRate float64, currency string) float64 {
-	rate := NormalizeSubscriptionUSDToCNYRate(usdToCnyRate)
-	if rate <= 0 || currency != DefaultPaymentCurrency {
-		return amount
-	}
-	// Convert the recorded subscription price before fee calculation, rounding
-	// the decimal product at the target currency precision. The returned float is
-	// gateway base money, while the plan amount stays recorded separately.
-	return decimal.NewFromFloat(amount).
-		Mul(decimal.NewFromFloat(rate)).
-		Round(int32(CurrencyMaxFractionDigits(currency))).
-		InexactFloat64()
 }
 
 // ValidateCreateOrderAmountCurrency checks the float's decimal representation
@@ -1116,6 +1097,10 @@ func BuildWeChatPaymentOAuthStartURL(req CreateOrderRequest, scope string) (stri
 		if req.DiscountPayPercent != 0 {
 			q.Set("discount_pay_percent", strconv.FormatFloat(req.DiscountPayPercent, 'f', -1, 64))
 		}
+	}
+	if req.ExpectedPayAmount != nil {
+		q.Set("expected_pay_amount", strconv.FormatFloat(*req.ExpectedPayAmount, 'f', -1, 64))
+		q.Set("expected_currency", req.ExpectedCurrency)
 	}
 	if req.Amount > 0 {
 		q.Set("amount", strconv.FormatFloat(req.Amount, 'f', -1, 64))

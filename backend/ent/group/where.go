@@ -125,11 +125,6 @@ func FallbackGroupID(v int64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldFallbackGroupID, v))
 }
 
-// FallbackGroupIDOnInvalidRequest applies equality check predicate on the "fallback_group_id_on_invalid_request" field. It's identical to FallbackGroupIDOnInvalidRequestEQ.
-func FallbackGroupIDOnInvalidRequest(v int64) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
 // UnavailableFallbackGroupID applies equality check predicate on the "unavailable_fallback_group_id" field. It's identical to UnavailableFallbackGroupIDEQ.
 func UnavailableFallbackGroupID(v int64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldUnavailableFallbackGroupID, v))
@@ -160,9 +155,9 @@ func ResponsesImagePolicy(v string) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldResponsesImagePolicy, v))
 }
 
-// AllowLive applies equality check predicate on the "allow_live" field. It's identical to AllowLiveEQ.
-func AllowLive(v bool) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldAllowLive, v))
+// DefaultImageModel applies equality check predicate on the "default_image_model" field. It's identical to DefaultImageModelEQ.
+func DefaultImageModel(v string) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldDefaultImageModel, v))
 }
 
 // OpenaiFastPolicy applies equality check predicate on the "openai_fast_policy" field. It's identical to OpenaiFastPolicyEQ.
@@ -925,56 +920,6 @@ func FallbackGroupIDNotNil() predicate.Group {
 	return predicate.Group(sql.FieldNotNull(FieldFallbackGroupID))
 }
 
-// FallbackGroupIDOnInvalidRequestEQ applies the EQ predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestEQ(v int64) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestNEQ applies the NEQ predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestNEQ(v int64) predicate.Group {
-	return predicate.Group(sql.FieldNEQ(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestIn applies the In predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestIn(vs ...int64) predicate.Group {
-	return predicate.Group(sql.FieldIn(FieldFallbackGroupIDOnInvalidRequest, vs...))
-}
-
-// FallbackGroupIDOnInvalidRequestNotIn applies the NotIn predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestNotIn(vs ...int64) predicate.Group {
-	return predicate.Group(sql.FieldNotIn(FieldFallbackGroupIDOnInvalidRequest, vs...))
-}
-
-// FallbackGroupIDOnInvalidRequestGT applies the GT predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestGT(v int64) predicate.Group {
-	return predicate.Group(sql.FieldGT(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestGTE applies the GTE predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestGTE(v int64) predicate.Group {
-	return predicate.Group(sql.FieldGTE(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestLT applies the LT predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestLT(v int64) predicate.Group {
-	return predicate.Group(sql.FieldLT(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestLTE applies the LTE predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestLTE(v int64) predicate.Group {
-	return predicate.Group(sql.FieldLTE(FieldFallbackGroupIDOnInvalidRequest, v))
-}
-
-// FallbackGroupIDOnInvalidRequestIsNil applies the IsNil predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestIsNil() predicate.Group {
-	return predicate.Group(sql.FieldIsNull(FieldFallbackGroupIDOnInvalidRequest))
-}
-
-// FallbackGroupIDOnInvalidRequestNotNil applies the NotNil predicate on the "fallback_group_id_on_invalid_request" field.
-func FallbackGroupIDOnInvalidRequestNotNil() predicate.Group {
-	return predicate.Group(sql.FieldNotNull(FieldFallbackGroupIDOnInvalidRequest))
-}
-
 // UnavailableFallbackGroupIDEQ applies the EQ predicate on the "unavailable_fallback_group_id" field.
 func UnavailableFallbackGroupIDEQ(v int64) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldUnavailableFallbackGroupID, v))
@@ -1170,14 +1115,69 @@ func ResponsesImagePolicyContainsFold(v string) predicate.Group {
 	return predicate.Group(sql.FieldContainsFold(FieldResponsesImagePolicy, v))
 }
 
-// AllowLiveEQ applies the EQ predicate on the "allow_live" field.
-func AllowLiveEQ(v bool) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldAllowLive, v))
+// DefaultImageModelEQ applies the EQ predicate on the "default_image_model" field.
+func DefaultImageModelEQ(v string) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldDefaultImageModel, v))
 }
 
-// AllowLiveNEQ applies the NEQ predicate on the "allow_live" field.
-func AllowLiveNEQ(v bool) predicate.Group {
-	return predicate.Group(sql.FieldNEQ(FieldAllowLive, v))
+// DefaultImageModelNEQ applies the NEQ predicate on the "default_image_model" field.
+func DefaultImageModelNEQ(v string) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldDefaultImageModel, v))
+}
+
+// DefaultImageModelIn applies the In predicate on the "default_image_model" field.
+func DefaultImageModelIn(vs ...string) predicate.Group {
+	return predicate.Group(sql.FieldIn(FieldDefaultImageModel, vs...))
+}
+
+// DefaultImageModelNotIn applies the NotIn predicate on the "default_image_model" field.
+func DefaultImageModelNotIn(vs ...string) predicate.Group {
+	return predicate.Group(sql.FieldNotIn(FieldDefaultImageModel, vs...))
+}
+
+// DefaultImageModelGT applies the GT predicate on the "default_image_model" field.
+func DefaultImageModelGT(v string) predicate.Group {
+	return predicate.Group(sql.FieldGT(FieldDefaultImageModel, v))
+}
+
+// DefaultImageModelGTE applies the GTE predicate on the "default_image_model" field.
+func DefaultImageModelGTE(v string) predicate.Group {
+	return predicate.Group(sql.FieldGTE(FieldDefaultImageModel, v))
+}
+
+// DefaultImageModelLT applies the LT predicate on the "default_image_model" field.
+func DefaultImageModelLT(v string) predicate.Group {
+	return predicate.Group(sql.FieldLT(FieldDefaultImageModel, v))
+}
+
+// DefaultImageModelLTE applies the LTE predicate on the "default_image_model" field.
+func DefaultImageModelLTE(v string) predicate.Group {
+	return predicate.Group(sql.FieldLTE(FieldDefaultImageModel, v))
+}
+
+// DefaultImageModelContains applies the Contains predicate on the "default_image_model" field.
+func DefaultImageModelContains(v string) predicate.Group {
+	return predicate.Group(sql.FieldContains(FieldDefaultImageModel, v))
+}
+
+// DefaultImageModelHasPrefix applies the HasPrefix predicate on the "default_image_model" field.
+func DefaultImageModelHasPrefix(v string) predicate.Group {
+	return predicate.Group(sql.FieldHasPrefix(FieldDefaultImageModel, v))
+}
+
+// DefaultImageModelHasSuffix applies the HasSuffix predicate on the "default_image_model" field.
+func DefaultImageModelHasSuffix(v string) predicate.Group {
+	return predicate.Group(sql.FieldHasSuffix(FieldDefaultImageModel, v))
+}
+
+// DefaultImageModelEqualFold applies the EqualFold predicate on the "default_image_model" field.
+func DefaultImageModelEqualFold(v string) predicate.Group {
+	return predicate.Group(sql.FieldEqualFold(FieldDefaultImageModel, v))
+}
+
+// DefaultImageModelContainsFold applies the ContainsFold predicate on the "default_image_model" field.
+func DefaultImageModelContainsFold(v string) predicate.Group {
+	return predicate.Group(sql.FieldContainsFold(FieldDefaultImageModel, v))
 }
 
 // OpenaiFastPolicyEQ applies the EQ predicate on the "openai_fast_policy" field.

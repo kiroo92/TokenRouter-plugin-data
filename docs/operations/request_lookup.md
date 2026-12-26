@@ -24,9 +24,11 @@
 
 - 上游请求头规则：提供商未配 `upstream_request_id_header` 时默认读上游 `X-Request-ID`；配置后仅读指定头，缺失或为空时不记录也不回退。`usage_logs.upstream_request_id` 沿用同一规则，修剪并按 UTF-8 安全截断至 128 字节（WS 轮次为空）。
 - 逐次尝试隔离：每次上游派发固定提供商、尝试编号与头名，响应头到达及流解析到 `response.id` 时立即记录；后续空观测不覆盖，延迟响应按派发引用更新所属尝试。无上游响应的认证失败记为未编号记录，与已派发尝试分开展示。
+- 尝试的 `status_code` 只保留 HTTP 实测值。管理员可以用 `upstream_event_status_code` 对照协议事件和最终逻辑状态。普通用户查询会移除新增事件码。历史记录不从响应正文推断该值，恢复成功的 Ops 摘要不补建为失败请求。
 - 媒体、WS 桥接与计数：
   - 图片/视频双向转换保留原派发引用；CDN 图片下载不新增模型尝试；视频状态查询与内容下载分次记录。
   - WS 转 HTTP 使用传输层派发编号，HTTP 内部重试重新计时（不混入前次被拒等待），整轮总耗时仍从轮次起点起算。
+  - WS 转 HTTP 派发时绑定本次请求的[出站压缩观测](../interfaces/http_api.md#response_errors)。无用量的失败尝试在原有失败通知中合并到 `attempts[*].failure_timings`，保留已有阶段，不覆盖后续尝试。用量记录仍持有成功派发的性能数据。
   - 发往上游的 token 计数在读体校验结束时记尝试终态；上游拒绝后改走本地估算仍保留失败尝试，纯本地估算不新增上游尝试。
 
 <a id="request_storage"></a>
@@ -39,7 +41,7 @@
 - `request_records` 保存起止时间、状态、路径、认证归属、模型、失败阶段诊断、上游尝试与关联标识；完整 prompt/报文遵循各业务既有留存规则。
 - 客户端断连即固定已观测结束时间，后台继续读 usage 不延长该生命周期。
 - 正常请求的性能保存在 `usage_logs.timings` 并按尝试编号关联展示；无 usage 的鉴权/准入/连接失败将阶段计时写入 `failure_timings`。
-- 经过跨协议转换、客户端工具降级或 `trc1:` 信封重放的尝试在 `attempts[*].protocol_conversion` 记录有界转换模式、协议对、方言与分类损失计数（含未产出 `usage_logs` 的失败尝试与预检计数，详见[信息丢失上报](../architecture/protocol_conversion.md#loss_accounting)）。
+- 跨协议转换、客户端工具降级或 `trc1:` 重放尝试在 `attempts[*].protocol_conversion` 记录有界模式、协议对、方言与损失计数（含无 `usage_logs` 的失败尝试与预检计数，见[信息丢失上报](../architecture/protocol_conversion.md#loss_accounting)）。
 - `usage_write_state` 区分待写入、确认写入、确认未写入、跳过与结果未知，写入自身异常属于诊断，不改写请求的失败或取消终态。
 - `running` 表示尚未落终态（执行中或异常退出中断）；创作台详情直接联查任务表状态；Grok 视频轮询在计费认领前按 `done`/`failed`/`expired`/取消同步摘要终态。
 
@@ -62,7 +64,7 @@
 <a id="request_query"></a>
 ## 查询与权限
 
-- 接口与角色：管理员通过 `GET /api/v1/admin/requests?request_id=...` 或 `/api/v1/admin/requests/:request_id` 查询（校验管理员角色，单次最多返回 100 条并带 `has_more`），系统模型请求可按父测试 ID 关联多次尝试。普通用户仅可按请求 ID 筛选自己的使用记录并复制 ID，请求 ID 本身不授访问权。
-- 分阶段索引查找：`request_lookup_ids` 优先按主键精确命中本地 ID（命中时不展开同名外部别名），未命中时再查调用方、计费键、上游 ID 与历史日志，收集候选数组供摘要、用量、错误、审计（使用 `(request_id, created_at DESC)` 索引）共享 `= ANY(...)` 查询。父请求同步解析关联子记录的计费键与历史引用。
+- 接口与角色：管理员经 `GET /api/v1/admin/requests?request_id=...` 或 `/:request_id` 查询（单次最多 100 条并带 `has_more`），系统模型请求可按父测试 ID 关联多次尝试。普通用户仅可按 ID 筛选本人使用记录，请求 ID 不授访问权。
+- 分阶段索引查找：`request_lookup_ids` 优先主键命中本地 ID（命中时不展开同名外部别名），未命中再查调用方、计费键、上游 ID 与历史日志，产出候选数组供摘要、用量、错误、审计（`(request_id, created_at DESC)` 索引）共享 `= ANY(...)` 查询，并解析父请求关联子记录。
 - 执行计划约束：详情用量查询按请求 ID、上游 ID、父 ID 三个分支先取轻量化候选并去重、过滤权限、统一排序截断最新 101 行后再回表，避免表达式索引缺统计时退化为时间索引大范围扫描；回归测试用 `auto_explain.log_nested_statements` 验证实际扫描行数。
-- 管理端展示：`/admin/requests` 按总耗时刻度绘制失败阶段与各用量性能时间线，在尝试明细中展示 `protocol_conversion`（`request_records` 过期后的历史摘要回退读取 `usage_logs.protocol_conversion`），并批量回查 `provider_names`（含软删除提供商）。使用记录、错误、系统日志、审计和审核列表均支持按请求 ID 筛选（筛选时忽略日期范围、隐藏趋势图，汇总与导出沿用同一筛选）。
+- 详情回退与跨表筛选：`/admin/requests` 关联失败阶段、用量计时与 `protocol_conversion`（`request_records` 过期回退 `usage_logs.protocol_conversion`），并回查 `provider_names`（含软删）。各列表按请求 ID 筛选时忽略日期，汇总与导出同此。

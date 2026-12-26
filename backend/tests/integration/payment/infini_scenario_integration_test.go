@@ -24,6 +24,7 @@ import (
 	paymentadapter "github.com/TokenFlux/TokenRouter/internal/payment/provider"
 	paymenttestkit "github.com/TokenFlux/TokenRouter/internal/payment/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // infini_scenario_integration_test.go exercises Infini Acquiring v2 checkout
@@ -119,7 +120,7 @@ func TestInfiniCreationFailureLifecycle(t *testing.T) {
 			require.NoError(t, err)
 
 			config := paymenttestkit.Configuration(client, &paymentFulfillmentSettingRepoStub{values: map[string]string{
-				payment.SettingPaymentEnabled:       "true",
+				settings.SettingKeyPaymentEnabled:   "true",
 				payment.SettingEnabledPaymentTypes:  payment.TypeInfini,
 				payment.SettingPaymentBaseCurrency:  "CNY",
 				payment.SettingPaymentExchangeRates: `{"USD":7.25}`,
@@ -349,7 +350,7 @@ func TestInfiniCrossCurrencyCheckoutAndFulfillment(t *testing.T) {
 	require.NoError(t, err)
 
 	settingValues := map[string]string{
-		payment.SettingPaymentEnabled:      "true",
+		settings.SettingKeyPaymentEnabled:  "true",
 		payment.SettingEnabledPaymentTypes: payment.TypeInfini,
 		payment.SettingPaymentBaseCurrency: "CNY",
 		payment.SettingBalanceRechargeMult: "2",
@@ -386,7 +387,20 @@ func TestInfiniCrossCurrencyCheckoutAndFulfillment(t *testing.T) {
 
 	// 2. Configure 1 USD = 7.25 CNY: 100 CNY -> 13.79 USD base + 0.30 fixed + 0.40 (2.9%) = 14.49 USD.
 	settingValues[payment.SettingPaymentExchangeRates] = `{"USD":7.25}`
+	before, err := client.PaymentOrder.Query().Count(ctx)
+	require.NoError(t, err)
+	expected := 14.48
+	_, err = checkout.CreateOrder(ctx, payment.CreateOrderRequest{
+		UserID: existing.UserID, Amount: 100, PaymentType: payment.TypeInfini, ExpectedPayAmount: &expected, ExpectedCurrency: "USD",
+	})
+	require.Equal(t, "PAYMENT_QUOTE_CHANGED", apperror.Reason(err))
+	after, err := client.PaymentOrder.Query().Count(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.Empty(t, capture.captured.Amount)
+	expected = 14.49
 	created, err := checkout.CreateOrder(ctx, payment.CreateOrderRequest{
+		ExpectedPayAmount: &expected, ExpectedCurrency: "USD",
 		UserID:      existing.UserID,
 		Amount:      100,
 		PaymentType: payment.TypeInfini,
@@ -405,6 +419,7 @@ func TestInfiniCrossCurrencyCheckoutAndFulfillment(t *testing.T) {
 	require.Equal(t, "14.49", capture.captured.Amount)
 	require.Equal(t, "TokenRouter 13.79 USD", capture.captured.Subject)
 
+	settingValues[payment.SettingPaymentExchangeRates] = `{"USD":6.66}`
 	// 3. Fulfill via signed webhook metadata and verify 200 balance credit + CNY daily limit enforcement.
 	adapter, err := paymentadapter.NewInfini(*existing.ProviderInstanceID, baseCfg)
 	require.NoError(t, err)

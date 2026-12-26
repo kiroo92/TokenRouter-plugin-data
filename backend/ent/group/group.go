@@ -54,8 +54,6 @@ const (
 	FieldClaudeCodeAllowedClients = "claude_code_allowed_clients"
 	// FieldFallbackGroupID holds the string denoting the fallback_group_id field in the database.
 	FieldFallbackGroupID = "fallback_group_id"
-	// FieldFallbackGroupIDOnInvalidRequest holds the string denoting the fallback_group_id_on_invalid_request field in the database.
-	FieldFallbackGroupIDOnInvalidRequest = "fallback_group_id_on_invalid_request"
 	// FieldUnavailableFallbackGroupID holds the string denoting the unavailable_fallback_group_id field in the database.
 	FieldUnavailableFallbackGroupID = "unavailable_fallback_group_id"
 	// FieldModelRouting holds the string denoting the model_routing field in the database.
@@ -76,8 +74,8 @@ const (
 	FieldProtocolFallbacks = "protocol_fallbacks"
 	// FieldResponsesImagePolicy holds the string denoting the responses_image_policy field in the database.
 	FieldResponsesImagePolicy = "responses_image_policy"
-	// FieldAllowLive holds the string denoting the allow_live field in the database.
-	FieldAllowLive = "allow_live"
+	// FieldDefaultImageModel holds the string denoting the default_image_model field in the database.
+	FieldDefaultImageModel = "default_image_model"
 	// FieldOpenaiFastPolicy holds the string denoting the openai_fast_policy field in the database.
 	FieldOpenaiFastPolicy = "openai_fast_policy"
 	// FieldOpenaiFastAllowedTiers holds the string denoting the openai_fast_allowed_tiers field in the database.
@@ -218,7 +216,6 @@ var Columns = []string{
 	FieldClaudeCodeOnly,
 	FieldClaudeCodeAllowedClients,
 	FieldFallbackGroupID,
-	FieldFallbackGroupIDOnInvalidRequest,
 	FieldUnavailableFallbackGroupID,
 	FieldModelRouting,
 	FieldModelRoutingEnabled,
@@ -229,7 +226,7 @@ var Columns = []string{
 	FieldAllowedProtocols,
 	FieldProtocolFallbacks,
 	FieldResponsesImagePolicy,
-	FieldAllowLive,
+	FieldDefaultImageModel,
 	FieldOpenaiFastPolicy,
 	FieldOpenaiFastAllowedTiers,
 	FieldOpenaiFastDisallowedAction,
@@ -332,8 +329,8 @@ var (
 	DefaultProtocolFallbacks map[protocol.ProtocolID][]protocol.ProtocolID
 	// DefaultResponsesImagePolicy holds the default value on creation for the "responses_image_policy" field.
 	DefaultResponsesImagePolicy string
-	// DefaultAllowLive holds the default value on creation for the "allow_live" field.
-	DefaultAllowLive bool
+	// DefaultDefaultImageModel holds the default value on creation for the "default_image_model" field.
+	DefaultDefaultImageModel string
 	// DefaultOpenaiFastPolicy holds the default value on creation for the "openai_fast_policy" field.
 	DefaultOpenaiFastPolicy string
 	// DefaultOpenaiFastAllowedTiers holds the default value on creation for the "openai_fast_allowed_tiers" field.
@@ -472,11 +469,6 @@ func ByFallbackGroupID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldFallbackGroupID, opts...).ToFunc()
 }
 
-// ByFallbackGroupIDOnInvalidRequest orders the results by the fallback_group_id_on_invalid_request field.
-func ByFallbackGroupIDOnInvalidRequest(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldFallbackGroupIDOnInvalidRequest, opts...).ToFunc()
-}
-
 // ByUnavailableFallbackGroupID orders the results by the unavailable_fallback_group_id field.
 func ByUnavailableFallbackGroupID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldUnavailableFallbackGroupID, opts...).ToFunc()
@@ -507,9 +499,9 @@ func ByResponsesImagePolicy(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldResponsesImagePolicy, opts...).ToFunc()
 }
 
-// ByAllowLive orders the results by the allow_live field.
-func ByAllowLive(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldAllowLive, opts...).ToFunc()
+// ByDefaultImageModel orders the results by the default_image_model field.
+func ByDefaultImageModel(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDefaultImageModel, opts...).ToFunc()
 }
 
 // ByOpenaiFastPolicy orders the results by the openai_fast_policy field.

@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 )
@@ -65,8 +64,8 @@ func TestIndependentSubscriptionsSpendInSavedOrder(t *testing.T) {
 
 	// Pin the exhausted grant before revoking it, so this assertion verifies
 	// that the remaining same-plan grant receives the existing key binding.
-	require.NoError(t, client.APIKey.UpdateOneID(key.ID).SetBillingMode(apikey.APIKeyBillingModeSubscription).SetPreferredSubscriptionID(second.ID).Exec(ctx))
-	_, err = service.RevokeOwnExhaustedSubscription(ctx, user.ID, second.ID)
+	require.NoError(t, client.APIKey.UpdateOneID(key.ID).SetBillingMode(billing.APIKeyBillingModeSubscription).SetPreferredSubscriptionID(second.ID).Exec(ctx))
+	_, err = service.RevokeOwnSubscription(ctx, user.ID, second.ID)
 	require.NoError(t, err)
 	firstAfter, err = store.GetByID(ctx, first.ID)
 	require.NoError(t, err)

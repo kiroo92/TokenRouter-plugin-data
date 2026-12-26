@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
@@ -33,8 +34,8 @@ func newTestMessagesToChatExchange(t *testing.T, stream bool) *convert.Exchange 
 		Route: convert.Route{
 			Client:   protocol.ProtocolAnthropicMessages,
 			Upstream: protocol.ProtocolOpenAIChatCompletions,
-			Dialect: convert.Dialect{
-				ReasoningHistory: convert.HistoryToolTurns,
+			Dialect: ir.Dialect{
+				ReasoningHistory: ir.HistoryToolTurns,
 			},
 		},
 		ClientModel: "claude-sonnet-4-5",
@@ -57,9 +58,9 @@ func newTestResponsesToChatExchange(t *testing.T, stream bool) *convert.Exchange
 		Route: convert.Route{
 			Client:   protocol.ProtocolOpenAIResponses,
 			Upstream: protocol.ProtocolOpenAIChatCompletions,
-			Dialect: convert.Dialect{
-				Tools:            convert.ToolSupportFunction,
-				ReasoningHistory: convert.HistoryToolTurns,
+			Dialect: ir.Dialect{
+				Tools:            ir.ToolSupportFunction,
+				ReasoningHistory: ir.HistoryToolTurns,
 			},
 		},
 		ClientModel: "gpt-5.4",
@@ -617,4 +618,13 @@ func TestReadRawChatConverted_RejectsCollidingUsageEnvelopeAndPreservesHeaderChu
 		require.Zero(t, gotCol.Usage.OutputTokens)
 		require.NotContains(t, sinkCol.buf.String(), `"input_tokens":42`)
 	})
+}
+
+// A sequence of individually small preamble events must not grow without
+// bound while silent-refusal detection is waiting for evidence.
+func TestChatDeliveryBoundsUnreleasedPreamble(t *testing.T) {
+	d := chatDelivery{detector: NewChatSilentRefusalDetector(SilentRefusalMinRequestBodyBytes), pendingBytes: OpenAIFirstOutputStageMaxBytes}
+	err := d.send([]string{`data: {"choices":[{"delta":{"role":"assistant"}}]}`}, func(line string) string { return line })
+	require.ErrorIs(t, err, ErrOpenAIFirstOutputStageLimit)
+	require.False(t, d.started)
 }

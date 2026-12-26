@@ -1,3 +1,4 @@
+import type { AxiosProgressEvent } from 'axios'
 import { apiClient } from './client'
 
 /**
@@ -88,6 +89,8 @@ export interface CreativeModelPricing {
   /** Token quotes require these rules. An absent or unsupported rule leaves the local estimate unavailable. */
   token_estimation?: CreativeTokenEstimation
   unit_price?: number // Default USD price per image or per request.
+  image_prices_by_quality?: Record<string, Record<string, number>> // Output rate by quality and size.
+  input_price_per_image?: number // USD per submitted source image.
   image_prices?: Record<string, number> // Tier-keyed USD per-image rates.
   input_price_per_1m?: number // USD per 1M text input tokens.
   output_price_per_1m?: number // USD per 1M text or thinking output tokens.
@@ -433,29 +436,23 @@ export async function getCreativeActiveRuns(
 }
 
 /**
- * getCreativeRun retrieves one workspace-owned run including its output
- * metadata.
- */
-export async function getCreativeRun(id: string, workspaceId: string): Promise<CreativeRun> {
-  const { data } = await apiClient.get<CreativeRun>(`/creative/runs/${encodeURIComponent(id)}`, {
-    headers: { 'X-Creative-Workspace-ID': workspaceId },
-  })
-  return data
-}
-
-/**
- * getCreativeRunOutputContent retrieves creative run output content and returns
- * the server response data. The request uses the 300000 timeout budget; the
- * returned data is a Blob for download consumers.
+ * getCreativeRunOutputContent downloads a transient image and optionally reports
+ * received bytes. The response length may be unavailable to the browser.
  */
 export async function getCreativeRunOutputContent(
   runId: string,
   index: number,
   workspaceId: string,
+  onDownloadProgress?: (event: Pick<AxiosProgressEvent, 'loaded' | 'total'>) => void,
 ): Promise<Blob> {
   const { data } = await apiClient.get<Blob>(
     `/creative/runs/${encodeURIComponent(runId)}/outputs/${encodeURIComponent(String(index))}/content`,
-    { responseType: 'blob', timeout: 300000, headers: { 'X-Creative-Workspace-ID': workspaceId } },
+    {
+      responseType: 'blob',
+      timeout: 300000,
+      headers: { 'X-Creative-Workspace-ID': workspaceId },
+      onDownloadProgress,
+    },
   )
   return data
 }

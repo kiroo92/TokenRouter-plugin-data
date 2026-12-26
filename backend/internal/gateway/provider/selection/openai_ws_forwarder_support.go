@@ -6,6 +6,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -19,7 +20,7 @@ import (
 // and returns an acquired slot or wait plan.
 // A previous Responses identifier binds continuation to the provider that created
 // its state. Response lookup is group-scoped and uses the already resolved
-// routing model; provider mapping, endpoint capability, privacy, parent health,
+// routing model; provider mapping, endpoint capability, privacy,
 // and optional database rechecks decide whether that binding can serve this
 // request.
 //
@@ -29,10 +30,6 @@ import (
 // continuation request. After eligibility, an acquired slot refreshes the
 // response affinity, while a busy provider yields a bounded wait plan so the
 // caller can retain the chain's selected provider.
-
-// HTTPResponsesContinuationUnsupportedMessage describes the client error when an
-// HTTP request carries previous_response_id for a provider without HTTP continuation.
-const HTTPResponsesContinuationUnsupportedMessage = providercore.HTTPResponsesContinuationUnsupportedMessage
 
 // selectHTTPResponseContinuation selects the provider recorded for an immutable
 // HTTP response chain. Active bound providers without HTTP continuation return a
@@ -64,7 +61,7 @@ func (s *Compatible) selectHTTPResponseContinuation(ctx context.Context, req sch
 		if selected.ReleaseFunc != nil {
 			selected.ReleaseFunc()
 		}
-		return nil, apperror.BadRequest("CONTINUATION_UNSUPPORTED", HTTPResponsesContinuationUnsupportedMessage)
+		return nil, apperror.BadRequest("CONTINUATION_UNSUPPORTED", providercore.HTTPResponsesContinuationUnsupportedMessage)
 	}
 	picker := &compatiblePicker{service: s}
 	compatible, _ := picker.isProviderRequestCompatibleReason(ctx, target, req)
@@ -114,7 +111,7 @@ func (s *Compatible) validateHTTPContinuationBoundProvider(ctx context.Context, 
 	}
 	target, routeErr := gatewayprovider.ProviderForProtocolAttempt(ctx, provider)
 	if routeErr != nil || !gatewayprovider.ExecutionProtocolTarget(target).SupportsHTTPResponsesContinuation() {
-		return apperror.BadRequest("CONTINUATION_UNSUPPORTED", HTTPResponsesContinuationUnsupportedMessage)
+		return apperror.BadRequest("CONTINUATION_UNSUPPORTED", providercore.HTTPResponsesContinuationUnsupportedMessage)
 	}
 	return nil
 }
@@ -162,7 +159,7 @@ func (s *Compatible) selectProviderByPreviousResponseIDForCapability(
 	if acquireErr == nil && result.Acquired {
 		// Affinity refresh follows slot acquisition. A write failure is logged while
 		// the selected response-chain target remains usable for the current attempt.
-		gatewayprovider.LogOpenAIWSBindResponseProviderWarn(
+		transport.LogOpenAIWSBindResponseProviderWarn(
 			derefGroupID(groupID),
 			providerID,
 			responseID,
@@ -223,10 +220,10 @@ func (s *Compatible) ResolveProviderIDByPreviousResponseIDForScheduler(
 // paths.
 //
 // The target must support continuation transport, protocol, model, capability,
-// quota, shadow health, privacy, and applicable upstream group restrictions.
+// quota, privacy, and applicable upstream group restrictions.
 // Paired snapshot and repository readers repeat relevant checks on the latest
 // database record and use that target afterward. Missing records, unschedulable
-// targets, unhealthy parents, database runtime blocks, and disabled Compact
+// targets, database runtime blocks, and disabled Compact
 // trigger best-effort deletion; request-specific compatibility failures can
 // leave the binding intact.
 func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
@@ -284,14 +281,6 @@ func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
 	if (hasOpenAIProviderGroupMetadata(provider) && !s.openAIProviderMatchesSchedulingGroup(provider, groupID)) || !s.openAIProviderPassesPrivacyRequirement(ctx, groupID, provider) {
 		return 0, nil, "", nil
 	}
-	if !s.shadowProtocolsAllowed(ctx, provider) || !providercore.ParentHealthyForShadow(gatewayprovider.ExecutionRecord(provider), func(id int64) *providercore.Record {
-		return gatewayprovider.ExecutionRecord(s.parentProviderLookup(ctx)(id))
-	}) {
-		// The shadow cannot use this parent's credentials or protocol policy for
-		// continuation. Clear affinity best-effort until selection can establish a usable parent.
-		_ = store.DeleteResponseProvider(ctx, derefGroupID(groupID), responseID)
-		return 0, nil, "", nil
-	}
 	if !gatewayprovider.ExecutionModelPolicy(provider).SupportsCompatibleRouting(ctx, routingModel) {
 		return 0, nil, "", nil
 	}
@@ -299,7 +288,7 @@ func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
 		return 0, nil, "", nil
 	}
 
-	if paused, _ := gatewayprovider.OpenAIQuotaPause(ctx, provider); paused {
+	if paused, _ := OpenAIQuotaPause(ctx, provider); paused {
 		return 0, nil, "", nil
 	}
 	if s.schedulerSnapshot != nil && s.providerRepo != nil {
@@ -319,21 +308,13 @@ func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
 		if (hasOpenAIProviderGroupMetadata(latest) && !s.openAIProviderMatchesSchedulingGroup(latest, groupID)) || !s.openAIProviderPassesPrivacyRequirement(ctx, groupID, latest) {
 			return 0, nil, "", nil
 		}
-		if !s.shadowProtocolsAllowed(ctx, latest) || !providercore.ParentHealthyForShadow(gatewayprovider.ExecutionRecord(latest), func(id int64) *providercore.Record {
-			return gatewayprovider.ExecutionRecord(s.parentProviderLookup(ctx)(id))
-		}) {
-			// Fresh target checks still require usable parent credentials and protocol
-			// policy. Remove this shadow's response affinity when that relationship fails validation.
-			_ = store.DeleteResponseProvider(ctx, derefGroupID(groupID), responseID)
-			return 0, nil, "", nil
-		}
 		if !gatewayprovider.ExecutionModelPolicy(latest).SupportsCompatibleRouting(ctx, routingModel) {
 			return 0, nil, "", nil
 		}
 		if !provideradapter.SupportsOpenAIEndpoint(gatewayprovider.ExecutionProtocolRecord(latest), requiredCapability) {
 			return 0, nil, "", nil
 		}
-		if paused, _ := gatewayprovider.OpenAIQuotaPause(ctx, latest); paused {
+		if paused, _ := OpenAIQuotaPause(ctx, latest); paused {
 			return 0, nil, "", nil
 		}
 		if s.isOpenAIProviderRequestRuntimeBlocked(ctx, latest, routingModel) {
@@ -344,7 +325,7 @@ func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
 		}
 		provider = latest
 	}
-	if requireCompact && !gatewayprovider.AllowsCompatibleCompact(provider) {
+	if requireCompact && !AllowsCompatibleCompact(provider) {
 		// Disabled Compact prevents this continuation target from serving the requested
 		// endpoint. Delete the affinity best-effort before ordinary candidate selection resumes.
 		_ = store.DeleteResponseProvider(ctx, derefGroupID(groupID), responseID)
@@ -366,7 +347,7 @@ func (s *Compatible) ResolveTransport(value *gatewayprovider.ExecutionProvider) 
 		nil {
 		view.Concurrency = value.Record.Concurrency
 	}
-	return gatewayprovider.ResolveOpenAIWSTransport(view)
+	return ResolveOpenAIWSTransport(view)
 }
 
 // supportsHTTPResponseContinuation checks native HTTP continuation eligibility

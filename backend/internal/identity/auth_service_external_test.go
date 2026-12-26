@@ -16,7 +16,6 @@ import (
 	identitytestkit "github.com/TokenFlux/TokenRouter/internal/identity/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
-	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -88,7 +87,7 @@ func TestAuthService_RegisterSnapshotsDefaultUserAPIKeyLimit(t *testing.T) {
 
 	for index, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			settings := map[string]string{identity.SettingKeyRegistrationEnabled: "true"}
+			settings := map[string]string{settingscore.SettingKeyRegistrationEnabled: "true"}
 			if tt.value != nil {
 				settings[identity.SettingKeyDefaultUserAPIKeyLimit] = *tt.value
 			}
@@ -109,8 +108,8 @@ func TestAuthService_RegisterSnapshotsDefaultUserAPIKeyLimit(t *testing.T) {
 // its earlier snapshot.
 func TestAuthService_DefaultUserAPIKeyLimitDoesNotRetroactivelyChangeUsers(t *testing.T) {
 	settings := map[string]string{
-		identity.SettingKeyRegistrationEnabled:    "true",
-		identity.SettingKeyDefaultUserAPIKeyLimit: "10",
+		settingscore.SettingKeyRegistrationEnabled: "true",
+		identity.SettingKeyDefaultUserAPIKeyLimit:  "10",
 	}
 	repo := &userRepoStub{}
 	svc := newAuthService(repo, settings, nil)
@@ -136,13 +135,13 @@ func TestAuthService_AllOAuthSourcesSnapshotDefaultUserAPIKeyLimit(t *testing.T)
 		t.Run(signupSource, func(t *testing.T) {
 			repo := &userRepoStub{}
 			svc := newAuthService(repo, map[string]string{
-				identity.SettingKeyRegistrationEnabled:    "true",
-				identity.SettingKeyDefaultUserAPIKeyLimit: "29",
+				settingscore.SettingKeyRegistrationEnabled: "true",
+				identity.SettingKeyDefaultUserAPIKeyLimit:  "29",
 			}, nil)
 			svc.RefreshTokens = &refreshTokenCacheStub{}
 			rebuildSessionForTest(svc)
 
-			_, user, err := svc.LoginOrRegisterOAuthWithTokenPair(context.Background(), fmt.Sprintf("api-limit-oauth-%d@example.com", index), "OAuth User", "", "", signupSource)
+			_, user, err := svc.AuthLoginOrRegisterOAuthWithTokenPair(context.Background(), fmt.Sprintf("api-limit-oauth-%d@example.com", index), "OAuth User", "", "", "", signupSource)
 			require.NoError(t, err)
 			require.Equal(t, 29, user.APIKeyLimit)
 			require.Equal(t, 29, repo.created[0].APIKeyLimit)
@@ -271,8 +270,8 @@ func TestAuthService_Register_InvitationCodeSingleUseUnderConcurrency(t *testing
 		redeemRepo,
 		&refreshTokenCacheStub{},
 		map[string]string{
-			identity.SettingKeyRegistrationEnabled:    "true",
-			promotion.SettingKeyInvitationCodeEnabled: "true",
+			settingscore.SettingKeyRegistrationEnabled:   "true",
+			settingscore.SettingKeyInvitationCodeEnabled: "true",
 		},
 		nil,
 	)
@@ -333,8 +332,8 @@ func TestAuthService_Register_InvitationCodeSingleUseUnderConcurrency(t *testing
 // to the verifier stub.
 func tencentCaptchaSettings() map[string]string {
 	return map[string]string{
-		identity.SettingKeyTencentCaptchaEnabled:        "true",
-		identity.SettingKeyTencentCaptchaAppID:          "123456789",
+		settingscore.SettingKeyTencentCaptchaEnabled:    "true",
+		settingscore.SettingKeyTencentCaptchaAppID:      "123456789",
 		identity.SettingKeyTencentCaptchaAppSecretKey:   "app-secret",
 		identity.SettingKeyTencentCaptchaCloudSecretID:  "cloud-secret-id",
 		identity.SettingKeyTencentCaptchaCloudSecretKey: "cloud-secret-key",
@@ -363,7 +362,7 @@ func TestVerifyCaptchaUsesTencentWhenEnabled(t *testing.T) {
 // single-provider selection rule.
 func TestVerifyCaptchaRejectsDirtyDoubleEnabledSettings(t *testing.T) {
 	settings := tencentCaptchaSettings()
-	settings[identity.SettingKeyTurnstileEnabled] = "true"
+	settings[settingscore.SettingKeyTurnstileEnabled] = "true"
 	settings[identity.SettingKeyTurnstileSecretKey] = "turnstile-secret"
 	turnstileVerifier := &turnstileVerifierSpy{}
 	tencentVerifier := &tencentCaptchaVerifierStub{response: &identity.TencentCaptchaVerifyResponse{CaptchaCode: 1}}
@@ -402,7 +401,7 @@ func TestVerifyCaptchaRequiredModeAcceptsCompleteTencentProvider(t *testing.T) {
 // the test does not verify that code.
 func TestVerifyCaptchaForRegisterSkipsDuplicateTencentTicketAfterEmailCode(t *testing.T) {
 	settings := tencentCaptchaSettings()
-	settings[identity.SettingKeyEmailVerifyEnabled] = "true"
+	settings[settingscore.SettingKeyEmailVerifyEnabled] = "true"
 	verifier := &tencentCaptchaVerifierStub{response: &identity.TencentCaptchaVerifyResponse{CaptchaCode: 1}}
 	svc := newAuthServiceForCaptchaTest(settings, true, nil, verifier)
 
@@ -473,8 +472,8 @@ func TestOptionalCaptchaReportsTheVerifiedSnapshot(t *testing.T) {
 // zero.
 func TestVerifyCaptchaRejectsEnabledTencentProviderWithIncompleteCredentials(t *testing.T) {
 	repo := &captchaSettingsStore{values: map[string]string{
-		identity.SettingKeyTencentCaptchaEnabled: "true",
-		identity.SettingKeyTencentCaptchaAppID:   "123456789",
+		settingscore.SettingKeyTencentCaptchaEnabled: "true",
+		settingscore.SettingKeyTencentCaptchaAppID:   "123456789",
 	}}
 	verifier := &tencentCaptchaVerifierStub{response: &identity.TencentCaptchaVerifyResponse{CaptchaCode: 1}}
 	svc := newAuthServiceForCaptchaRepoTest(repo, false, &turnstileVerifierSpy{}, verifier)
@@ -512,8 +511,8 @@ func TestVerifyActionCaptchaIfEnabledVerifiesTencentProof(t *testing.T) {
 // selected-provider coverage.
 func TestVerifyActionCaptchaIfEnabledDoesNotExpandTurnstileCoverage(t *testing.T) {
 	settings := map[string]string{
-		identity.SettingKeyTurnstileEnabled:   "true",
-		identity.SettingKeyTurnstileSecretKey: "turnstile-secret",
+		settingscore.SettingKeyTurnstileEnabled: "true",
+		identity.SettingKeyTurnstileSecretKey:   "turnstile-secret",
 	}
 	turnstileVerifier := &turnstileVerifierSpy{}
 	svc := newAuthServiceForCaptchaTest(settings, false, turnstileVerifier, nil)
@@ -542,7 +541,7 @@ func TestVerifyActionCaptchaIfEnabledFailsClosedOnSettingReadError(t *testing.T)
 func TestAuthService_Register_Disabled(t *testing.T) {
 	repo := &userRepoStub{}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled: "false",
+		settingscore.SettingKeyRegistrationEnabled: "false",
 	}, nil)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "", "", "", "")
@@ -568,8 +567,8 @@ func TestAuthService_Register_DisabledByDefault(t *testing.T) {
 func TestAuthService_Register_EmailVerifyEnabledButServiceNotConfigured(t *testing.T) {
 	repo := &userRepoStub{}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled: "true",
-		identity.SettingKeyEmailVerifyEnabled:  "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyEmailVerifyEnabled:  "true",
 	}, nil)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "any-code", "", "", "")
@@ -583,8 +582,8 @@ func TestAuthService_Register_EmailVerifyRequired(t *testing.T) {
 	repo := &userRepoStub{}
 	cache := &emailCacheStub{}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled: "true",
-		identity.SettingKeyEmailVerifyEnabled:  "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyEmailVerifyEnabled:  "true",
 	}, cache)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "", "", "", "")
@@ -600,8 +599,8 @@ func TestAuthService_Register_EmailVerifyInvalid(t *testing.T) {
 		data: &identity.VerificationCodeData{Code: "expected", Attempts: 0},
 	}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled: "true",
-		identity.SettingKeyEmailVerifyEnabled:  "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyEmailVerifyEnabled:  "true",
 	}, cache)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "wrong", "", "", "")
@@ -615,7 +614,7 @@ func TestAuthService_Register_EmailVerifyInvalid(t *testing.T) {
 func TestAuthService_Register_EmailExists(t *testing.T) {
 	repo := &userRepoStub{exists: true}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
 	}, nil)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "", "", "", "")
@@ -629,7 +628,7 @@ func TestAuthService_Register_EmailExists(t *testing.T) {
 func TestAuthService_Register_CheckEmailError(t *testing.T) {
 	repo := &userRepoStub{existsErr: errors.New("db down")}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
 	}, nil)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "", "", "", "")
@@ -643,7 +642,7 @@ func TestAuthService_Register_CheckEmailError(t *testing.T) {
 func TestAuthService_Register_ReservedEmail(t *testing.T) {
 	repo := &userRepoStub{}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
 	}, nil)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "linuxdo-123@linuxdo-connect.invalid", "password", "", "", "", "")
@@ -657,9 +656,9 @@ func TestAuthService_Register_ReservedEmail(t *testing.T) {
 func TestAuthService_Register_EmailDomainRegistrationLimit(t *testing.T) {
 	repo := &userRepoStub{domainCounts: map[string]int{"other.com": 1}}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                 "true",
-		identity.SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com","@company.com"]`,
-		identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled:                 "true",
+		identity.SettingKeyRegistrationEmailSuffixWhitelist:        `["@example.com","@company.com"]`,
+		settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}, nil)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "user@other.com", "password", "", "", "", "")
@@ -674,9 +673,9 @@ func TestAuthService_Register_EmailDomainRegistrationLimit(t *testing.T) {
 func TestAuthService_Register_NonWhitelistDomainAllowsFirstAccount(t *testing.T) {
 	repo := &userRepoStub{nextID: 9, domainCounts: map[string]int{"custom.example": 0}}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                 "true",
-		identity.SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
-		identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled:                 "true",
+		identity.SettingKeyRegistrationEmailSuffixWhitelist:        `["@example.com"]`,
+		settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}, nil)
 
 	_, user, err := service.RegisterWithVerification(context.Background(), "first@sub.custom.example", "password", "", "", "", "")
@@ -692,7 +691,7 @@ func TestAuthService_Register_NonWhitelistDomainAllowsFirstAccount(t *testing.T)
 func TestAuthService_Register_NonWhitelistDomainRejectedWhenQuotaDisabledByDefault(t *testing.T) {
 	repo := &userRepoStub{nextID: 9, domainCounts: map[string]int{"custom.example": 0}}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:              "true",
+		settingscore.SettingKeyRegistrationEnabled:          "true",
 		identity.SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com"]`,
 	}, nil)
 
@@ -710,9 +709,9 @@ func TestAuthService_Register_NonWhitelistDomainRejectedWhenQuotaDisabledByDefau
 func TestAuthService_Register_NonWhitelistDomainRejectedWhenQuotaExplicitlyDisabled(t *testing.T) {
 	repo := &userRepoStub{domainCounts: map[string]int{"custom.example": 0}}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                 "true",
-		identity.SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com"]`,
-		identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "false",
+		settingscore.SettingKeyRegistrationEnabled:                 "true",
+		identity.SettingKeyRegistrationEmailSuffixWhitelist:        `["@example.com"]`,
+		settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled: "false",
 	}, nil)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "first@custom.example", "password", "", "", "", "")
@@ -725,7 +724,7 @@ func TestAuthService_Register_NonWhitelistDomainRejectedWhenQuotaExplicitlyDisab
 func TestAuthService_Register_EmailSuffixAllowed(t *testing.T) {
 	repo := &userRepoStub{nextID: 8}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:              "true",
+		settingscore.SettingKeyRegistrationEnabled:          "true",
 		identity.SettingKeyRegistrationEmailSuffixWhitelist: `["example.com"]`,
 	}, nil)
 
@@ -742,30 +741,15 @@ func TestAuthService_Register_EmailSuffixAllowed(t *testing.T) {
 func TestAuthService_SendVerifyCode_EmailDomainRegistrationLimit(t *testing.T) {
 	repo := &userRepoStub{domainCounts: map[string]int{"other.com": 1}}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                 "true",
-		identity.SettingKeyRegistrationEmailSuffixWhitelist:    `["@example.com","@company.com"]`,
-		identity.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled:                 "true",
+		identity.SettingKeyRegistrationEmailSuffixWhitelist:        `["@example.com","@company.com"]`,
+		settingscore.SettingKeyRegistrationEmailDomainQuotaEnabled: "true",
 	}, nil)
 
-	err := service.SendVerifyCode(context.Background(), "user@other.com")
+	_, err := service.SendVerifyCodeAsync(context.Background(), "user@other.com")
 	require.ErrorIs(t, err, identity.ErrEmailDomainRegistrationLimit)
 	appErr := apperror.FromError(err)
 	require.Equal(t, "EMAIL_DOMAIN_REGISTRATION_LIMIT", appErr.Reason)
-}
-
-// TestAuthService_SendVerifyCode_NonWhitelistDomainRejectedWhenQuotaDisabled
-// requests synchronous verification delivery for an excluded suffix while
-// quotas are omitted. The service returns suffix-not-allowed before
-// attempting the unavailable email capability.
-func TestAuthService_SendVerifyCode_NonWhitelistDomainRejectedWhenQuotaDisabled(t *testing.T) {
-	repo := &userRepoStub{domainCounts: map[string]int{"custom.example": 0}}
-	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:              "true",
-		identity.SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com"]`,
-	}, nil)
-
-	err := service.SendVerifyCode(context.Background(), "user@custom.example")
-	require.ErrorIs(t, err, identity.ErrEmailSuffixNotAllowed)
 }
 
 // TestAuthService_SendVerifyCodeAsync_NonWhitelistDomainRejectedWhenQuotaDisabled
@@ -775,7 +759,7 @@ func TestAuthService_SendVerifyCode_NonWhitelistDomainRejectedWhenQuotaDisabled(
 func TestAuthService_SendVerifyCodeAsync_NonWhitelistDomainRejectedWhenQuotaDisabled(t *testing.T) {
 	repo := &userRepoStub{domainCounts: map[string]int{"custom.example": 0}}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:              "true",
+		settingscore.SettingKeyRegistrationEnabled:          "true",
 		identity.SettingKeyRegistrationEmailSuffixWhitelist: `["@example.com"]`,
 	}, nil)
 
@@ -790,7 +774,7 @@ func TestAuthService_SendVerifyCodeAsync_NonWhitelistDomainRejectedWhenQuotaDisa
 func TestAuthService_Register_CreateError(t *testing.T) {
 	repo := &userRepoStub{createErr: errors.New("create failed")}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
 	}, nil)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "", "", "", "")
@@ -804,7 +788,7 @@ func TestAuthService_Register_CreateError(t *testing.T) {
 func TestAuthService_Register_CreateEmailExistsRace(t *testing.T) {
 	repo := &userRepoStub{createErr: identity.ErrEmailExists}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
 	}, nil)
 
 	_, _, err := service.RegisterWithVerification(context.Background(), "user@test.com", "password", "", "", "", "")
@@ -818,7 +802,7 @@ func TestAuthService_Register_CreateEmailExistsRace(t *testing.T) {
 func TestAuthService_Register_Success(t *testing.T) {
 	repo := &userRepoStub{nextID: 5}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                 "true",
+		settingscore.SettingKeyRegistrationEnabled:             "true",
 		identity.SettingKeyAuthSourceDefaultEmailGrantOnSignup: "false",
 	}, nil)
 
@@ -843,7 +827,7 @@ func TestAuthService_Register_AssignsDefaultSubscriptions(t *testing.T) {
 	repo := &userRepoStub{nextID: 42}
 	assigner := &defaultSubscriptionAssignerStub{}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                 "true",
+		settingscore.SettingKeyRegistrationEnabled:             "true",
 		billing.SettingKeyDefaultSubscriptions:                 `[{"plan_id":11},{"plan_id":12}]`,
 		identity.SettingKeyAuthSourceDefaultEmailGrantOnSignup: "false",
 	}, nil)
@@ -866,7 +850,7 @@ func TestAuthService_Register_UsesEmailAuthSourceDefaultsWhenGrantEnabled(t *tes
 	repo := &userRepoStub{nextID: 52}
 	assigner := &defaultSubscriptionAssignerStub{}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                 "true",
+		settingscore.SettingKeyRegistrationEnabled:             "true",
 		billing.SettingKeyDefaultSubscriptions:                 `[{"plan_id":91}]`,
 		identity.SettingKeyAuthSourceDefaultEmailBalance:       "12.5",
 		identity.SettingKeyAuthSourceDefaultEmailConcurrency:   "7",
@@ -892,7 +876,7 @@ func TestAuthService_Register_GrantOnSignupFalseFallsBackToGlobalDefaults(t *tes
 	repo := &userRepoStub{nextID: 53}
 	assigner := &defaultSubscriptionAssignerStub{}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                 "true",
+		settingscore.SettingKeyRegistrationEnabled:             "true",
 		billing.SettingKeyDefaultSubscriptions:                 `[{"plan_id":31}]`,
 		identity.SettingKeyAuthSourceDefaultEmailBalance:       "99",
 		identity.SettingKeyAuthSourceDefaultEmailConcurrency:   "88",
@@ -918,7 +902,7 @@ func TestAuthService_Register_GrantOnSignupMergesSourceOverridesWithGlobalDefaul
 	repo := &userRepoStub{nextID: 54}
 	assigner := &defaultSubscriptionAssignerStub{}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                 "true",
+		settingscore.SettingKeyRegistrationEnabled:             "true",
 		billing.SettingKeyDefaultSubscriptions:                 `[{"plan_id":31}]`,
 		identity.SettingKeyAuthSourceDefaultEmailBalance:       "9.5",
 		identity.SettingKeyAuthSourceDefaultEmailConcurrency:   "5",
@@ -944,7 +928,7 @@ func TestAuthService_LoginOrRegisterOAuthWithTokenPair_UsesLinuxDoAuthSourceDefa
 	repo := &userRepoStub{nextID: 61}
 	assigner := &defaultSubscriptionAssignerStub{}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                   "true",
+		settingscore.SettingKeyRegistrationEnabled:               "true",
 		billing.SettingKeyDefaultSubscriptions:                   `[{"plan_id":81}]`,
 		identity.SettingKeyAuthSourceDefaultLinuxDoBalance:       "21.75",
 		identity.SettingKeyAuthSourceDefaultLinuxDoConcurrency:   "9",
@@ -955,7 +939,7 @@ func TestAuthService_LoginOrRegisterOAuthWithTokenPair_UsesLinuxDoAuthSourceDefa
 	service.RefreshTokens = &refreshTokenCacheStub{}
 	rebuildSessionForTest(service)
 
-	tokenPair, user, err := service.LoginOrRegisterOAuthWithTokenPair(context.Background(), "linuxdo-123@linuxdo-connect.invalid", "linuxdo_user", "", "", "linuxdo")
+	tokenPair, user, err := service.AuthLoginOrRegisterOAuthWithTokenPair(context.Background(), "linuxdo-123@linuxdo-connect.invalid", "linuxdo_user", "", "", "", "linuxdo")
 	require.NoError(t, err)
 	require.NotNil(t, tokenPair)
 	require.NotNil(t, user)
@@ -985,7 +969,7 @@ func TestAuthService_LoginOrRegisterOAuthWithTokenPair_ExistingUserDoesNotGrantA
 	repo := &userRepoStub{user: existing}
 	assigner := &defaultSubscriptionAssignerStub{}
 	service := newAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:                   "true",
+		settingscore.SettingKeyRegistrationEnabled:               "true",
 		identity.SettingKeyAuthSourceDefaultLinuxDoBalance:       "21.75",
 		identity.SettingKeyAuthSourceDefaultLinuxDoConcurrency:   "9",
 		identity.SettingKeyAuthSourceDefaultLinuxDoSubscriptions: `[{"plan_id":22}]`,
@@ -995,7 +979,7 @@ func TestAuthService_LoginOrRegisterOAuthWithTokenPair_ExistingUserDoesNotGrantA
 	service.RefreshTokens = &refreshTokenCacheStub{}
 	rebuildSessionForTest(service)
 
-	tokenPair, user, err := service.LoginOrRegisterOAuthWithTokenPair(context.Background(), existing.Email, "linuxdo_user", "", "", "linuxdo")
+	tokenPair, user, err := service.AuthLoginOrRegisterOAuthWithTokenPair(context.Background(), existing.Email, "linuxdo_user", "", "", "", "linuxdo")
 	require.NoError(t, err)
 	require.NotNil(t, tokenPair)
 	require.Equal(t, existing.ID, user.ID)
@@ -1129,10 +1113,10 @@ func TestCanBypassRegistrationDisabledForOAuth(t *testing.T) {
 func TestAuthService_VerifyTurnstileForRegister_SkipWhenEmailVerifyCodeProvided(t *testing.T) {
 	verifier := &turnstileVerifierSpy{}
 	service := newAuthServiceForRegisterTurnstileTest(map[string]string{
-		identity.SettingKeyEmailVerifyEnabled:  "true",
-		identity.SettingKeyTurnstileEnabled:    "true",
-		identity.SettingKeyTurnstileSecretKey:  "secret",
-		identity.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyEmailVerifyEnabled:  "true",
+		settingscore.SettingKeyTurnstileEnabled:    "true",
+		identity.SettingKeyTurnstileSecretKey:      "secret",
+		settingscore.SettingKeyRegistrationEnabled: "true",
 	}, verifier)
 
 	err := service.VerifyCaptchaForRegister(context.Background(), identity.CaptchaProof{TurnstileToken: ""}, "127.0.0.1", "123456")
@@ -1147,9 +1131,9 @@ func TestAuthService_VerifyTurnstileForRegister_SkipWhenEmailVerifyCodeProvided(
 func TestAuthService_VerifyTurnstileForRegister_RequireWhenVerifyCodeMissing(t *testing.T) {
 	verifier := &turnstileVerifierSpy{}
 	service := newAuthServiceForRegisterTurnstileTest(map[string]string{
-		identity.SettingKeyEmailVerifyEnabled: "true",
-		identity.SettingKeyTurnstileEnabled:   "true",
-		identity.SettingKeyTurnstileSecretKey: "secret",
+		settingscore.SettingKeyEmailVerifyEnabled: "true",
+		settingscore.SettingKeyTurnstileEnabled:   "true",
+		identity.SettingKeyTurnstileSecretKey:     "secret",
 	}, verifier)
 
 	err := service.VerifyCaptchaForRegister(context.Background(), identity.CaptchaProof{TurnstileToken: ""}, "127.0.0.1", "")
@@ -1163,9 +1147,9 @@ func TestAuthService_VerifyTurnstileForRegister_RequireWhenVerifyCodeMissing(t *
 func TestAuthService_VerifyTurnstileForRegister_NoSkipWhenEmailVerifyDisabled(t *testing.T) {
 	verifier := &turnstileVerifierSpy{}
 	service := newAuthServiceForRegisterTurnstileTest(map[string]string{
-		identity.SettingKeyEmailVerifyEnabled: "false",
-		identity.SettingKeyTurnstileEnabled:   "true",
-		identity.SettingKeyTurnstileSecretKey: "secret",
+		settingscore.SettingKeyEmailVerifyEnabled: "false",
+		settingscore.SettingKeyTurnstileEnabled:   "true",
+		identity.SettingKeyTurnstileSecretKey:     "secret",
 	}, verifier)
 
 	err := service.VerifyCaptchaForRegister(context.Background(), identity.CaptchaProof{TurnstileToken: "turnstile-token"}, "127.0.0.1", "123456")
@@ -1179,7 +1163,7 @@ func TestAuthService_VerifyTurnstileForRegister_NoSkipWhenEmailVerifyDisabled(t 
 // logging observers and the required flag, while account/session storage is
 // absent because callers exercise CAPTCHA entry points.
 func newAuthServiceForCaptchaRepoTest(repo *captchaSettingsStore, required bool, turnstileVerifier identity.TurnstileVerifier, tencentVerifier identity.TencentCaptchaVerifier) *identity.AuthService {
-	runtime := identity.NewRuntimeSettings(repo, settingscore.ErrSettingNotFound)
+	runtime := identity.NewRuntimeSettings(repo)
 	turnstile := identity.NewTurnstileService(runtime, turnstileVerifier)
 	turnstile.SetObserver(logging.LegacyPrintf)
 	tencent := identity.NewTencentCaptchaService(runtime, tencentVerifier)
@@ -1238,7 +1222,7 @@ func newEmailNormalizationAuthService(repo identity.UserRepository, settings map
 func TestAuthService_Register_UsesNormalizedEmailLookupWhenEnabled(t *testing.T) {
 	repo := &emailNormalizationRepoStub{existsByNormalized: true}
 	svc := newEmailNormalizationAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled:            "true",
+		settingscore.SettingKeyRegistrationEnabled:        "true",
 		identity.SettingKeyRegistrationEmailNormalization: "true",
 	})
 
@@ -1256,7 +1240,7 @@ func TestAuthService_Register_UsesNormalizedEmailLookupWhenEnabled(t *testing.T)
 func TestAuthService_Register_SkipsNormalizedLookupWhenDisabled(t *testing.T) {
 	repo := &emailNormalizationRepoStub{}
 	svc := newEmailNormalizationAuthService(repo, map[string]string{
-		identity.SettingKeyRegistrationEnabled: "true",
+		settingscore.SettingKeyRegistrationEnabled: "true",
 	})
 
 	_, user, err := svc.RegisterWithVerification(context.Background(), "Y.o.u.r.N.a.m.e+abc@example.com", "password", "", "", "", "")

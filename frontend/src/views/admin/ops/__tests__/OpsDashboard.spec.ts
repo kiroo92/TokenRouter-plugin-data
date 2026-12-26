@@ -45,15 +45,18 @@ vi.mock('vue-i18n', async (importOriginal) => {
   }
 })
 
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/adminSettings', () => ({
   useAdminSettingsStore: () => ({
     opsMonitoringEnabled: true,
     fetch: mocks.settingsFetch,
   }),
+}))
+
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showError: vi.fn() }),
 }))
 
-vi.mock('@/api', () => ({
+vi.mock('@/api/admin', () => ({
   adminAPI: {
     groups: { getAll: mocks.getGroups },
   },
@@ -73,7 +76,7 @@ vi.mock('@/api/admin/ops', () => ({
 import OpsDashboard from '../OpsDashboard.vue'
 import OpsDashboardHeader from '../components/OpsDashboardHeader.vue'
 import OpsRequestDetailsModal from '../components/OpsRequestDetailsModal.vue'
-import { LATENCY_BUCKET_STORAGE_KEY } from '../latencyBuckets'
+import { defaultLatencyBucketBoundaries, LATENCY_BUCKET_STORAGE_KEY } from '../latencyBuckets'
 
 // Dialog and layout doubles render slots, while inactive panel doubles keep the
 // fixture focused on dashboard request coordination.
@@ -154,7 +157,7 @@ describe('OpsDashboard latency bucket refresh', () => {
         start_time: '',
         end_time: '',
         platform: '',
-        bucket_boundaries_ms: params.bucket_boundaries_ms ?? [100, 200, 500, 1000, 2000],
+        bucket_boundaries_ms: params.bucket_boundaries_ms ?? defaultLatencyBucketBoundaries(),
         total_requests: 0,
         buckets: [],
       }),
@@ -212,6 +215,31 @@ describe('OpsDashboard latency bucket refresh', () => {
     wrapper.unmount()
   })
 
+  // Explicit millisecond cutoffs remain valid even if they once matched
+  // the defaults. Reset removes the override from both storage and the URL.
+  it('保留显式设置的毫秒边界，恢复默认值后清除偏好', async () => {
+    const custom = '100,200,500,1000,2000'
+    route.query = { latency_bounds: custom }
+    localStorage.setItem(LATENCY_BUCKET_STORAGE_KEY, custom)
+    const wrapper = mountDashboard()
+    await flushPromises()
+    expect(mocks.getLatencyHistogram).toHaveBeenCalledWith(
+      expect.objectContaining({ bucket_boundaries_ms: [100, 200, 500, 1000, 2000] }),
+      expect.any(Object),
+    )
+    wrapper
+      .getComponent(LatencyChartStub)
+      .vm.$emit('update:bucketBoundaries', defaultLatencyBucketBoundaries())
+    await flushPromises()
+    expect(mocks.getLatencyHistogram).toHaveBeenLastCalledWith(
+      expect.objectContaining({ bucket_boundaries_ms: defaultLatencyBucketBoundaries() }),
+      expect.any(Object),
+    )
+    expect(localStorage.getItem(LATENCY_BUCKET_STORAGE_KEY)).toBeNull()
+    expect(mocks.routerReplace).toHaveBeenCalledWith({ query: {} })
+    wrapper.unmount()
+  })
+
   // The header selects a custom window and then changes its bounds again. Both
   // request-detail props and overview queries must follow each timestamp
   // selection while the mode remains custom.
@@ -258,7 +286,7 @@ describe('OpsDashboard latency bucket refresh', () => {
     await flushPromises()
 
     expect(mocks.getLatencyHistogram).toHaveBeenCalledWith(
-      expect.objectContaining({ bucket_boundaries_ms: [100, 200, 500, 1000, 2000] }),
+      expect.objectContaining({ bucket_boundaries_ms: defaultLatencyBucketBoundaries() }),
       expect.any(Object),
     )
     expect(mocks.routerReplace).toHaveBeenCalledWith({ query: {} })

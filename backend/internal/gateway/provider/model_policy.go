@@ -7,8 +7,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
@@ -84,16 +86,16 @@ func (p ModelPolicy) Prepared() ModelPolicy {
 	return p
 }
 
-// configuredModels returns concrete candidates from the prepared model-rule
+// ConfiguredModels returns concrete candidates from the prepared model-rule
 // snapshot. Callers prepare the policy before enumeration so finite configured
 // candidates are available without consulting the full metadata catalogue.
-func (p ModelPolicy) configuredModels() []string {
+func (p ModelPolicy) ConfiguredModels() []string {
 	return p.models.ConfiguredModels()
 }
 
-// matchedEfforts returns canonical effort labels that match requested in
+// MatchedEfforts returns canonical effort labels that match requested in
 // configured effort_model_mapping rules, using prepared rules when available.
-func (p ModelPolicy) matchedEfforts(requested string) []string {
+func (p ModelPolicy) MatchedEfforts(requested string) []string {
 	if p.Record == nil || requested == "" {
 		return nil
 	}
@@ -255,7 +257,7 @@ func (p ModelPolicy) RawChat() bool {
 			return false
 		}
 	}
-	return provider.ResolveUpstreamTextProtocol(p.Record.Extra, provider.TextProtocolResponses) == provider.TextProtocolChatCompletions
+	return provider.ResolveUpstreamTextProtocol(p.Record.Extra, openai.TextProtocolResponses) == openai.TextProtocolChatCompletions
 }
 
 // OpenAIUpstream resolves the outbound model for ordinary or Compact
@@ -411,7 +413,7 @@ func (p ModelPolicy) SupportsAnyEffort(ctx context.Context, model string) bool {
 	if p.Supports(ctx, model) {
 		return true
 	}
-	for _, effort := range p.matchedEfforts(model) {
+	for _, effort := range p.MatchedEfforts(model) {
 		variantCtx := requeststate.WithRoutingReasoningEffort(ctx, effort)
 		if p.WithEffort(effort).Supports(variantCtx, model) {
 			return true
@@ -500,7 +502,7 @@ func (p ModelPolicy) LimitKeys(ctx context.Context, requested string) []string {
 	case capability.PlatformOpenAI:
 		// A text model can invoke image generation through tools. Request intent
 		// therefore joins declared output evidence when assigning the shared image cooldown scope.
-		images := requeststate.OpenAIImageGenerationIntentFromContext(ctx)
+		images := requeststate.OpenAIImageGenerationIntentFromContext(ctx) || requeststate.ImageIntentFromContext(ctx).Explicit
 		if !images {
 			// Mixed-output models can serve ordinary text requests. Apply the shared
 			// image cooldown only to an image-only target or explicit image intent.
@@ -530,32 +532,39 @@ func (p ModelPolicy) AllowsModel(ctx context.Context, model string) bool {
 	return p.Record.ModelRateLimitAllows(p.LimitKeys(ctx, model))
 }
 
-// ListingModels returns usable upstream identities in encounter order,
-// deduplicating names after case folding. A nil record or disallowed model
-// window returns an allocated empty result.
-//
-// Antigravity evaluates plain and thinking contexts separately, checking both
-// window permission and support before resolving each route. When
-// effort_model_mapping matches requested, listing evaluates the ordinary route
-// alongside each matched effort branch and includes only supported, permitted
-// targets so effort-only aliases do not emit unwhitelisted base spellings.
-func (p ModelPolicy) ListingModels(ctx context.Context, requested string) []string {
-	models := make([]string, 0, 2)
-	seen := make(map[string]struct{}, 2)
-	add := func(model string) {
+// UpstreamVariants preserves model identity and effort eligibility in one pass.
+func (p ModelPolicy) UpstreamVariants(ctx context.Context, requested string) []routing.CatalogueModel {
+	models := make([]routing.CatalogueModel, 0, 2)
+	if p.Record == nil {
+		return models
+	}
+	efforts := p.MatchedEfforts(requested)
+	seen := make(map[string]int, 2)
+	add := func(model, effort string) {
 		model = strings.TrimSpace(model)
 		if model == "" {
 			return
 		}
 		key := strings.ToLower(model)
-		if _, exists := seen[key]; exists {
+		index, found := seen[key]
+		if !found {
+			index = len(models)
+			seen[key] = index
+			models = append(models, routing.CatalogueModel{ID: model})
+		}
+		if len(efforts) == 0 {
 			return
 		}
-		seen[key] = struct{}{}
-		models = append(models, model)
-	}
-	if p.Record == nil {
-		return models
+		// A single identity can serve both ordinary and mapped requests.
+		if models[index].Scope == nil {
+			models[index].Scope = &routing.CatalogueEffortScope{Overrides: efforts, Strip: provider.StripEffortOnEffortModelMapping(p.Record)}
+		}
+		scope := models[index].Scope
+		if effort == "" {
+			scope.Ordinary = true
+		} else {
+			scope.Matched = append(scope.Matched, effort)
+		}
 	}
 	addVariant := func(variantCtx context.Context, policy ModelPolicy, requireSupport bool) {
 		if policy.Record.Platform == capability.PlatformAntigravity {
@@ -563,11 +572,11 @@ func (p ModelPolicy) ListingModels(ctx context.Context, requested string) []stri
 			// Evaluate both contexts before deduplication so one rejected variant cannot hide the other.
 			plain := requeststate.WithThinkingEnabled(variantCtx, false)
 			if policy.AllowsModel(plain, requested) && policy.Supports(plain, requested) {
-				add(policy.UpstreamModel(plain, requested))
+				add(policy.UpstreamModel(plain, requested), policy.Effort)
 			}
 			thinking := requeststate.WithThinkingEnabled(variantCtx, true)
 			if policy.AllowsModel(thinking, requested) && policy.Supports(thinking, requested) {
-				add(policy.UpstreamModel(thinking, requested))
+				add(policy.UpstreamModel(thinking, requested), policy.Effort)
 			}
 			return
 		}
@@ -577,10 +586,9 @@ func (p ModelPolicy) ListingModels(ctx context.Context, requested string) []stri
 		if requireSupport && !policy.Supports(variantCtx, requested) {
 			return
 		}
-		add(policy.UpstreamModel(variantCtx, requested))
+		add(policy.UpstreamModel(variantCtx, requested), policy.Effort)
 	}
 
-	efforts := p.matchedEfforts(requested)
 	if len(efforts) == 0 {
 		addVariant(ctx, p, false)
 		return models
@@ -634,3 +642,21 @@ func ErrorSchedulingModel(billingModel, upstreamModel string) string {
 	}
 	return strings.TrimSpace(billingModel)
 }
+
+// SupportsCompatibleRouting trims the candidate model before applying
+// execution support rules. A blank model returns true even with a missing
+// record; nonblank models require a record and its platform-specific support
+// decision.
+func (p ModelPolicy) SupportsCompatibleRouting(ctx context.Context, model string) bool {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return true
+	}
+	if p.Record == nil {
+		return false
+	}
+	return p.Supports(ctx, model)
+}
+
+// Mapping returns a copy of the prepared provider mapping for catalogue enumeration.
+func (p ModelPolicy) Mapping() map[string]string { return p.models.Mapping() }

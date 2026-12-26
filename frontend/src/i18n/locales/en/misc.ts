@@ -26,6 +26,7 @@ export default {
     videoPricing: 'Video Pricing',
     perSecond: '/ second',
     defaultVideoPrice: 'Other resolutions',
+    sourceImage: 'Input image',
     perImage: '/ image',
     defaultRequestPrice: 'Per request',
     unitCalls: 'Calls',
@@ -94,6 +95,8 @@ export default {
       expandTo7d: 'View last 7 days',
       expandTo30d: 'View last 30 days',
       loadFailed: 'Failed to load runtime metrics',
+      lowSampleLegend: 'Low sample',
+      lowSamplePoint: 'Limited data for this period. Interpret with caution.',
       lowSampleHint: 'Sample volume is low in this range; values may fluctuate.',
       rangeTooLong: 'Custom range cannot exceed 90 days',
       metrics: {
@@ -139,7 +142,6 @@ export default {
       grok_custom_voices: 'Custom voices',
       grok_voice_realtime: 'Realtime voice',
       openai_responses_websocket: 'Responses WebSocket',
-      openai_live: 'Live',
       openai_responses_compact: 'Responses Compact',
       openai_alpha_search: 'Alpha Search',
       deepseek_search: 'DeepSeek Search',
@@ -243,6 +245,8 @@ export default {
     viewChangelog: 'View Changelog',
     refresh: 'Refresh',
     sourceMode: 'Source Build',
+    checkFailed: 'Could not check for updates. Refresh to try again.',
+    cachedCheckFailed: 'Refresh failed. Last known release: {version}.',
     sourceModeHint: 'Source build, use git pull to update',
     updateNow: 'Update Now',
     updating: 'Updating...',
@@ -381,11 +385,11 @@ export default {
     allGroups: 'All groups',
     restrictedGroups: 'Restricted groups',
     revoke: 'Revoke plan',
-    revokeTitle: 'Revoke exhausted plan',
+    revokeTitle: 'Revoke the current plan?',
     revokeConfirmWithReplacement:
-      'This subscription has exhausted its highest quota. Revoking it takes effect immediately and rebinds its API keys to an available successor of the same plan. Other independent subscriptions keep their own expiration dates. This action is not refundable and cannot be undone by you.',
+      'You will lose any unused quota and remaining time. Revoking it takes effect immediately and rebinds its API keys to an available successor of the same plan. Other independent subscriptions keep their own expiration dates. This action is not refundable and cannot be undone by you.',
     revokeConfirmWithoutReplacement:
-      'This subscription has exhausted its highest quota. Revoking it takes effect immediately. Without a same-plan successor, keys pinned to it become unavailable. Automatic billing keys continue selecting available subscriptions in your saved order. This action is not refundable and cannot be undone by you.',
+      'You will lose any unused quota and remaining time. Revoking it takes effect immediately. Without a same-plan successor, keys pinned to it become unavailable. Automatic billing keys continue selecting available subscriptions in your saved order. This action is not refundable and cannot be undone by you.',
     revokeSuccessWithReplacement: 'Plan revoked and {count} API key(s) rebound to the next pack.',
     revokeSuccess: 'Plan revoked successfully. API keys rebound: 0.',
     revokeFailed:
@@ -774,6 +778,7 @@ export default {
       actions: 'Actions',
       requestRefund: 'Request Refund',
       invoice: 'Invoice',
+      paymentDocument: 'Invoice or receipt',
     },
     billing: {
       title: 'Billing details',
@@ -856,6 +861,10 @@ export default {
       USER_INACTIVE: 'Your account is disabled.',
       BALANCE_PAYMENT_DISABLED: 'Balance recharge has been disabled.',
       INVALID_AMOUNT: 'Invalid amount.',
+      PAYMENT_QUOTE_CHANGED:
+        'The exchange rate or payment amount changed. Review the new total and submit again.',
+      quoteRefreshFailed:
+        'The payment total changed and the new quote could not be loaded. Refresh the page to try again.',
       PAYMENT_CURRENCY_RATE_MISSING:
         'Exchange rate for the selected payment currency is not configured. Choose another payment method or contact an administrator.',
       INVALID_PAYMENT_BASE_CURRENCY:
@@ -1005,12 +1014,13 @@ export default {
         channels: 'Channels',
         plans: 'Plans',
       },
-      todayRevenue: 'Today Revenue',
-      totalRevenue: 'Total Revenue',
-      todayOrders: 'Today Orders',
-      orderCount: 'Order Count',
-      avgAmount: 'Average Amount',
-      avgBalanceUnitPurchaseUnitPrice: 'Avg {unitName} Purchase Unit Price',
+      todayRevenue: 'Today’s revenue',
+      totalRevenue: 'Period revenue',
+      selectedPeriod: 'Period',
+      orderCount: 'Order count',
+      avgAmount: 'Avg. order value',
+      avgBalanceUnitPurchaseUnitPrice: 'Avg. unit price ({unitName})',
+      purchaseOrderCount: '{total} order | {total} orders',
       revenue: 'Revenue',
       dailyRevenue: 'Daily Revenue',
       paymentDistribution: 'Payment Distribution',

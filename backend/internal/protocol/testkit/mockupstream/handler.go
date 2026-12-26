@@ -260,7 +260,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		baseRec.CheckErrors = []string{fmt.Sprintf("read request body: %v", readErr)}
 		errProtocol := endpoint.Protocol
 		if errProtocol == "" {
-			errProtocol = protocolOpenAIResponses
+			errProtocol = string(protocol.ProtocolOpenAIResponses)
 		}
 		respHeaders, respBody := prepareProviderError(errProtocol, http.StatusBadRequest, "$", baseRec.CheckErrors[0])
 		baseRec.ResponseStatus = http.StatusBadRequest
@@ -285,7 +285,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !hasEndpoint {
-		respHeaders, respBody := prepareProviderError(protocolAnthropicMessages, http.StatusNotFound, "", fmt.Sprintf("unrecognized upstream path %q", r.URL.Path))
+		respHeaders, respBody := prepareProviderError(string(protocol.ProtocolAnthropicMessages), http.StatusNotFound, "", fmt.Sprintf("unrecognized upstream path %q", r.URL.Path))
 		baseRec.ResponseStatus = http.StatusNotFound
 		baseRec.ResponseHeaders = respHeaders.Clone()
 		baseRec.ResponseBody = bytes.Clone(respBody)
@@ -620,7 +620,7 @@ func (h *Handler) resolveReply(
 		)
 	}
 
-	view := convert.ClientView{
+	view := ir.ClientView{
 		Model:   summary.Model,
 		Request: decodedReq.Clone(),
 		Runtime: h.newSyntheticRuntime(),
@@ -681,7 +681,7 @@ func (h *Handler) resolveReply(
 			contentType: "application/json",
 		}, nil
 	}
-	synthEvents := synthesizeEventsFromResponse(reply.Response)
+	synthEvents := reply.Response.Events()
 	rawSSE, err := encodeEventsToSSE(proto, view, synthEvents)
 	if err != nil {
 		return resolvedReply{}, err
@@ -693,14 +693,14 @@ func (h *Handler) resolveReply(
 }
 
 // newSyntheticRuntime builds a deterministic Runtime for one synthesized reply.
-func (h *Handler) newSyntheticRuntime() convert.Runtime {
+func (h *Handler) newSyntheticRuntime() ir.Runtime {
 	h.mu.Lock()
 	h.synthSeq++
 	base := h.synthSeq
 	h.mu.Unlock()
 
 	sub := 0
-	return convert.Runtime{
+	return ir.Runtime{
 		Now: func() time.Time { return time.Unix(defaultSyntheticUnix, 0).UTC() },
 		NewID: func(prefix string) string {
 			sub++
@@ -716,7 +716,7 @@ func (h *Handler) newSyntheticRuntime() convert.Runtime {
 }
 
 // encodeEventsToSSE encodes events through proto's StreamEncoder and formats wire SSE bytes.
-func encodeEventsToSSE(proto protocol.ProtocolID, view convert.ClientView, events []ir.Event) ([]byte, error) {
+func encodeEventsToSSE(proto protocol.ProtocolID, view ir.ClientView, events []ir.Event) ([]byte, error) {
 	enc, err := convert.NewStreamEncoder(proto, view)
 	if err != nil {
 		return nil, err
@@ -732,102 +732,6 @@ func encodeEventsToSSE(proto protocol.ProtocolID, view convert.ClientView, event
 		}
 	}
 	return out, nil
-}
-
-// synthesizeEventsFromResponse converts a buffered ir.Response into a canonical
-// sequential ir.Event slice suitable for StreamEncoder synthesis.
-func synthesizeEventsFromResponse(resp *ir.Response) []ir.Event {
-	events := []ir.Event{{
-		Kind: ir.EventResponseStart,
-		Response: &ir.ResponseMeta{
-			ID:          resp.ID,
-			Model:       resp.Model,
-			CreatedAt:   resp.CreatedAt,
-			ServiceTier: resp.ServiceTier,
-		},
-	}}
-	for i, part := range resp.Parts {
-		skel := partSkeletonForStream(part)
-		events = append(events, ir.Event{
-			Kind:  ir.EventPartStart,
-			Index: i,
-			Part:  &skel,
-		})
-		switch part.Kind {
-		case ir.PartText, ir.PartRefusal:
-			if part.Text != "" {
-				events = append(events, ir.Event{
-					Kind:  ir.EventPartDelta,
-					Index: i,
-					Delta: &ir.Delta{Text: part.Text},
-				})
-			}
-		case ir.PartReasoning:
-			if part.Reasoning != nil && !part.Reasoning.Redacted {
-				for _, seg := range part.Reasoning.Segments {
-					if seg != "" {
-						events = append(events, ir.Event{
-							Kind:  ir.EventPartDelta,
-							Index: i,
-							Delta: &ir.Delta{Text: seg},
-						})
-					}
-				}
-			}
-		case ir.PartToolCall:
-			if part.Call != nil && part.Call.Arguments != "" && part.Call.Tool.Kind != ir.ToolClientSearch {
-				events = append(events, ir.Event{
-					Kind:  ir.EventPartDelta,
-					Index: i,
-					Delta: &ir.Delta{Arguments: part.Call.Arguments},
-				})
-			}
-		}
-		endCopy := part.Clone()
-		events = append(events, ir.Event{
-			Kind:  ir.EventPartEnd,
-			Index: i,
-			Part:  &endCopy,
-		})
-	}
-	if resp.Usage != nil {
-		events = append(events, ir.Event{
-			Kind:  ir.EventUsage,
-			Usage: resp.Usage.Clone(),
-		})
-	}
-	fin := resp.Finish
-	if fin.Reason == "" {
-		fin.Reason = ir.FinishStop
-	}
-	events = append(events, ir.Event{
-		Kind:        ir.EventResponseEnd,
-		Finish:      &fin,
-		ServiceTier: resp.ServiceTier,
-	})
-	return events
-}
-
-// partSkeletonForStream builds an EventPartStart skeleton from a completed ir.Part.
-func partSkeletonForStream(part ir.Part) ir.Part {
-	skel := part.Clone()
-	switch skel.Kind {
-	case ir.PartText, ir.PartRefusal:
-		skel.Text = ""
-	case ir.PartReasoning:
-		if skel.Reasoning != nil {
-			skel.Reasoning.Segments = nil
-			if !skel.Reasoning.Redacted {
-				skel.Reasoning.Token = nil
-			}
-		}
-	case ir.PartToolCall:
-		if skel.Call != nil {
-			skel.Call.Arguments = ""
-			skel.Call.Token = nil
-		}
-	}
-	return skel
 }
 
 // resolveRawReply loads verbatim wire bytes from inline Reply.Raw text or from
@@ -1143,7 +1047,7 @@ func prepareProviderError(protocolID string, status int, param, message string) 
 // identifiers fall back to the OpenAI error envelope shape.
 func formatProviderErrorBody(protocolID string, status int, param, message string) []byte {
 	switch protocolID {
-	case protocolAnthropicMessages:
+	case string(protocol.ProtocolAnthropicMessages):
 		errType := "invalid_request_error"
 		switch {
 		case status == http.StatusUnauthorized:
@@ -1167,7 +1071,7 @@ func formatProviderErrorBody(protocolID string, status int, param, message strin
 			return raw
 		}
 
-	case protocolGeminiGenerateContent:
+	case string(protocol.ProtocolGeminiGenerateContent):
 		grpcStatus := "INVALID_ARGUMENT"
 		switch {
 		case status == http.StatusUnauthorized:

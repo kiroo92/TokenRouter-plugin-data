@@ -5,16 +5,13 @@
         <div class="flex flex-col justify-between gap-2 lg:flex-row lg:items-start">
           <!-- Search and filter controls wrap together on narrow layouts. -->
           <div class="flex min-w-0 flex-1 flex-nowrap items-center gap-2">
-            <div class="input-icon-wrap min-w-0 flex-1 sm:flex-none sm:w-64">
-              <Icon name="search" size="md" class="input-icon text-gray-400 dark:text-gray-500" />
-              <input
-                v-model="searchQuery"
-                type="text"
-                :placeholder="t('admin.groups.searchGroups')"
-                class="input input-has-icon"
-                @input="handleSearch"
-              />
-            </div>
+            <SearchInput
+              v-model="searchQuery"
+              class="min-w-0 flex-1 sm:flex-none sm:w-64"
+              :placeholder="t('admin.groups.searchGroups')"
+              :aria-label="t('admin.groups.searchGroups')"
+              @search="handleSearch"
+            />
             <FilterDropdown :active-count="activeFilterCount" @reset="resetGroupFilters">
               <FilterField :label="t('admin.groups.columns.status')" icon="checkCircle">
                 <FilterOptions
@@ -415,6 +412,7 @@ import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import FilterDropdown from '@/components/common/FilterDropdown.vue'
 import FilterField from '@/components/common/FilterField.vue'
 import FilterOptions from '@/components/common/FilterOptions.vue'
@@ -643,14 +641,6 @@ const closeGroupActionMenu = () => {
   actionMenuPosition.value = null
 }
 
-// loadLiveCapability probes Live capability once on mount with conservative failure fallback.
-let liveCapabilityLoaded = false
-const loadLiveCapability = async () => {
-  if (liveCapabilityLoaded) return
-  liveCapabilityLoaded = true
-  await adminAPI.groups.getLiveCapability().catch(() => ({ supported: false }))
-}
-
 // loadGroups fetches the selected group page and cancels any superseded list request.
 const loadGroups = async () => {
   if (abortController) {
@@ -779,14 +769,10 @@ const loadCapacitySummary = async () => {
   }
 }
 
-let searchTimeout: ReturnType<typeof setTimeout>
-// handleSearch debounces search input and resets pagination to page one.
+// Start a new result set when SearchInput publishes the debounced query.
 const handleSearch = () => {
-  clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    pagination.page = 1
-    loadGroups()
-  }, 300)
+  pagination.page = 1
+  loadGroups()
 }
 
 const handlePageChange = (page: number) => {
@@ -924,12 +910,10 @@ onMounted(async () => {
   }
   loadGroups()
   loadUnavailableFallbackGroups()
-  void loadLiveCapability()
   document.addEventListener('click', handleClickOutside)
 })
 
 onUnmounted(() => {
-  clearTimeout(searchTimeout)
   abortController?.abort()
   document.removeEventListener('click', handleClickOutside)
 })

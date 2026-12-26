@@ -43,6 +43,11 @@ type OpsSystemLog struct {
 
 // OpsErrorLog carries query display metadata for one saved error observation.
 type OpsErrorLog struct {
+	RecoveryAction          string `json:"recovery_action,omitempty"`            // switch or retry
+	StreamTurn              int    `json:"stream_turn,omitempty"`                // WebSocket turn
+	UpstreamEventStatusCode *int   `json:"upstream_event_status_code,omitempty"` // explicit event before projection
+	AttemptNumber           int    `json:"attempt_number,omitempty"`             // searchable attempt ordinal
+
 	ID        int64     `json:"id"`         // persisted error observation identity
 	CreatedAt time.Time `json:"created_at"` // stored error creation time
 
@@ -132,9 +137,8 @@ type OpsErrorLogDetail struct {
 	UpstreamErrorMessage string `json:"upstream_error_message,omitempty"`
 	// stored upstream diagnostic text
 	UpstreamErrorDetail string `json:"upstream_error_detail,omitempty"`
-	// UpstreamErrors contains saved attempt JSON text for display and
-	// ParseOpsUpstreamErrors. PostgreSQL trims the text and converts serialized
-	// JSON null to an empty string.
+	// UpstreamErrors contains saved attempt JSON text for display. PostgreSQL
+	// trims the text and converts serialized JSON null to an empty string.
 	UpstreamErrors string `json:"upstream_errors,omitempty"` // serialized attempt JSON array
 
 	// AuthLatencyMs, RoutingLatencyMs, UpstreamLatencyMs, ResponseLatencyMs, and
@@ -160,6 +164,8 @@ type OpsErrorLogDetail struct {
 // OpsErrorLogFilter selects saved error observations with query-time category
 // and display rules.
 type OpsErrorLogFilter struct {
+	UpstreamEventStatusCodes []int // explicit numeric event codes only
+
 	// StartTime and EndTime apply independent timestamp comparisons when nonnil
 	// and nonzero. PostgreSQL converts them to UTC and uses inclusive
 	// start/exclusive end; absent endpoints impose no corresponding time

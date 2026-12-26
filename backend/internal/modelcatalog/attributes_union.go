@@ -33,9 +33,18 @@ func Union(values []Attributes) Presentation {
 		return result
 	}
 	first := values[0]
+	firstComparable := first
+	firstComparable.Operation = ""
 	attrs := first.Clone()
 	for _, value := range values[1:] {
-		result.RouteDifferences = result.RouteDifferences || !reflect.DeepEqual(first, value)
+		comparable := value
+		comparable.Operation = ""
+		result.RouteDifferences = result.RouteDifferences || !reflect.DeepEqual(firstComparable, comparable)
+		if attrs.Operation == "" {
+			attrs.Operation = value.Operation
+		} else if value.Operation != "" && attrs.Operation != value.Operation {
+			attrs.Operation = ""
+		}
 		if attrs.DisplayName == nil || value.DisplayName == nil || *attrs.DisplayName != *value.DisplayName {
 			attrs.DisplayName = nil
 		}
@@ -57,11 +66,13 @@ func Union(values []Attributes) Presentation {
 		attrs.ToolCall = unionBool(attrs.ToolCall, value.ToolCall)
 		attrs.StructuredOutput = unionBool(attrs.StructuredOutput, value.StructuredOutput)
 		attrs.Temperature = unionBool(attrs.Temperature, value.Temperature)
+		attrs.ServiceTiers = unionModalities(attrs.ServiceTiers, value.ServiceTiers)
 		attrs.TopP = unionBool(attrs.TopP, value.TopP)
 		attrs.Attachment = unionBool(attrs.Attachment, value.Attachment)
 		attrs.InputModalities = unionModalities(attrs.InputModalities, value.InputModalities)
 		attrs.OutputModalities = unionModalities(attrs.OutputModalities, value.OutputModalities)
 		attrs.ReasoningOptions = unionReasoning(attrs.ReasoningOptions, value.ReasoningOptions)
+		attrs.Responses = unionResponses(attrs.Responses, value.Responses)
 		attrs.Media = unionMedia(attrs.Media, value.Media)
 	}
 	result.Attributes = attrs.Clone()
@@ -69,7 +80,12 @@ func Union(values []Attributes) Presentation {
 	// Renderers can distinguish explicit rejection from missing information without publishing route identities.
 	if result.RouteDifferences {
 		for _, value := range values {
-			if !slices.ContainsFunc(result.Variants, func(prior Attributes) bool { return reflect.DeepEqual(prior, value) }) {
+			comparable := value
+			comparable.Operation = ""
+			if !slices.ContainsFunc(result.Variants, func(prior Attributes) bool {
+				prior.Operation = ""
+				return reflect.DeepEqual(prior, comparable)
+			}) {
 				result.Variants = append(result.Variants, value.Clone())
 			}
 		}
@@ -160,6 +176,32 @@ func unionReasoning(a, b *[]ReasoningOption) *[]ReasoningOption {
 		} else if !slices.ContainsFunc(result, func(prior ReasoningOption) bool { return reflect.DeepEqual(prior, option) }) {
 			result = append(result, option)
 		}
+	}
+	return &result
+}
+
+// unionResponses summarizes native Responses capability evidence across routes,
+// treating missing declarations as unknown fields so a lone false route does
+// not imply universal rejection while positive support wins.
+func unionResponses(a, b *ResponsesCapabilities) *ResponsesCapabilities {
+	if a == nil && b == nil {
+		return nil
+	}
+	// Missing Responses metadata contributes unknown boolean evidence on that
+	// route rather than explicit rejection.
+	if a == nil {
+		a = &ResponsesCapabilities{}
+	}
+	if b == nil {
+		b = &ResponsesCapabilities{}
+	}
+	result := ResponsesCapabilities{
+		PersistentReasoning: unionBool(a.PersistentReasoning, b.PersistentReasoning),
+		HostedClock:         unionBool(a.HostedClock, b.HostedClock),
+		VideoRead:           unionBool(a.VideoRead, b.VideoRead),
+	}
+	if result == (ResponsesCapabilities{}) {
+		return nil
 	}
 	return &result
 }

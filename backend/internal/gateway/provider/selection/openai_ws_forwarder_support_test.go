@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -69,7 +70,7 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_Hit(t *testing.
 		},
 	}
 	cache := &responseCacheFixture{}
-	store := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	store := session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 	cfg := responseSelectionOptions()
 
 	svc := NewCompatible(CompatibleDependencies{
@@ -124,7 +125,7 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_QuotaAutoPaused
 		},
 	}
 	cache := &responseCacheFixture{}
-	store := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	store := session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 	cfg := responseSelectionOptions()
 	svc := NewCompatible(CompatibleDependencies{
 		Reads: Reads{Providers: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{provider}}},
@@ -178,7 +179,7 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_RateLimitedMiss
 		},
 	}
 	cache := &responseCacheFixture{}
-	store := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	store := session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 	cfg := responseSelectionOptions()
 	svc := NewCompatible(CompatibleDependencies{
 		Reads: Reads{Providers: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{provider}}},
@@ -205,11 +206,11 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_RateLimitedMiss
 	require.Zero(t, boundProviderID)
 }
 
-// TestOpenAIGatewayService_SelectProviderByPreviousResponseID_DBRuntimeRecheckRateLimitedMiss
-// leaves a usable snapshot while the database record is rate limited.
+// TestOpenAIGatewayService_SelectProviderByPreviousResponseID_DBRuntimeRecheckUnavailable
+// leaves a usable snapshot while the database record is rate limited or deleted.
 // Revalidation rejects the target and deletes its prior-response binding before
 // continuation dispatch.
-func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_DBRuntimeRecheckRateLimitedMiss(t *testing.T) {
+func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_DBRuntimeRecheckUnavailable(t *testing.T) {
 	ctx := context.Background()
 	groupID := int64(24)
 	rateLimitedUntil := time.Now().Add(30 * time.Minute)
@@ -242,38 +243,48 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_DBRuntimeRechec
 			},
 		},
 	}
-	cache := &responseCacheFixture{}
-	store := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
-	cfg := responseSelectionOptions()
-	snapshotCache := &selectionSnapshotFixture{
-		providersByID: map[int64]*gatewayprovider.ExecutionProvider{dbProvider.Record.ID: staleProvider},
+	for _, tc := range []struct {
+		name    string                              // reason continuation must be rejected
+		records []gatewayprovider.ExecutionProvider // current database candidates
+	}{
+		{name: "limited", records: []gatewayprovider.ExecutionProvider{dbProvider}},
+		{name: "deleted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := &responseCacheFixture{}
+			store := session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
+			cfg := responseSelectionOptions()
+			snapshotCache := &selectionSnapshotFixture{
+				providersByID: map[int64]*gatewayprovider.ExecutionProvider{dbProvider.Record.ID: staleProvider},
+			}
+			svc := NewCompatible(CompatibleDependencies{
+				Reads: Reads{
+					Providers: selectionProviderFixture{providers: tc.records},
+					Snapshot:  schedulerredis.NewSnapshotReader(schedulercore.NewSnapshotService(snapshotCache, nil, nil, nil, nil)),
+				},
+				Shared: Shared{
+					Cache: cache,
+					Concurrency: schedulercore.NewConcurrencyService(selectionConcurrencyFixture{}, schedulercore.Diagnostics{
+						Logf: logging.LegacyPrintf,
+
+						Event: logging.Event,
+					},
+					),
+					Parameters: responseSelectionParameters(),
+				},
+				Responses: store,
+			}, cfg)
+
+			require.NoError(t, store.BindResponseProvider(ctx, groupID, "resp_prev_db_rl", dbProvider.Record.ID, time.Hour))
+
+			selection, err := selectPreviousResponseForTest(svc, ctx, &groupID, "resp_prev_db_rl", "gpt-5.1", nil, false)
+			require.NoError(t, err)
+			require.Nil(t, selection, "限流或已删除的提供商不能继续承接 previous_response_id 请求")
+			boundProviderID, getErr := store.GetResponseProvider(ctx, groupID, "resp_prev_db_rl")
+			require.NoError(t, getErr)
+			require.Zero(t, boundProviderID)
+		})
 	}
-	svc := NewCompatible(CompatibleDependencies{
-		Reads: Reads{
-			Providers: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{dbProvider}},
-			Snapshot:  schedulerredis.NewSnapshotReader(schedulercore.NewSnapshotService(snapshotCache, nil, nil, nil, nil)),
-		},
-		Shared: Shared{
-			Cache: cache,
-			Concurrency: schedulercore.NewConcurrencyService(selectionConcurrencyFixture{}, schedulercore.Diagnostics{
-				Logf: logging.LegacyPrintf,
-
-				Event: logging.Event,
-			},
-			),
-			Parameters: responseSelectionParameters(),
-		},
-		Responses: store,
-	}, cfg)
-
-	require.NoError(t, store.BindResponseProvider(ctx, groupID, "resp_prev_db_rl", dbProvider.Record.ID, time.Hour))
-
-	selection, err := selectPreviousResponseForTest(svc, ctx, &groupID, "resp_prev_db_rl", "gpt-5.1", nil, false)
-	require.NoError(t, err)
-	require.Nil(t, selection, "DB 中已限流的提供商不应继续命中 previous_response_id 粘连")
-	boundProviderID, getErr := store.GetResponseProvider(ctx, groupID, "resp_prev_db_rl")
-	require.NoError(t, getErr)
-	require.Zero(t, boundProviderID)
 }
 
 // TestOpenAIGatewayService_SelectProviderByPreviousResponseID_Excluded places
@@ -298,7 +309,7 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_Excluded(t *tes
 		},
 	}
 	cache := &responseCacheFixture{}
-	store := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	store := session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 	cfg := responseSelectionOptions()
 	svc := NewCompatible(CompatibleDependencies{
 		Reads: Reads{Providers: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{provider}}},
@@ -345,7 +356,7 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_APIKeyForceHTTP
 		},
 	}
 	cache := &responseCacheFixture{}
-	store := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	store := session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 	cfg := responseSelectionOptions()
 	svc := NewCompatible(CompatibleDependencies{
 		Reads: Reads{Providers: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{provider}}},
@@ -397,7 +408,7 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_OAuthHTTPOnlyCa
 		},
 	}
 	cache := &responseCacheFixture{}
-	store := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	store := session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 	svc := NewCompatible(CompatibleDependencies{
 		Reads: Reads{Providers: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{provider}}},
 		Shared: Shared{
@@ -461,7 +472,7 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_BusyKeepsSticky
 	}
 
 	cache := &responseCacheFixture{}
-	store := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	store := session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 	cfg := responseSelectionOptions()
 	cfg.Scheduling.StickySessionMaxWaiting = 2
 	cfg.Scheduling.StickySessionWaitTimeout = 30 * time.Second
@@ -528,7 +539,7 @@ func TestOpenAIGatewayService_SelectProviderByPreviousResponseID_CapabilityMisma
 		},
 	}
 	cache := &responseCacheFixture{}
-	store := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+	store := session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 	cfg := responseSelectionOptions()
 	svc := NewCompatible(CompatibleDependencies{
 		Reads: Reads{Providers: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{provider}}},

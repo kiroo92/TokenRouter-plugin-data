@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // benchmarkOpsMonitoringEnabled and benchmarkOpsAdvancedSettings retain each
@@ -97,8 +98,8 @@ func TestSanitizeOpsUpstreamErrorsForQueueBoundsAndRedacts(t *testing.T) {
 	if entry.UpstreamErrorsJSON == nil {
 		t.Fatal("sanitized upstream event JSON is missing")
 	}
-	events, err := ParseOpsUpstreamErrors(*entry.UpstreamErrorsJSON)
-	if err != nil {
+	var events []*OpsUpstreamErrorEvent
+	if err := json.Unmarshal([]byte(*entry.UpstreamErrorsJSON), &events); err != nil {
 		t.Fatal(err)
 	}
 	if len(events) != 16 {
@@ -175,7 +176,7 @@ func waitForOpsRefresh(t *testing.T, timeout time.Duration, condition func() boo
 func TestOpsRuntimeSettingsSnapshotLoadsOnceAndServesHotPath(t *testing.T) {
 	repo := newRuntimeSettingRepoStub()
 	repo.values[SettingKeyOpsMonitoringEnabled] = "false"
-	repo.values[SettingKeyOpsAdvancedSettings] = `{"ignore_context_canceled":false,"auto_refresh_interval_seconds":45}`
+	repo.values[settings.SettingKeyOpsAdvancedSettings] = `{"ignore_context_canceled":false,"auto_refresh_interval_seconds":45}`
 
 	svc := &OpsService{settingRepo: repo}
 	svc.initRuntimeSettings(context.Background())
@@ -257,8 +258,8 @@ func TestOpsRuntimeSettingsBackgroundRefreshConverges(t *testing.T) {
 func TestOpsRuntimeSettingsRefreshFailuresKeepLastKnownGoodSnapshot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		repo := &opsRuntimeRefreshRepo{values: map[string]string{
-			SettingKeyOpsMonitoringEnabled: "false",
-			SettingKeyOpsAdvancedSettings:  `{"ignore_no_available_providers":true}`,
+			SettingKeyOpsMonitoringEnabled:         "false",
+			settings.SettingKeyOpsAdvancedSettings: `{"ignore_no_available_providers":true}`,
 		}}
 		svc := &OpsService{settingRepo: repo}
 		svc.initRuntimeSettings(context.Background())
@@ -371,7 +372,10 @@ func TestOpsServiceRecordErrorBatch_SanitizesAndBatches(t *testing.T) {
 	}
 
 	require.NoError(t, svc.RecordErrorBatch(context.Background(), entries))
-	require.Len(t, captured, 2)
+	require.Len(t, captured, 3)
+	require.Equal(t, 1, captured[1].AttemptNumber)
+	require.Empty(t, captured[1].ErrorBody)
+	require.Nil(t, captured[1].UpstreamErrorsJSON)
 
 	first := captured[0]
 	require.Equal(t, "internal", first.ErrorPhase)
@@ -388,7 +392,7 @@ func TestOpsServiceRecordErrorBatch_SanitizesAndBatches(t *testing.T) {
 	require.NotContains(t, *first.UpstreamErrorsJSON, "secret")
 	require.Contains(t, *first.UpstreamErrorsJSON, "[REDACTED]")
 
-	second := captured[1]
+	second := captured[2]
 	require.Equal(t, "upstream", second.ErrorPhase)
 	require.Equal(t, "upstream_error", second.ErrorType)
 	require.False(t, second.CreatedAt.IsZero())
@@ -470,9 +474,12 @@ func TestOpsServiceRecordErrorPersistsExplicitProviderAuthStatusZero(t *testing.
 
 	var captured *OpsInsertErrorLogInput
 	repo := &opsRepoMock{
-		InsertErrorLogFn: func(_ context.Context, input *OpsInsertErrorLogInput) (int64, error) {
-			captured = input
-			return 1, nil
+		BatchInsertErrorLogsFn: func(_ context.Context, inputs []*OpsInsertErrorLogInput) (int64, error) {
+			require.Len(t, inputs, 3)
+			captured = inputs[0]
+			require.Equal(t, "provider_auth", inputs[2].ErrorPhase)
+			require.Zero(t, *inputs[2].UpstreamStatusCode)
+			return 3, nil
 		},
 	}
 	svc := newLegacyShapeOpsService(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
@@ -480,7 +487,7 @@ func TestOpsServiceRecordErrorPersistsExplicitProviderAuthStatusZero(t *testing.
 	staleMessage := "stale inference message"
 	staleDetail := "stale inference detail"
 
-	err := svc.RecordError(context.Background(), &OpsInsertErrorLogInput{
+	err := svc.RecordErrorBatch(context.Background(), []*OpsInsertErrorLogInput{{
 		ErrorPhase:           "upstream",
 		ErrorType:            "upstream_error",
 		ErrorOwner:           "provider",
@@ -495,7 +502,7 @@ func TestOpsServiceRecordErrorPersistsExplicitProviderAuthStatusZero(t *testing.
 				Reason: "grok_oauth_credential_revoked", Message: "Grok OAuth credentials require provider action",
 			},
 		},
-	})
+	}})
 
 	require.NoError(t, err)
 	require.NotNil(t, captured)
@@ -804,5 +811,47 @@ func TestGetUserErrorRequestDetail_InvalidID(t *testing.T) {
 	_, err = svc.GetUserErrorRequestDetail(context.Background(), 1, -5)
 	if err == nil {
 		t.Fatal("expected error for id=-5")
+	}
+}
+
+// Search summaries survive the sixteen-entry body cap. They do not retain
+// hidden messages, credential details or response bodies.
+func TestAttemptSearchSummaries(t *testing.T) {
+	entry := &OpsInsertErrorLogInput{UpstreamErrors: []*OpsUpstreamErrorEvent{
+		{Message: "busy?key=private&token=secret", AttemptNumber: 1},
+		{Message: "provider credential", Reason: "unavailable", Stage: ErrorPhaseProviderAuth},
+		{Message: "hidden", SkipMonitoring: true},
+		{Message: `{"error":"raw"}`, Kind: "http_error"},
+		{Message: "Authorization: Bearer private"},
+	}}
+	for range 16 {
+		entry.UpstreamErrors = append(entry.UpstreamErrors, &OpsUpstreamErrorEvent{Message: strings.Repeat("忙", 300)})
+	}
+	_, err := PrepareErrorLogInput(entry)
+	require.NoError(t, err)
+	require.Len(t, entry.Attempts, 20)
+	require.Equal(t, "busy?key=***&token=***", entry.Attempts[0].Message)
+	require.Equal(t, "unavailable", entry.Attempts[1].Message)
+	require.Empty(t, entry.Attempts[2].Message)
+	require.Empty(t, entry.Attempts[3].Message)
+	require.Equal(t, strings.Repeat("忙", 170), entry.Attempts[4].Message)
+	size := estimateOpsErrorLogJobBytes(entry)
+	message := entry.Attempts[0].Message
+	entry.Attempts[0].Message = ""
+	require.Equal(t, int64(len(message)), size-estimateOpsErrorLogJobBytes(entry))
+}
+
+// The searchable projection is bounded and must also be valid PostgreSQL text.
+func TestAttemptMessageStorage(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"provider busy", "provider busy"},
+		{"rejected Bearer test-secret", ""},
+		{"upstream api_key=secret", "upstream api_key=***"},
+		{"GOCSPX-abcdefghijklmnopqrstuvwxyz", "GOCSPX-***"},
+		{"bad\x00wire\xff", "badwire"},
+		{"task-limit exceeded", "task-limit exceeded"},
+		{"Authorization\x00: Bearer private", ""},
+	} {
+		require.Equal(t, tc.want, attemptMessage(&OpsUpstreamErrorEvent{Message: tc.input}))
 	}
 }

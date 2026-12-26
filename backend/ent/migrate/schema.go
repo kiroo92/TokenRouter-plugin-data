@@ -362,7 +362,9 @@ var (
 		{Name: "upstream_model", Type: field.TypeString, Size: 128, Default: ""},
 		{Name: "service_tier", Type: field.TypeString, Size: 32, Default: ""},
 		{Name: "operation", Type: field.TypeString, Size: 16},
+		{Name: "input_count", Type: field.TypeInt, Default: 0},
 		{Name: "requested_output_count", Type: field.TypeInt, Default: 1},
+		{Name: "image_pricing", Type: field.TypeJSON, Nullable: true},
 		{Name: "image_size", Type: field.TypeString, Size: 32, Default: "1K"},
 		{Name: "aspect_ratio", Type: field.TypeString, Size: 16, Default: ""},
 		{Name: "response_mime_type", Type: field.TypeString, Size: 64, Default: "image/png"},
@@ -378,7 +380,11 @@ var (
 		{Name: "base_unit_price", Type: field.TypeFloat64, Default: 0, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
 		{Name: "subscription_rate_multiplier", Type: field.TypeFloat64, Default: 1, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
 		{Name: "balance_rate_multiplier", Type: field.TypeFloat64, Default: 1, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
-		{Name: "plan_group_rate_multiplier_enabled", Type: field.TypeBool, Default: true},
+		{Name: "estimated_base_amount_usd", Type: field.TypeFloat64, Default: 0, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
+		{Name: "peak_multiplier", Type: field.TypeFloat64, Default: 1, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
+		{Name: "dispatch_pending", Type: field.TypeBool, Default: false},
+		{Name: "funding_state", Type: field.TypeString, Size: 16, Default: "initial"},
+		{Name: "funding_receipt", Type: field.TypeJSON, Nullable: true},
 		{Name: "usage_source", Type: field.TypeString, Nullable: true, Size: 16},
 		{Name: "input_tokens", Type: field.TypeInt, Default: 0},
 		{Name: "output_tokens", Type: field.TypeInt, Default: 0},
@@ -402,6 +408,7 @@ var (
 		{Name: "started_at", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "completed_at", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "cancelled_at", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
+		{Name: "transient_cleaned_at", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
 	}
 	// CreativeRunsTable holds the schema information for the "creative_runs" table.
 	CreativeRunsTable = &schema.Table{
@@ -420,6 +427,30 @@ var (
 				Columns: []*schema.Column{CreativeRunsColumns[6], CreativeRunsColumns[1]},
 			},
 			{
+				Name:    "creative_runs_funding_recovery_idx",
+				Unique:  false,
+				Columns: []*schema.Column{CreativeRunsColumns[2], CreativeRunsColumns[0]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "status IN ('queued','provider_succeeded','settlement_pending','release_pending') OR (status = 'cancelled' AND provider_result_recorded_at IS NOT NULL AND actual_cost IS NULL)",
+				},
+			},
+			{
+				Name:    "creative_runs_safe_retry_idx",
+				Unique:  false,
+				Columns: []*schema.Column{CreativeRunsColumns[2], CreativeRunsColumns[0]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "status = 'running' AND NOT dispatch_pending AND provider_result_recorded_at IS NULL",
+				},
+			},
+			{
+				Name:    "creative_runs_reserved_user_idx",
+				Unique:  false,
+				Columns: []*schema.Column{CreativeRunsColumns[6]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "funding_state = 'reserved'",
+				},
+			},
+			{
 				Name:    "creativerun_user_id_workspace_id_created_at",
 				Unique:  false,
 				Columns: []*schema.Column{CreativeRunsColumns[6], CreativeRunsColumns[7], CreativeRunsColumns[1]},
@@ -427,7 +458,7 @@ var (
 			{
 				Name:    "creativerun_status",
 				Unique:  false,
-				Columns: []*schema.Column{CreativeRunsColumns[26]},
+				Columns: []*schema.Column{CreativeRunsColumns[28]},
 				Annotation: &entsql.IndexAnnotation{
 					Where: "status IN ('queued', 'running')",
 				},
@@ -435,9 +466,17 @@ var (
 			{
 				Name:    "creativerun_user_id_workspace_id_idempotency_key",
 				Unique:  true,
-				Columns: []*schema.Column{CreativeRunsColumns[6], CreativeRunsColumns[7], CreativeRunsColumns[25]},
+				Columns: []*schema.Column{CreativeRunsColumns[6], CreativeRunsColumns[7], CreativeRunsColumns[27]},
 				Annotation: &entsql.IndexAnnotation{
 					Where: "workspace_id IS NOT NULL AND idempotency_key IS NOT NULL AND idempotency_key <> ''",
+				},
+			},
+			{
+				Name:    "creative_runs_transient_cleanup_idx",
+				Unique:  false,
+				Columns: []*schema.Column{CreativeRunsColumns[63], CreativeRunsColumns[0]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "transient_cleaned_at IS NULL AND status IN ('succeeded', 'failed', 'cancelled', 'result_lost') AND completed_at IS NOT NULL",
 				},
 			},
 		},
@@ -579,7 +618,6 @@ var (
 		{Name: "claude_code_only", Type: field.TypeBool, Default: false},
 		{Name: "claude_code_allowed_clients", Type: field.TypeJSON, SchemaType: map[string]string{"postgres": "jsonb"}},
 		{Name: "fallback_group_id", Type: field.TypeInt64, Nullable: true},
-		{Name: "fallback_group_id_on_invalid_request", Type: field.TypeInt64, Nullable: true},
 		{Name: "unavailable_fallback_group_id", Type: field.TypeInt64, Nullable: true},
 		{Name: "model_routing", Type: field.TypeJSON, Nullable: true, SchemaType: map[string]string{"postgres": "jsonb"}},
 		{Name: "model_routing_enabled", Type: field.TypeBool, Default: false},
@@ -590,7 +628,7 @@ var (
 		{Name: "allowed_protocols", Type: field.TypeJSON, SchemaType: map[string]string{"postgres": "jsonb"}},
 		{Name: "protocol_fallbacks", Type: field.TypeJSON, SchemaType: map[string]string{"postgres": "jsonb"}},
 		{Name: "responses_image_policy", Type: field.TypeString, Default: "inherit"},
-		{Name: "allow_live", Type: field.TypeBool, Default: false},
+		{Name: "default_image_model", Type: field.TypeString, Default: ""},
 		{Name: "openai_fast_policy", Type: field.TypeString, Default: "follow_request"},
 		{Name: "openai_fast_allowed_tiers", Type: field.TypeJSON, SchemaType: map[string]string{"postgres": "jsonb"}},
 		{Name: "openai_fast_disallowed_action", Type: field.TypeString, Size: 20, Default: "downgrade"},
@@ -636,12 +674,12 @@ var (
 			{
 				Name:    "group_sort_order",
 				Unique:  false,
-				Columns: []*schema.Column{GroupsColumns[25]},
+				Columns: []*schema.Column{GroupsColumns[24]},
 			},
 			{
 				Name:    "group_session_isolation_enabled",
 				Unique:  false,
-				Columns: []*schema.Column{GroupsColumns[50]},
+				Columns: []*schema.Column{GroupsColumns[49]},
 			},
 			{
 				Name:    "idx_groups_duplicate_operation_id_active",
@@ -1077,9 +1115,8 @@ var (
 		{Name: "session_window_start", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "session_window_end", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "session_window_status", Type: field.TypeString, Nullable: true, Size: 20},
-		{Name: "quota_dimension", Type: field.TypeEnum, Enums: []string{"global", "spark"}, Default: "global"},
+		{Name: "version", Type: field.TypeInt64, Default: 1},
 		{Name: "proxy_id", Type: field.TypeInt64, Nullable: true},
-		{Name: "parent_provider_id", Type: field.TypeInt64, Nullable: true},
 	}
 	// ProvidersTable holds the schema information for the "providers" table.
 	ProvidersTable = &schema.Table{
@@ -1092,12 +1129,6 @@ var (
 				Columns:    []*schema.Column{ProvidersColumns[30]},
 				RefColumns: []*schema.Column{ProxiesColumns[0]},
 				OnDelete:   schema.SetNull,
-			},
-			{
-				Symbol:     "providers_providers_children",
-				Columns:    []*schema.Column{ProvidersColumns[31]},
-				RefColumns: []*schema.Column{ProvidersColumns[0]},
-				OnDelete:   schema.Restrict,
 			},
 		},
 		Indexes: []*schema.Index{
@@ -1165,11 +1196,6 @@ var (
 				Name:    "provider_deleted_at",
 				Unique:  false,
 				Columns: []*schema.Column{ProvidersColumns[3]},
-			},
-			{
-				Name:    "provider_parent_provider_id",
-				Unique:  false,
-				Columns: []*schema.Column{ProvidersColumns[31]},
 			},
 		},
 	}
@@ -1772,6 +1798,7 @@ var (
 		{Name: "cache_creation_1h_tokens", Type: field.TypeInt, Default: 0},
 		{Name: "cache_creation_30m_tokens", Type: field.TypeInt, Nullable: true},
 		{Name: "cache_creation_12h_tokens", Type: field.TypeInt, Nullable: true},
+		{Name: "image_pricing", Type: field.TypeJSON, Nullable: true},
 		{Name: "cache_write_anomaly", Type: field.TypeJSON, Nullable: true, SchemaType: map[string]string{"postgres": "jsonb"}},
 		{Name: "protocol_conversion", Type: field.TypeJSON, Nullable: true, SchemaType: map[string]string{"postgres": "jsonb"}},
 		{Name: "input_cost", Type: field.TypeFloat64, Default: 0, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
@@ -1818,37 +1845,37 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "usage_logs_api_keys_usage_logs",
-				Columns:    []*schema.Column{UsageLogsColumns[57]},
+				Columns:    []*schema.Column{UsageLogsColumns[58]},
 				RefColumns: []*schema.Column{APIKeysColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 			{
 				Symbol:     "usage_logs_groups_usage_logs",
-				Columns:    []*schema.Column{UsageLogsColumns[58]},
+				Columns:    []*schema.Column{UsageLogsColumns[59]},
 				RefColumns: []*schema.Column{GroupsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 			{
 				Symbol:     "usage_logs_providers_usage_logs",
-				Columns:    []*schema.Column{UsageLogsColumns[59]},
+				Columns:    []*schema.Column{UsageLogsColumns[60]},
 				RefColumns: []*schema.Column{ProvidersColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
 			{
 				Symbol:     "usage_logs_teams_usage_logs",
-				Columns:    []*schema.Column{UsageLogsColumns[60]},
+				Columns:    []*schema.Column{UsageLogsColumns[61]},
 				RefColumns: []*schema.Column{TeamsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 			{
 				Symbol:     "usage_logs_users_usage_logs",
-				Columns:    []*schema.Column{UsageLogsColumns[61]},
+				Columns:    []*schema.Column{UsageLogsColumns[62]},
 				RefColumns: []*schema.Column{UsersColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
 			{
 				Symbol:     "usage_logs_user_subscriptions_usage_logs",
-				Columns:    []*schema.Column{UsageLogsColumns[62]},
+				Columns:    []*schema.Column{UsageLogsColumns[63]},
 				RefColumns: []*schema.Column{UserSubscriptionsColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
@@ -1857,7 +1884,7 @@ var (
 			{
 				Name:    "usagelog_user_id",
 				Unique:  false,
-				Columns: []*schema.Column{UsageLogsColumns[61]},
+				Columns: []*schema.Column{UsageLogsColumns[62]},
 			},
 			{
 				Name:    "usagelog_billing_user_id",
@@ -1867,32 +1894,32 @@ var (
 			{
 				Name:    "usagelog_team_id",
 				Unique:  false,
-				Columns: []*schema.Column{UsageLogsColumns[60]},
+				Columns: []*schema.Column{UsageLogsColumns[61]},
 			},
 			{
 				Name:    "usagelog_api_key_id",
 				Unique:  false,
-				Columns: []*schema.Column{UsageLogsColumns[57]},
+				Columns: []*schema.Column{UsageLogsColumns[58]},
 			},
 			{
 				Name:    "usagelog_provider_id",
 				Unique:  false,
-				Columns: []*schema.Column{UsageLogsColumns[59]},
+				Columns: []*schema.Column{UsageLogsColumns[60]},
 			},
 			{
 				Name:    "usagelog_group_id",
 				Unique:  false,
-				Columns: []*schema.Column{UsageLogsColumns[58]},
+				Columns: []*schema.Column{UsageLogsColumns[59]},
 			},
 			{
 				Name:    "usagelog_subscription_id",
 				Unique:  false,
-				Columns: []*schema.Column{UsageLogsColumns[62]},
+				Columns: []*schema.Column{UsageLogsColumns[63]},
 			},
 			{
 				Name:    "usagelog_created_at",
 				Unique:  false,
-				Columns: []*schema.Column{UsageLogsColumns[56]},
+				Columns: []*schema.Column{UsageLogsColumns[57]},
 			},
 			{
 				Name:    "usagelog_model",
@@ -1912,17 +1939,17 @@ var (
 			{
 				Name:    "usagelog_user_id_created_at",
 				Unique:  false,
-				Columns: []*schema.Column{UsageLogsColumns[61], UsageLogsColumns[56]},
+				Columns: []*schema.Column{UsageLogsColumns[62], UsageLogsColumns[57]},
 			},
 			{
 				Name:    "usagelog_api_key_id_created_at",
 				Unique:  false,
-				Columns: []*schema.Column{UsageLogsColumns[57], UsageLogsColumns[56]},
+				Columns: []*schema.Column{UsageLogsColumns[58], UsageLogsColumns[57]},
 			},
 			{
 				Name:    "usagelog_group_id_created_at",
 				Unique:  false,
-				Columns: []*schema.Column{UsageLogsColumns[58], UsageLogsColumns[56]},
+				Columns: []*schema.Column{UsageLogsColumns[59], UsageLogsColumns[57]},
 			},
 		},
 	}
@@ -2362,7 +2389,6 @@ func init() {
 		Table: "promo_code_usages",
 	}
 	ProvidersTable.ForeignKeys[0].RefTable = ProxiesTable
-	ProvidersTable.ForeignKeys[1].RefTable = ProvidersTable
 	ProvidersTable.Annotation = &entsql.Annotation{
 		Table: "providers",
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
@@ -22,8 +23,8 @@ import (
 // image permission using the routing form.
 //
 // The request also carries identity metadata that must be scoped to its
-// selected provider. RequestNormalizer saves pre-scope bytes for later
-// replacement-provider replay, then applies provider scoping, Lite fields,
+// selected provider. RequestNormalizer retains client bytes for
+// replacement-provider replay and applies provider scoping, Lite fields,
 // image transformations, model mutation, and Fast policy. Requested effort is
 // captured before reasoning rules rewrite it. The retained client model changes
 // only after this sequence succeeds, so a rejected normalization does not
@@ -45,10 +46,10 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	p, o := s.Port, s.Options
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return ClientPayload{}, p.CloseError(1008, "empty websocket request payload", nil)
+		return ClientPayload{}, NewClientCloseError(1008, "empty websocket request payload", nil)
 	}
 	if err := wirejson.ValidateRequestObject(trimmed); err != nil {
-		return ClientPayload{}, p.CloseError(1008, "invalid websocket request payload", err)
+		return ClientPayload{}, NewClientCloseError(1008, "invalid websocket request payload", err)
 	}
 	if applyUserPromptReplacement {
 		// Later client frames need the same user prompt rules applied at entry for
@@ -73,18 +74,18 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 		eventType = "response.create"
 		next, setErr := p.Mutate(normalized, "type", eventType)
 		if setErr != nil {
-			return ClientPayload{}, p.CloseError(1008, "invalid websocket request payload", setErr)
+			return ClientPayload{}, NewClientCloseError(1008, "invalid websocket request payload", setErr)
 		}
 		normalized = next
 	case "response.create":
 	case "response.append":
-		return ClientPayload{}, p.CloseError(
+		return ClientPayload{}, NewClientCloseError(
 			1008,
 			"response.append is not supported in ws v2; use response.create with previous_response_id",
 			nil,
 		)
 	default:
-		return ClientPayload{}, p.CloseError(
+		return ClientPayload{}, NewClientCloseError(
 			1008,
 			fmt.Sprintf("unsupported websocket request type: %s", eventType),
 			nil,
@@ -100,7 +101,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	requestedReasoningEffort := p.RequestedEffort(normalized, strings.TrimSpace(values[1].String()))
 	next, policyErr := p.Reasoning(normalized, policyRequestModel)
 	if policyErr != nil {
-		return ClientPayload{}, p.CloseError(1008, policyErr.Error(), policyErr)
+		return ClientPayload{}, NewClientCloseError(1008, policyErr.Error(), policyErr)
 	}
 	normalized = next
 	responsesLite := p.IsLite(normalized)
@@ -108,7 +109,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	// later Lite enforcement, so protocol compatibility is established before
 	// provider identity and image handling.
 	if compatibilityBody, compatibilityChanged, compatibilityErr := p.Compatibility(normalized, responsesLite); compatibilityErr != nil {
-		return ClientPayload{}, p.CloseError(1008, "invalid websocket request payload", compatibilityErr)
+		return ClientPayload{}, NewClientCloseError(1008, "invalid websocket request payload", compatibilityErr)
 	} else if compatibilityChanged {
 		normalized = compatibilityBody
 	}
@@ -118,7 +119,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	if o.OAuth && !o.ForceHTTPBridge {
 		aliasedBody, aliasErr := p.AliasTools(normalized)
 		if aliasErr != nil {
-			return ClientPayload{}, p.CloseError(1008, aliasErr.Error(), aliasErr)
+			return ClientPayload{}, NewClientCloseError(1008, aliasErr.Error(), aliasErr)
 		}
 		normalized = aliasedBody
 	}
@@ -131,7 +132,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 		// upstream serialization use their respective model forms.
 		originalModel = s.State.OriginalModel
 		if originalModel == "" {
-			return ClientPayload{}, p.CloseError(
+			return ClientPayload{}, NewClientCloseError(
 				1008,
 				"model is required in response.create payload",
 				nil,
@@ -153,7 +154,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	previousResponseID := strings.TrimSpace(values[3].String())
 	previousResponseIDKind := p.ClassifyPrevious(previousResponseID)
 	if previousResponseID != "" && previousResponseIDKind == "message_id" {
-		return ClientPayload{}, p.CloseError(
+		return ClientPayload{}, NewClientCloseError(
 			1008,
 			"previous_response_id must be a response.id (resp_*), not a message id",
 			nil,
@@ -165,17 +166,13 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	if turnMetadata := p.TurnMetadata(); turnMetadata != "" {
 		next, setErr := p.Mutate(normalized, "client_metadata.x-codex-turn-metadata", turnMetadata)
 		if setErr != nil {
-			return ClientPayload{}, p.CloseError(1008, "invalid websocket request payload", setErr)
+			return ClientPayload{}, NewClientCloseError(1008, "invalid websocket request payload", setErr)
 		}
 		normalized = next
 	}
-	// Retain separate bytes before provider identity scoping, giving current-turn
-	// failover construction metadata that can be scoped for the replacement
-	// target.
-	providerIdentitySourceRaw := append([]byte(nil), normalized...)
 	providerScopedPayload, providerScoped, scopeErr := p.ScopeIdentity(normalized)
 	if scopeErr != nil {
-		return ClientPayload{}, p.CloseError(1008, "invalid websocket identity metadata", scopeErr)
+		return ClientPayload{}, NewClientCloseError(1008, "invalid websocket identity metadata", scopeErr)
 	}
 	if providerScoped {
 		normalized = providerScopedPayload
@@ -186,7 +183,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	if p.IsLite(normalized) {
 		litePayload, liteErr := p.NormalizeLite(normalized)
 		if liteErr != nil {
-			return ClientPayload{}, p.CloseError(
+			return ClientPayload{}, NewClientCloseError(
 				1008,
 				liteErr.Error(),
 				liteErr,
@@ -204,7 +201,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	if codexBridgeEnabled {
 		next, err := p.BridgeImages(normalized)
 		if err != nil {
-			return ClientPayload{}, p.CloseError(1008, "invalid websocket request payload", err)
+			return ClientPayload{}, NewClientCloseError(1008, "invalid websocket request payload", err)
 		}
 		normalized = next
 	}
@@ -215,7 +212,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	if modelMissing || upstreamModel != originalModel {
 		next, setErr := p.Mutate(normalized, "model", upstreamModel)
 		if setErr != nil {
-			return ClientPayload{}, p.CloseError(1008, "invalid websocket request payload", setErr)
+			return ClientPayload{}, NewClientCloseError(1008, "invalid websocket request payload", setErr)
 		}
 		normalized = next
 	}
@@ -224,20 +221,11 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	// authorized.
 	if codexImageGenerationExplicitToolPolicy == "strip" {
 		if stripped, changed, stripErr := p.StripImages(normalized); stripErr != nil {
-			return ClientPayload{}, p.CloseError(1008, "invalid websocket request payload", stripErr)
+			return ClientPayload{}, NewClientCloseError(1008, "invalid websocket request payload", stripErr)
 		} else if changed {
 			normalized = stripped
 			p.Log(fmt.Sprintf("ingress_ws_codex_image_tool_stripped_by_policy provider_id=%d", o.ProviderID))
 		}
-	}
-	// Use the resolved provider model for Spark image compatibility, preventing
-	// client aliases from hiding tool declarations that its selected upstream
-	// model cannot accept.
-	if stripped, changed, stripErr := p.StripSparkImages(normalized, upstreamModel); stripErr != nil {
-		return ClientPayload{}, p.CloseError(1008, "invalid websocket request payload", stripErr)
-	} else if changed {
-		normalized = stripped
-		p.Log(fmt.Sprintf("ingress_ws_codex_spark_image_tool_stripped provider_id=%d", o.ProviderID))
 	}
 	// Inspect group-model image intent while returning actual upstream-model
 	// bytes, so group permission and image billing do not borrow a provider alias
@@ -245,7 +233,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	imageIntentBody, imageIntent, explicitImageIntent := p.ImageIntent(routingModel, upstreamModel, normalized)
 	if explicitImageIntent && !imageGenerationAllowed {
 		p.FeatureDenied()
-		return ClientPayload{}, p.CloseError(1008, p.ImageDeniedMessage(), nil)
+		return ClientPayload{}, NewClientCloseError(1008, p.ImageDeniedMessage(), nil)
 	}
 	imageBillingModel := ""
 	imageSizeTier := ""
@@ -254,7 +242,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 		var imageCfgErr error
 		imageCfg, imageCfgErr := p.ImageBilling(imageIntentBody, routingModel)
 		if imageCfgErr != nil {
-			return ClientPayload{}, p.CloseError(1008, imageCfgErr.Error(), imageCfgErr)
+			return ClientPayload{}, NewClientCloseError(1008, imageCfgErr.Error(), imageCfgErr)
 		}
 		imageBillingModel = imageCfg.Model
 		imageSizeTier = imageCfg.SizeTier
@@ -266,7 +254,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	policyCtx := ctx
 	policyApplied, blocked, policyErr := p.FastPolicy(policyCtx, turn, upstreamModel, normalized, true)
 	if policyErr != nil {
-		return ClientPayload{}, p.CloseError(1008, "invalid websocket request payload", policyErr)
+		return ClientPayload{}, NewClientCloseError(1008, "invalid websocket request payload", policyErr)
 	}
 	if blocked != nil {
 		p.PolicyDenied()
@@ -277,7 +265,7 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 		if eventBytes != nil {
 			p.WriteBlocked(ctx, eventBytes)
 		}
-		return ClientPayload{}, p.CloseError(
+		return ClientPayload{}, NewClientCloseError(
 			1008,
 			blocked.Message,
 			blocked,
@@ -290,18 +278,17 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	s.State.OriginalModel = originalModel
 
 	return ClientPayload{
-		PayloadRaw:                normalized,
-		ProviderIdentitySourceRaw: providerIdentitySourceRaw,
-		RawForHash:                trimmed,
-		PromptCacheKey:            promptCacheKey,
-		PreviousResponseID:        previousResponseID,
-		OriginalModel:             originalModel,
-		RoutingModel:              routingModel,
-		ImageBillingModel:         imageBillingModel,
-		ImageSizeTier:             imageSizeTier,
-		ImageInputSize:            imageInputSize,
-		PayloadBytes:              len(normalized),
-		RequestedReasoningEffort:  requestedReasoningEffort,
+		PayloadRaw:               normalized,
+		ClientRaw:                trimmed,
+		PromptCacheKey:           promptCacheKey,
+		PreviousResponseID:       previousResponseID,
+		OriginalModel:            originalModel,
+		RoutingModel:             routingModel,
+		ImageBillingModel:        imageBillingModel,
+		ImageSizeTier:            imageSizeTier,
+		ImageInputSize:           imageInputSize,
+		PayloadBytes:             len(normalized),
+		RequestedReasoningEffort: requestedReasoningEffort,
 	}, nil
 }
 
@@ -310,28 +297,13 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 // supplied bytes; callers provide the retained client model when a later frame
 // omits it.
 func ApplyReasoningEffortPolicy(payload []byte, hooks *OpenAIIngressHooks, requestModel string) ([]byte, error) {
-	if hooks == nil || (hooks.MaxReasoningEffort == "" && len(hooks.ReasoningEffortMappings) == 0) {
+	if hooks == nil || hooks.Chain.InheritsEffort(payload) {
 		return payload, nil
 	}
-	// A previous update already passed the group's policy. Mapping the pinned
-	// root here would rewrite cached history or reject the wrong mode.
-	if hooks.Chain.InheritsEffort(payload) {
-		return payload, nil
+	if hooks.EffortModel != nil && len(hooks.EffortPolicy.Mappings) > 0 {
+		requestModel = hooks.EffortModel(requestModel)
 	}
 	ctx := requeststate.WithResponsesFeatures(context.Background(), wire.ResponsesFeatures{Codex: hooks.Chain.Codex()})
-	updated, changed, err := requeststate.ApplyOpenAIReasoningEffortPolicyForContext(
-		ctx,
-		payload,
-		hooks.MaxReasoningEffort,
-		hooks.ReasoningEffortMappings,
-		hooks.MaxReasoningEffortOverLimit,
-		strings.TrimSpace(requestModel),
-	)
-	if err != nil {
-		return payload, err
-	}
-	if changed {
-		return updated, nil
-	}
-	return payload, nil
+	updated, _, err := requeststate.ApplyReasoningEffortPolicy(ctx, payload, protocol.ProtocolResponsesWebSocket, requestModel, hooks.EffortPolicy)
+	return updated, err
 }

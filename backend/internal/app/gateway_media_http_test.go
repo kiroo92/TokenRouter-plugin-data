@@ -27,10 +27,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -54,9 +55,9 @@ import (
 // openAIImagesFailoverProviderRepo supplies platform-filtered candidates for
 // image failover scenarios.
 type openAIImagesFailoverProviderRepo struct {
-	// ExecutionProviderStore supplies unused methods; this fixture implements
+	// ProviderStore supplies unused methods; this fixture implements
 	// the candidate and ID reads consumed by image provider selection in this scenario.
-	gatewayprovider.ExecutionProviderStore
+	gatewaytestkit.ProviderStore
 
 	providers []gatewayprovider.ExecutionProvider // configured execution candidates
 }
@@ -86,6 +87,7 @@ func TestOpenAIGatewayHandlerResponses_ImageIntentRejectedByImageConcurrency(t *
 		Group: &routing.Group{
 			ID:                   groupID,
 			AllowImageGeneration: true,
+			AllowedProtocols:     []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits},
 		},
 		User: &identity.User{ID: 20},
 	})
@@ -140,6 +142,7 @@ func TestOpenAIGatewayHandlerResponses_TextOnlyNotRejectedByImageConcurrency(t *
 		Group: &routing.Group{
 			ID:                   groupID,
 			AllowImageGeneration: true,
+			AllowedProtocols:     []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits},
 		},
 		User: &identity.User{ID: 20},
 	})
@@ -185,7 +188,7 @@ func TestOpenAIGatewayHandlerResponses_GrokPassiveImageToolDeclarationBypassesPe
 	rec := runOpenAIResponsesImagePermissionGateTest(t, capability.PlatformGrok, body)
 
 	require.NotEqual(t, http.StatusForbidden, rec.Code)
-	require.NotContains(t, rec.Body.String(), gatewaymedia.ImageGenerationPermissionMessage)
+	require.NotContains(t, rec.Body.String(), gatewayimage.ImageGenerationPermissionMessage)
 }
 
 // TestOpenAIGatewayHandlerResponses_GrokResponsesLiteImageToolDeclarationBypassesPermissionGate
@@ -197,7 +200,7 @@ func TestOpenAIGatewayHandlerResponses_GrokResponsesLiteImageToolDeclarationBypa
 	rec := runOpenAIResponsesImagePermissionGateTest(t, capability.PlatformGrok, body)
 
 	require.NotEqual(t, http.StatusForbidden, rec.Code)
-	require.NotContains(t, rec.Body.String(), gatewaymedia.ImageGenerationPermissionMessage)
+	require.NotContains(t, rec.Body.String(), gatewayimage.ImageGenerationPermissionMessage)
 }
 
 // TestOpenAIGatewayHandlerResponses_ImagePermissionHardSignalsStillRejected
@@ -231,7 +234,7 @@ func TestOpenAIGatewayHandlerResponses_ImagePermissionHardSignalsStillRejected(t
 			rec := runOpenAIResponsesImagePermissionGateTest(t, tt.platform, tt.body)
 
 			require.Equal(t, http.StatusForbidden, rec.Code)
-			require.Contains(t, rec.Body.String(), gatewaymedia.ImageGenerationPermissionMessage)
+			require.Contains(t, rec.Body.String(), gatewayimage.ImageGenerationPermissionMessage)
 		})
 	}
 }
@@ -326,7 +329,7 @@ func TestOpenAIGatewayHandlerImages_DisabledGroupRejectsBeforeScheduling(t *test
 
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	require.Equal(t, "permission_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
-	require.Contains(t, rec.Body.String(), gatewaymedia.ImageGenerationPermissionMessage)
+	require.Contains(t, rec.Body.String(), gatewayimage.ImageGenerationPermissionMessage)
 }
 
 // TestOpenAIGatewayHandlerImagesValidatesGroupMappedModel submits an alias
@@ -348,7 +351,7 @@ func TestOpenAIGatewayHandlerImagesValidatesGroupMappedModel(t *testing.T) {
 		wantStatus int    // expected HTTP status
 		wantText   string // expected rejection message
 	}{
-		{name: "普通别名映射为生图模型", model: "draw-alias", wantStatus: http.StatusForbidden, wantText: gatewaymedia.ImageGenerationPermissionMessage},
+		{name: "普通别名映射为生图模型", model: "draw-alias", wantStatus: http.StatusForbidden, wantText: gatewayimage.ImageGenerationPermissionMessage},
 	}
 
 	for _, tt := range tests {
@@ -359,12 +362,16 @@ func TestOpenAIGatewayHandlerImagesValidatesGroupMappedModel(t *testing.T) {
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = req
+			var allowed []protocol.ProtocolID
+			if tt.allowImage {
+				allowed = []protocol.ProtocolID{protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits}
+			}
 			apiKey := &apikey.APIKey{
 				ID:      223,
 				GroupID: &groupID,
 				Group: &routing.Group{
-					ID:                   groupID,
-					AllowImageGeneration: tt.allowImage,
+					ID:               groupID,
+					AllowedProtocols: allowed,
 				},
 				User: &identity.User{ID: 334},
 			}
@@ -389,7 +396,7 @@ func TestImagesGroupMappedTextModelIsRejectedByActualCandidate(t *testing.T) {
 	store := &mixedHTTPProviders{values: []gatewayprovider.ExecutionProvider{*provider}}
 	choices := selection.NewCompatible(selection.CompatibleDependencies{Reads: selection.Reads{Providers: store}, Shared: selection.Shared{GroupPolicies: policies}}, selection.DefaultOptions())
 	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), &routing.Group{ID: groupID, Hydrated: true, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations}}), protocol.ProtocolImagesGenerations)
-	selected, _, err := choices.SelectProviderWithSchedulerForImages(ctx, &groupID, "", "gpt-image-2", nil, gatewaymedia.ImageCapabilityNative)
+	selected, _, err := choices.SelectProviderWithSchedulerForImages(ctx, &groupID, "", "gpt-image-2", nil)
 	require.Error(t, err)
 	require.Nil(t, selected)
 }
@@ -522,9 +529,7 @@ func TestOpenAIGatewayHandlerImages_ServerErrorFailsOverAndReturnsClearErrorWhen
 
 		upstream,
 		nil,
-		nil, newOpenAIExecutionCredentialsForTest(providerRepo,
-
-			nil), nil,
+		nil, newOpenAIExecutionCredentialsForTest(nil), nil,
 		nil,
 		nil,
 
@@ -539,7 +544,7 @@ func TestOpenAIGatewayHandlerImages_ServerErrorFailsOverAndReturnsClearErrorWhen
 
 		nil,
 
-		nil, nil, true)
+		nil, nil)
 
 	billingService := newBillingEligibilityFixture(cfg)
 	billingService.Start()
@@ -576,6 +581,7 @@ func TestOpenAIGatewayHandlerImages_ServerErrorFailsOverAndReturnsClearErrorWhen
 		Group: &routing.Group{
 			ID:                   groupID,
 			AllowImageGeneration: true,
+			AllowedProtocols:     []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits},
 		},
 		User: &identity.User{ID: 100},
 	})
@@ -612,10 +618,10 @@ func TestOpenAIGatewayHandlerImages_ServerErrorFailsOverAndReturnsClearErrorWhen
 // no body read.
 func TestMediaAssemblyKeepsReadAndStopBoundaries(t *testing.T) {
 	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("media-entry-contract")}
-	common := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	runtime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, common, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	media := provideMediaHTTP(runtime, activity)
-	auxiliary := provideAuxiliaryHTTP(runtime, activity)
+	common := provideTransportBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil)
+	op := provideOperationAdmission(common, nil, nil, nil, nil, nil, nil, activity)
+	generation := provideGenerationHTTP(op, common, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	routes := provideOperationHTTP(op, common, generation, nil, nil, nil, nil, nil, nil)
 	for _, stopped := range []bool{false, true} {
 		if stopped {
 			// Both handlers retain this shared barrier. Seal it before the stopped
@@ -626,17 +632,17 @@ func TestMediaAssemblyKeepsReadAndStopBoundaries(t *testing.T) {
 			name string          // media entry label
 			run  gin.HandlerFunc // assembled entry method
 		}{
-			{"images", media.Images},
-			{"embeddings", auxiliary.Embeddings},
-			{"systemone", auxiliary.SystemOne},
-			{"alpha-search", auxiliary.AlphaSearch},
+			{"images", routes.Images},
+			{"embeddings", routes.Embeddings},
+			{"systemone", routes.SystemOne},
+			{"alpha-search", routes.AlphaSearch},
 		} {
 			t.Run(entry.name+map[bool]string{true: "-stopped", false: "-running"}[stopped], func(t *testing.T) {
 				writer := httptest.NewRecorder()
 				c, _ := gin.CreateTestContext(writer)
 				body := &protocolGateTrackingReader{}
 				c.Request = httptest.NewRequest(http.MethodPost, "/v1/"+entry.name, body)
-				c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 9, UserID: 7, Group: &routing.Group{AllowImageGeneration: true}})
+				c.Set(string(keyhttp.ContextKeyAPIKey), &apikey.APIKey{ID: 9, UserID: 7, Group: &routing.Group{AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits}}})
 				c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 7})
 				entry.run(c)
 				require.Equal(t, http.StatusServiceUnavailable, writer.Code)

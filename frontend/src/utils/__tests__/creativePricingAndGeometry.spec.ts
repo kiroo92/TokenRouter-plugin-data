@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import samples from '../../../../backend/internal/creative/testdata/token_estimates.json'
-import rules from '../../../../backend/internal/creative/testdata/token_rules.json'
+import samples from '../../../../backend/internal/billing/pricing/testdata/token_estimates.json'
+import rules from '../../../../backend/internal/billing/pricing/testdata/token_rules.json'
 import type { CreativeModelOption } from '@/api/creative'
 import {
   classifyImageBillingTier,
@@ -136,6 +136,21 @@ describe('creativePricingAndGeometry', () => {
    * generic safety prose and delivery expiry codes while keeping distinct model messages.
    */
   it('normalizes legacy moderation diagnostic codes and hides redundant server fallback prose', () => {
+    expect(
+      formatCreativeDiagnosticDetail('IMAGE_RESPONSE_TOO_LARGE', 'Upstream response too large'),
+    ).toBe('')
+    expect(
+      formatCreativeDiagnosticDetail(
+        'IMAGE_OUTPUT_TOO_LARGE',
+        'Generated image exceeds the file size limit',
+      ),
+    ).toBe('')
+    expect(
+      formatCreativeDiagnosticDetail(
+        'INVALID_IMAGE_RESPONSE',
+        'Upstream image response contains invalid JSON',
+      ),
+    ).toBe('')
     const adobeSafetyMsg =
       "内容审核未通过：您的提示词或参考图可能涉及 Adobe 内容政策不允许的元素（受版权保护的角色等）。 / Content blocked by Adobe's safety policy."
     const normalizedCode = resolveEffectiveDiagnosticCode(
@@ -363,4 +378,49 @@ describe('creativePricingAndGeometry', () => {
     })
     expect(resolvePixelPresetChoices(narrowedModel)).toEqual(['1024x1024', '2048x1152'])
   })
+})
+
+// Auto uses edit pricing for source images and keeps the intermediate tier independent.
+it('quotes resolution and quality separately and charges each source once', () => {
+  const option = makeTokenModel({
+    pricing: {
+      pricing_mode: 'image',
+      image_prices_by_quality: { low: { '1.5K': 0.05 }, medium: { '1.5K': 0.07 } },
+      input_price_per_image: 0.01,
+    },
+  })
+  const input = {
+    option,
+    operation: 'edit',
+    quality: 'auto',
+    referenceCount: 2,
+    imageSize: '1.5K',
+    prompt: '',
+    thinkingLevel: '',
+    customWidth: 0,
+    customHeight: 0,
+    outputFormat: 'png',
+    frameCount: 1,
+  }
+  expect(classifyImageBillingTier('1.5k')).toBe('1.5K')
+  expect(estimateCreativeCostUSD(input)).toBeCloseTo(0.09)
+  expect(estimateCreativeCostUSD({ ...input, quality: 'low' })).toBeCloseTo(0.07)
+  expect(
+    estimateCreativeCostUSD({ ...input, operation: 'generate', referenceCount: 0 }),
+  ).toBeCloseTo(0.05)
+  expect(estimateCreativeCostUSD({ ...input, imageSize: '4K' })).toBeNull()
+  expect(
+    estimateCreativeCostUSD({ ...input, quality: 'low', outputFormat: 'gif', frameCount: 3 }),
+  ).toBeCloseTo(0.17)
+  const fallback = makeTokenModel({
+    pricing: {
+      pricing_mode: 'image',
+      image_prices: { '1K': 0.05 },
+      unit_price: 0.05,
+      input_price_per_image: 0.01,
+    },
+  })
+  for (const imageSize of ['512', '2K']) {
+    expect(estimateCreativeCostUSD({ ...input, option: fallback, imageSize })).toBeCloseTo(0.07)
+  }
 })

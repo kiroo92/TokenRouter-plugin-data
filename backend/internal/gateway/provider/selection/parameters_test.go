@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	schedulerredis "github.com/TokenFlux/TokenRouter/internal/scheduler/rediscache"
@@ -31,12 +32,12 @@ func (r *snapshotGroupBindingReader) GetByID(context.Context, int64) (*routing.G
 // while configuring scheduling snapshots for each selector. Each reads the full
 // group once and applies its Top-K override to effective settings.
 func TestSnapshotNativeBindingPreservesGroupOverrides(t *testing.T) {
-	for _, platform := range []string{"gateway", "gemini", "openai"} {
+	for _, platform := range []string{"gateway", "compatible"} {
 		t.Run(platform, func(t *testing.T) {
 			topK := 17
 			group := &routing.Group{
-				ID: 71, SchedulerType: routing.GroupSchedulerTypeAdvanced,
-				AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{LBTopK: &topK},
+				ID: 71, SchedulerType: accessview.GroupSchedulerTypeAdvanced,
+				AdvancedSchedulerOverrides: policy.GroupAdvancedSchedulerOverrides{LBTopK: &topK},
 			}
 			reader := &snapshotGroupBindingReader{group: group}
 			snapshot := schedulercore.NewSnapshotService(nil, nil, nil, nil, nil, schedulercore.SnapshotBindings{})
@@ -49,15 +50,7 @@ func TestSnapshotNativeBindingPreservesGroupOverrides(t *testing.T) {
 				}, nil)
 
 				read = gateway.advancedSchedulerEffectiveSettingsForRequest
-			case "gemini":
-				gateway := newGeminiSelectionForTest(
-					GeminiDependencies{
-						Reads:  Reads{Groups: reader, Snapshot: schedulerredis.NewSnapshotReader(snapshot)},
-						Shared: Shared{},
-					}, nil)
-
-				read = gateway.advancedSchedulerEffectiveSettingsForRequest
-			case "openai":
+			case "compatible":
 				gateway := newCompatibleSelectionForTest(CompatibleDependencies{
 					Reads:  Reads{Groups: reader, Snapshot: schedulerredis.NewSnapshotReader(snapshot)},
 					Shared: Shared{},

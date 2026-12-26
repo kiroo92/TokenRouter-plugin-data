@@ -24,7 +24,7 @@
                 <Select
                   v-model="granularity"
                   :options="granularityOptions"
-                  @change="loadChartData"
+                  @change="loadChartData()"
                 />
               </div>
             </div>
@@ -71,34 +71,25 @@
             :filters="breakdownFilters"
           />
           <TokenUsageTrend
+            compact-header
             :trend-data="trendData"
             :loading="chartsLoading"
             :granularity="granularity"
           />
         </div>
+        <UsagePerformanceCharts
+          v-if="!filters.request_id"
+          :points="performancePoints"
+          :loading="performanceLoading"
+          :failed="performanceFailed"
+          :start-date="startDate"
+          :end-date="endDate"
+          :granularity="granularity"
+        />
       </div>
       <!-- Tabs and filters share one card; each data section uses its own surface below. -->
       <div class="card" data-testid="admin-usage-filters-card">
-        <div
-          class="flex flex-wrap items-center border-b border-gray-200 px-2 dark:border-dark-700 sm:px-4"
-        >
-          <button
-            v-for="tab in detailTabs"
-            :key="tab.key"
-            type="button"
-            data-testid="usage-detail-tab"
-            class="-mb-px inline-flex h-9 items-center gap-1.5 border-b-2 px-3 py-1.5 text-sm font-medium transition-colors sm:px-4"
-            :class="
-              activeTab === tab.key
-                ? 'border-primary-500 text-primary-700 dark:text-primary-400'
-                : 'border-transparent text-gray-500 hover:bg-surface-hover hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
-            "
-            @click="switchTab(tab.key)"
-          >
-            <Icon :name="tab.icon" size="sm" />
-            {{ tab.label }}
-          </button>
-        </div>
+        <UsageDetailTabs :tabs="detailTabs" :active="activeTab" @select="switchTab" />
 
         <UsageFilters
           v-model="filters"
@@ -247,7 +238,7 @@
     mode="admin"
     :start-date="startDate"
     :end-date="endDate"
-    :filters="filters"
+    :filters="usageFilters"
     :filter-labels="exportFilterLabels"
     @close="showExportDialog = false"
     @tasks-changed="handleDialogTasksChanged"
@@ -255,7 +246,7 @@
   />
   <UsageCleanupDialog
     :show="cleanupDialogVisible"
-    :filters="filters"
+    :filters="usageFilters"
     :start-date="startDate"
     :end-date="endDate"
     :filter-labels="cleanupFilterLabels"
@@ -286,15 +277,18 @@ import { adminAPI } from '@/api/admin'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
 import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { useUsageExportIndicator } from '@/composables/useUsageExportIndicator'
+import { isAbortError } from '@/utils/abortError'
 import { requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import UsagePerformanceCharts from '@/components/admin/usage/UsagePerformanceCharts.vue'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 import UsageFilters from '@/components/admin/usage/UsageFilters.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
 import UsageExportDialog from '@/components/usage/UsageExportDialog.vue'
+import UsageDetailTabs from '@/components/usage/UsageDetailTabs.vue'
 import IpGeoBatchToolbar from '@/components/common/IpGeoBatchToolbar.vue'
 import UserTokenRanking from '@/components/admin/usage/UserTokenRanking.vue'
 import UsageCleanupDialog from '@/components/admin/usage/UsageCleanupDialog.vue'
@@ -302,7 +296,7 @@ import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryM
 import OpsErrorLogTable from '@/components/ops/OpsErrorLogTable.vue'
 import OpsErrorDetailModal from '@/components/ops/OpsErrorDetailModal.vue'
 import { listErrorLogs } from '@/api/admin/ops'
-import type { OpsErrorLog } from '@/api/admin/ops'
+import type { OpsErrorLog } from '@/api/admin/ops.types'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'
 import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'
 import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
@@ -310,13 +304,20 @@ import EndpointDistributionChart from '@/components/charts/EndpointDistributionC
 import Icon from '@/components/icons/Icon.vue'
 import type {
   AdminUsageLog,
+  DistributionMetric,
+  EndpointSource,
+  ModelSource,
   TrendDataPoint,
   ModelStat,
   GroupStat,
   EndpointStat,
 } from '@/api/usage.types'
 import type { AdminUser } from '@/api/admin/users.types'
-import type { AdminUsageStatsResponse, AdminUsageQueryParams } from '@/api/admin/usage'
+import type {
+  AdminUsageStatsResponse,
+  AdminUsageQueryParams,
+  PerformanceTrendPoint,
+} from '@/api/admin/usage'
 import type { UsageExportFilterLabel } from '@/types/ui'
 import {
   getGranularityForRange,
@@ -342,13 +343,6 @@ import {
 // records, filters, and export actions.
 const { t } = useI18n()
 const appStore = useAppStore()
-// DistributionMetric selects token count or actual charge for distribution charts.
-type DistributionMetric = 'tokens' | 'actual_cost'
-// EndpointSource selects normalized inbound, upstream, or raw-path endpoint statistics.
-type EndpointSource = 'inbound' | 'upstream' | 'path'
-// ModelDistributionSource selects requested, forwarded, or mapping-grouped model
-// statistics.
-type ModelDistributionSource = 'requested' | 'upstream' | 'mapping'
 // route provides optional initial user and date filters consumed once during the page mount
 // sequence.
 const route = useRoute()
@@ -367,6 +361,12 @@ const cleanupFilterLabels = ref<UsageExportFilterLabel[]>([])
 const { activeExportCount, handleDialogTasksChanged, handleDialogActiveIdsChanged } =
   useUsageExportIndicator('admin', showExportDialog)
 const trendData = ref<TrendDataPoint[]>([])
+// The two performance cards share one request independently of the dashboard snapshot.
+const performancePoints = ref<PerformanceTrendPoint[]>([])
+const performanceLoading = ref(true)
+const performanceFailed = ref(false)
+let performanceController: AbortController | undefined
+let initialChartsTimer: number | undefined
 const requestedModelStats = ref<ModelStat[]>([])
 const upstreamModelStats = ref<ModelStat[]>([])
 const mappingModelStats = ref<ModelStat[]>([])
@@ -377,10 +377,10 @@ const modelStatsLoading = ref(false)
 // the displayed metric and endpoint source.
 const granularity = ref<'day' | 'hour'>('hour')
 const modelDistributionMetric = ref<DistributionMetric>('tokens')
-const modelDistributionSource = ref<ModelDistributionSource>('requested')
+const modelDistributionSource = ref<ModelSource>('requested')
 // loadedModelSources records which model-source results remain reusable until filters
 // invalidate their individual cache flags.
-const loadedModelSources = reactive<Record<ModelDistributionSource, boolean>>({
+const loadedModelSources = reactive<Record<ModelSource, boolean>>({
   requested: false,
   upstream: false,
   mapping: false,
@@ -618,6 +618,17 @@ const onDateRangeChange = (range: {
   applyFilters()
 }
 
+// Exclude Ops-only predicates from usage records, statistics and exports.
+const usageFilters = computed(() => {
+  const current = { ...filters.value }
+  delete current.error_phase
+  delete current.error_category
+  delete current.status_code
+  delete current.upstream_status_code
+  delete current.upstream_event_status_codes
+  return current
+})
+
 // buildUsageListParams combines paging, filters, sort, and the requested total-count mode.
 // Request-ID filtering removes dates, while canonical request type controls compatible
 // legacy stream values sent to the usage API.
@@ -634,7 +645,7 @@ const buildUsageListParams = (
     page,
     page_size: pageSize,
     exact_total: exactTotal,
-    ...filters.value,
+    ...usageFilters.value,
     ...requestDateParams(),
     stream: legacyStream === null ? undefined : legacyStream,
     sort_by: sortState.sort_by,
@@ -668,7 +679,7 @@ const loadLogs = async () => {
   } catch (error: any) {
     // Canceled list work stays quiet, while other failures are logged and the previous
     // records remain available for inspection.
-    if (error?.name !== 'AbortError') console.error('Failed to load usage logs:', error)
+    if (!isAbortError(error)) console.error('Failed to load usage logs:', error)
   } finally {
     if (abortController === c) loading.value = false
   }
@@ -680,7 +691,7 @@ const statsParams = (source: EndpointSource, force: boolean) => {
   const requestType = filters.value.request_type
   const legacyStream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
   return {
-    ...filters.value,
+    ...usageFilters.value,
     ...requestDateParams(),
     stream: legacyStream === null ? undefined : legacyStream,
     endpoint_source: source,
@@ -788,7 +799,7 @@ const invalidateModelStatsCache = () => {
 // current failure empties its array and clears its flag. Earlier responses are ignored,
 // while invalidation itself retains previously displayed arrays until a current result
 // arrives.
-const loadModelStats = async (source: ModelDistributionSource, force = false) => {
+const loadModelStats = async (source: ModelSource, force = false) => {
   if (!force && loadedModelSources[source]) {
     return
   }
@@ -847,6 +858,41 @@ const loadModelStats = async (source: ModelDistributionSource, force = false) =>
   }
 }
 
+// loadPerformanceTrend keeps chart failures local and ignores late responses
+// after changing filters, switching to request lookup, or leaving the page.
+const loadPerformanceTrend = async (force: boolean) => {
+  performanceController?.abort()
+  if (filters.value.request_id) return
+  const controller = new AbortController()
+  performanceController = controller
+  performanceLoading.value = true
+  performanceFailed.value = false
+  const requestType = filters.value.request_type
+  const stream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
+  try {
+    const result = await adminAPI.usage.getPerformanceTrend(
+      {
+        ...breakdownFilters.value,
+        start_date: startDate.value,
+        end_date: endDate.value,
+        granularity: granularity.value,
+        model: filters.value.model,
+        stream: stream ?? undefined,
+        billing_mode: filters.value.billing_mode,
+        ...(force ? { nocache: 1 } : {}),
+      },
+      { signal: controller.signal },
+    )
+    if (!controller.signal.aborted) performancePoints.value = result.points
+  } catch {
+    if (controller.signal.aborted) return
+    performancePoints.value = []
+    performanceFailed.value = true
+  } finally {
+    if (!controller.signal.aborted) performanceLoading.value = false
+  }
+}
+
 // loadChartData retrieves trend and group distribution together unless request-ID filtering
 // hides charts. Each request captures a new sequence so an older successful response cannot
 // replace a later selection.
@@ -855,7 +901,9 @@ const loadModelStats = async (source: ModelDistributionSource, force = false) =>
 // displayed chart arrays, including failures from superseded requests. Model statistics are
 // excluded from the snapshot because their source selector has a separate loader and cache
 // lifecycle.
-const loadChartData = async () => {
+const loadChartData = async (force = false) => {
+  window.clearTimeout(initialChartsTimer)
+  void loadPerformanceTrend(force)
   if (filters.value.request_id) return
   // Capture chart ownership before awaiting the snapshot so only the latest
   // request publishes successful arrays and releases loading.
@@ -910,7 +958,10 @@ const applyFilters = () => {
   if (activeTab.value === 'errors') {
     loadAdminErrors()
   } else {
+    errReqSeq++
+    errLoading.value = false
     errRows.value = []
+    errTotal.value = 0
   }
 }
 // refreshData resamples any active rolling range, then refreshes usage sections and forces
@@ -933,7 +984,7 @@ const refreshData = () => {
   loadLogs()
   loadStats(true)
   loadModelStats(modelDistributionSource.value, true)
-  loadChartData()
+  loadChartData(true)
   if (activeTab.value === 'errors') loadAdminErrors()
   // UserTokenRanking reloads automatically when startDate/endDate props change; invoke
   // reload explicitly only when endpoints stayed unchanged to avoid duplicate requests.
@@ -1086,6 +1137,7 @@ const errAllColumns = computed(() => [
   { key: 'category', label: t('usage.errors.category') },
   { key: 'status', label: t('admin.ops.errorLog.status') },
   { key: 'upstream_status', label: t('admin.ops.errorLog.upstreamStatus') },
+  { key: 'upstream_event_status', label: t('admin.ops.errorLog.upstreamEventStatus') },
   { key: 'message', label: t('admin.ops.errorLog.message') },
   { key: 'created_at', label: t('admin.ops.errorLog.time') },
   { key: 'user_agent', label: t('usage.userAgent') },
@@ -1221,6 +1273,8 @@ const switchTab = (tab: DetailTab) => {
 // detail dialog independently of usage rows.
 const errRows = ref<OpsErrorLog[]>([])
 const errLoading = ref(false)
+// Discard late results after a change to the error filters or selected page.
+let errReqSeq = 0
 const errPage = ref(1)
 const errPageSize = ref(20)
 const errTotal = ref(0)
@@ -1234,6 +1288,7 @@ const selectedErrorId = ref<number | null>(null)
 // to local day boundaries while timestamp bounds convert directly to RFC3339, failures
 // retain earlier rows and report an error, and loading clears after settlement.
 const loadAdminErrors = async () => {
+  const seq = ++errReqSeq
   errLoading.value = true
   try {
     const resp = await listErrorLogs({
@@ -1256,6 +1311,7 @@ const loadAdminErrors = async () => {
       category: filters.value.error_category || undefined,
       status_codes:
         filters.value.status_code != null ? String(filters.value.status_code) : undefined,
+      upstream_event_status_codes: filters.value.upstream_event_status_codes || undefined,
       upstream_status_codes:
         filters.value.upstream_status_code != null
           ? String(filters.value.upstream_status_code)
@@ -1263,15 +1319,17 @@ const loadAdminErrors = async () => {
       sort_by: errSortBy.value,
       sort_order: errSortOrder.value,
     })
+    if (seq !== errReqSeq) return
     errRows.value = resp.items
     errTotal.value = resp.total
   } catch (error) {
     // Keep the earlier error page after retrieval fails and notify the administrator; the
     // finalizer still releases its loading indicator.
+    if (seq !== errReqSeq) return
     console.error('Failed to load admin errors:', error)
     appStore.showError(t('usage.errors.failedToLoad'))
   } finally {
-    errLoading.value = false
+    if (seq === errReqSeq) errLoading.value = false
   }
 }
 
@@ -1323,8 +1381,8 @@ onMounted(() => {
   loadStats()
   loadModelStats(modelDistributionSource.value, true)
   // Defer the initial trend and group snapshot briefly after starting table and summary
-  // retrieval; the scheduled callback is not canceled on unmount.
-  window.setTimeout(() => {
+  // retrieval. An earlier filter change supersedes this scheduled request.
+  initialChartsTimer = window.setTimeout(() => {
     void loadChartData()
   }, 120)
   loadSavedColumns()
@@ -1340,8 +1398,11 @@ watch(endpointDistributionSource, (source) => {
 // Release page-owned request controllers and the outside-click listener when leaving this
 // view so pending cancelable work cannot retain those resources.
 onUnmounted(() => {
+  window.clearTimeout(initialChartsTimer)
+  performanceController?.abort()
   statsReqSeq += 1
   endpointReqSeq += 1
+  errReqSeq += 1
   statsAbortController?.abort()
   endpointAbortController?.abort()
   abortController?.abort()

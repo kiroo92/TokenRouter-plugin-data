@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -33,18 +34,20 @@ import (
 // NonStreamingResult reports visible output and upstream usage/media
 // observations after buffered response handling.
 type NonStreamingResult struct {
-	Served           bool               // observed visible response output
-	Usage            *wire.ForwardUsage // parsed upstream token observations
-	ResponseID       string             // extracted upstream response identifier
-	ImageCount       int                // observed completed image count
-	ImageFrameCount  int                // encoded output frame billing units
-	ImageOutputSizes []string           // observed produced image dimensions
-	SearchCount      int                // observed hosted search count
+	UsageState       protocol.UsageState // token evidence independent of served output
+	Served           bool                // observed visible response output
+	Usage            *wire.ForwardUsage  // parsed upstream token observations
+	ResponseID       string              // extracted upstream response identifier
+	ImageCount       int                 // observed completed image count
+	ImageFrameCount  int                 // encoded output frame billing units
+	ImageOutputSizes []string            // observed produced image dimensions
+	SearchCount      int                 // observed hosted search count
 }
 
 // NonStreamOptions supplies buffered response conversion, identity restoration,
 // and failure callbacks.
 type NonStreamOptions struct {
+	ClientStream bool // client-side framing for a unary response
 	// OAuthProvider enables pre-JSON SSE framing detection, GrokCompact selects
 	// vendor compact conversion, and PreserveContentType retains a nonempty
 	// upstream JSON media type. These prepared flags control distinct buffered
@@ -71,9 +74,7 @@ type NonStreamOptions struct {
 	CountSSESearch                     func(string) int                                           // required SSE search counter
 	ExtractError                       func([]byte) string                                        // required terminal message extractor
 	CompactFallback                    func([]byte, string) error                                 // required compact recovery selector
-	TerminalFailover                   func(*http.Response, string, []byte, string, string) error // required bare-error failure policy
-	ProtocolError                      func(*http.Response, string) error                         // required protocol failure translator
-	FailedTerminal                     func(*http.Response, string, []byte, string) error         // required failed-response policy
+	FailedTerminal                     func(*http.Response, string, []byte, string, string) error // selected error event, payload, message and model
 	SupplementCompaction               func([]byte, string) []byte                                // required compaction output supplement
 }
 
@@ -118,6 +119,9 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 		options.ObserveSSE(string(body))
 		return ReadSSEAsJSON(ctx, resp, c, options, body, originalModel, mappedModel)
 	}
+	if protocol.HasErrorObject(body) {
+		return nil, options.FailedTerminal(resp, "response.failed", body, ExtractOpenAISSEErrorMessage(body), mappedModel)
+	}
 	if options.GrokCompact {
 		body, err = options.ConvertCompact(body)
 		if err != nil {
@@ -125,7 +129,7 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 		}
 	}
 
-	usageValue, usageOK := wire.ExtractOpenAIUsageFromJSONBytes(body)
+	usageValue, state, usageOK := wire.ReadUsage(body)
 	if !usageOK {
 		if bodyLooksLikeSSE {
 			options.ObserveSSE(string(body))
@@ -135,7 +139,7 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 	}
 	usage := &usageValue
 	if err := wire.ValidateGIFImageOutputs(body); err != nil {
-		return &NonStreamingResult{Usage: usage}, err
+		return &NonStreamingResult{Usage: usage, UsageState: state}, err
 	}
 
 	// Return the requested model identity after capturing upstream usage, so
@@ -165,7 +169,9 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 		}
 	}
 	if !options.WriteCompactBridge(resp.StatusCode, body) {
-		c.Data(resp.StatusCode, contentType, body)
+		if err := c.NativeJSON(protocol.ProtocolOpenAIResponses, options.ClientStream, resp.StatusCode, contentType, body); err != nil {
+			return nil, err
+		}
 	}
 
 	searchCount := 0
@@ -175,7 +181,7 @@ func ReadNonStreamingResponse(ctx context.Context, resp *http.Response, c *upstr
 	return &NonStreamingResult{
 		Served: wire.ResponseBodyHasVisibleOutput(body),
 
-		Usage:            usage,
+		Usage: usage, UsageState: state,
 		ResponseID:       responseID,
 		ImageCount:       wire.CountOpenAIResponseImageOutputsFromJSONBytes(body),
 		ImageFrameCount:  wire.CountOpenAIImageFramesFromJSON(body),
@@ -212,16 +218,16 @@ func ReadSSEAsJSON(ctx context.Context, resp *http.Response, c *upstream.OutputC
 		if compactErr := options.CompactFallback(terminalPayload, msg); compactErr != nil {
 			return nil, compactErr
 		}
-		if failoverErr := options.TerminalFailover(resp, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
-			return nil, failoverErr
-		}
-		return nil, options.ProtocolError(resp, msg)
+		return nil, options.FailedTerminal(resp, terminalType, terminalPayload, msg, mappedModel)
 	}
 	finalResponse, ok := wire.ExtractCodexFinalResponse(bodyText)
 
 	usage := &wire.ForwardUsage{}
+	var state protocol.UsageState
 	if ok {
-		if parsedUsage, parsed := wire.ExtractOpenAIUsageFromJSONBytes(finalResponse); parsed {
+		parsedUsage, observed, parsed := wire.ReadUsage(finalResponse)
+		state = observed
+		if parsed {
 			*usage = parsedUsage
 		}
 		// When the terminal event has an empty output array, reconstruct
@@ -259,9 +265,9 @@ func ReadSSEAsJSON(ctx context.Context, resp *http.Response, c *upstream.OutputC
 			if compactErr := options.CompactFallback(terminalPayload, msg); compactErr != nil {
 				return nil, compactErr
 			}
-			return nil, options.FailedTerminal(resp, mappedModel, terminalPayload, msg)
+			return nil, options.FailedTerminal(resp, terminalType, terminalPayload, msg, mappedModel)
 		}
-		usage = wire.ParseSSEUsageFromBody(bodyText)
+		usage, state = wire.ReadSSEUsage(bodyText)
 		if originalModel != mappedModel {
 			bodyText = wire.ReplaceModelInSSEBody(bodyText, mappedModel, originalModel)
 		}
@@ -303,7 +309,7 @@ func ReadSSEAsJSON(ctx context.Context, resp *http.Response, c *upstream.OutputC
 	return &NonStreamingResult{
 		Served: served,
 
-		Usage:            usage,
+		Usage: usage, UsageState: state,
 		ResponseID:       responseID,
 		ImageCount:       wire.CountOpenAIImageOutputsFromSSEBody(bodyText),
 		ImageFrameCount:  wire.CountOpenAIImageFramesFromSSE(bodyText),

@@ -108,8 +108,7 @@
               :disabled="registrationActionDisabled"
               class="input input-has-icon input-has-icon-right"
               :class="{
-                'border-green-500 dark:border-green-500 focus-visible:border-green-500 dark:focus-visible:border-green-500':
-                  invitationValidation.valid,
+                'border-green-500 dark:border-green-500': invitationValidation.valid,
                 'input-error': invitationValidation.invalid || errors.invitation_code,
               }"
               :placeholder="t('auth.invitationCodePlaceholder')"
@@ -199,8 +198,7 @@
               :disabled="registrationActionDisabled"
               class="input input-has-icon input-has-icon-right"
               :class="{
-                'border-green-500 dark:border-green-500 focus-visible:border-green-500 dark:focus-visible:border-green-500':
-                  promoValidation.valid,
+                'border-green-500 dark:border-green-500': promoValidation.valid,
                 'input-error': promoValidation.invalid,
               }"
               :placeholder="t('auth.promoCodePlaceholder')"
@@ -375,7 +373,8 @@ import LoginAgreementPrompt from '@/components/auth/LoginAgreementPrompt.vue'
 import Icon from '@/components/icons/Icon.vue'
 import TurnstileWidget from '@/components/auth/CaptchaChallenge.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
-import { useAuthStore, useAppStore } from '@/stores'
+import { useAuthStore } from '@/stores/auth'
+import { useAppStore } from '@/stores/app'
 import {
   buildOAuthLoginStartURL,
   getPublicSettings,

@@ -1,16 +1,13 @@
 import { nextTick, ref } from 'vue'
+import { clearRuntimeMetricsCache } from '@/components/marketplace/modelRuntimeMetrics'
 import { useI18n } from 'vue-i18n'
-import { adminAPI } from '@/api'
-import type { SystemSettings, UpdateSettingsRequest } from '@/api/admin/settings'
-import { useAppStore } from '@/stores'
+import { adminAPI } from '@/api/admin'
+import type { SystemSettings, UpdateSettingsRequest } from '@/api/admin/settings.types'
+import { useAppStore } from '@/stores/app'
 import { useAdminSettingsStore } from '@/stores/adminSettings'
-import {
-  useStepUp,
-  isStepUpCancelled,
-  isStepUpBlocked,
-  stepUpBlockReason,
-} from '@/composables/useStepUp'
+import { useStepUp, isStepUpCancelled, isStepUpBlocked } from '@/composables/useStepUp'
 import { extractApiErrorMessage } from '@/utils/apiError'
+import type { useSiteFavicon } from './siteFavicon'
 
 /**
  * settingsPersistence.ts coordinates the administrator bulk settings request and
@@ -39,6 +36,8 @@ export type SettingsSnapshotKey =
 
 /** SettingsPersistenceActions connects domain conversion and snapshot ownership to ordered API work. */
 export interface SettingsPersistenceActions {
+  /** favicon pairs browser-generated PNGs with the bulk settings snapshot. */
+  favicon: ReturnType<typeof useSiteFavicon>
   /** buildPayload validates fields and returns null when the administrator needs to correct a value. */
   buildPayload: () => UpdateSettingsRequest | null
   /** applyLoadedSettings applies initial response compatibility rules to the existing shared reactive draft. */
@@ -90,6 +89,7 @@ export function useSettingsPersistence(actions: SettingsPersistenceActions) {
     try {
       const settings = await adminAPI.settings.getSettings()
       actions.applyLoadedSettings(settings)
+      actions.favicon.reset(settings)
 
       // Search has a separate endpoint; load it before model discovery so both
       // auxiliary drafts are available when the root records clean snapshots.
@@ -125,9 +125,13 @@ export function useSettingsPersistence(actions: SettingsPersistenceActions) {
     try {
       const payload = actions.buildPayload()
       if (!payload) return false
+      await actions.favicon.prepare(payload)
 
       const updated = await settingsStepUp.run(() => adminAPI.settings.updateSettings(payload))
+      // Cached curves contain server-evaluated sample hints from before this save.
+      clearRuntimeMetricsCache()
       actions.applyUpdatedSettings(updated)
+      actions.favicon.reset(updated)
 
       // Bulk persistence has succeeded. Search reports failure as a boolean so
       // cached bulk settings can still refresh and receive a clean snapshot.
@@ -157,11 +161,7 @@ export function useSettingsPersistence(actions: SettingsPersistenceActions) {
         return false
       }
       if (isStepUpBlocked(error)) {
-        appStore.showError(
-          stepUpBlockReason(error) === 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
-            ? t('stepUp.adminApiKeyForbidden')
-            : t('stepUp.notEnabled'),
-        )
+        appStore.showError(t('stepUp.notEnabled'))
         return false
       }
       // Enabling step-up requires the current administrator to configure TOTP;

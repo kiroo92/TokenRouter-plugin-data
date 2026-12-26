@@ -2,9 +2,10 @@ package rediscache
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
-	"math/rand/v2"
+	mathrand "math/rand/v2"
 	"strconv"
 	"time"
 
@@ -12,21 +13,22 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
 // billing.go caches user balances and API-key spending windows in Redis.
 // Balance and API Key spending caches receive post-settlement amount updates
 // while PostgreSQL remains the fund record. Missing keys stay absent during
 // Lua updates, allowing later reads to rebuild their snapshots. Balance
-// entries use subtractive expiry jitter, and every successful subtraction
-// refreshes a whole-second lease.
+// entries use subtractive expiry jitter, and every successful reconciliation
+// uses the same expiration policy.
 //
 // The spending hash stores amounts and Unix-second starts for three windows.
-// Lua resets missing/expired starts to the supplied current second and cost;
-// postgres.KeyUsageStore.IncrementRateLimitUsage instead adds cost to prior
-// usage at a missing start and aligns daily/seven-day starts to database-session
-// midnight. These cache updates are calculated and written in one Lua execution,
-// while initial hash writes pipeline the value and expiry commands separately.
+// Lua receives caller-supplied calendar anchors from billing so missing or
+// expired starts reset to the same cost and aligned timestamps used by
+// PostgreSQL (now for five-hour, calendar midnight for one-day and seven-day).
+// These cache updates are calculated and written in one Lua execution, while
+// initial hash writes pipeline the value and expiry commands separately.
 
 const (
 	// Billing key prefixes separate user balance strings from API Key spending
@@ -34,20 +36,13 @@ const (
 	billingBalanceKeyPrefix   = "billing:balance:"
 	billingRateLimitKeyPrefix = "apikey:rate:"
 	// billingCacheTTL and billingCacheJitter define subtractive balance
-	// expiration spreading. go-redis SET encodes the duration as EX seconds or PX
-	// milliseconds, while Lua deduction truncates it to whole seconds.
+	// expiration spreading for both direct writes and Lua updates.
 	billingCacheTTL    = 5 * time.Minute
 	billingCacheJitter = 30 * time.Second
 	// rateLimitCacheTTL retains spending hashes for the longest cached window,
 	// seven days. Each hash snapshot or successful usage update refreshes that
 	// lease.
-	rateLimitCacheTTL = 7 * 24 * time.Hour // 7 days matches the longest window
-
-	// Spending window durations mirror the core five-hour, one-day and seven-day
-	// checks. Lua receives them in seconds for its stored Unix-start comparisons.
-	rateLimitWindow5h = 5 * time.Hour
-	rateLimitWindow1d = 24 * time.Hour
-	rateLimitWindow7d = 7 * 24 * time.Hour
+	rateLimitCacheTTL = billing.RateLimitWindow7d // 7 days matches the longest window
 
 	// Hash field names pair usage amounts with Unix-second starts for the three
 	// spending windows, shared by snapshot encoding and Lua mutation.
@@ -60,28 +55,36 @@ const (
 )
 
 var (
-	// deductBalanceScript subtracts from an existing numeric balance and replaces
-	// its expiry within one execution. Missing strings remain absent so
-	// eligibility can refill them later.
-	deductBalanceScript = redis.NewScript(`
-		local current = redis.call('GET', KEYS[1])
-		if current == false then
-			return 0
-		end
-		local newVal = tonumber(current) - tonumber(ARGV[1])
-		redis.call('SET', KEYS[1], newVal)
-		redis.call('EXPIRE', KEYS[1], ARGV[2])
+	// Publishing consumes the reservation and never overwrites another fill.
+	publishBalanceScript = redis.NewScript(`
+		if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
+		redis.call('DEL', KEYS[2])
+		redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3], 'NX')
 		return 1
 	`)
 
-	// updateRateLimitUsageScript updates existing hash windows from cost and
-	// Unix-second arguments. Zero or expired starts reset to the supplied second
-	// and cost; active windows add cost, and the hash expiry is refreshed.
+	// A database reader can have observed the committed balance before
+	// this callback. Never subtract a charge twice or replay a stale value.
+	reconcileBalanceScript = redis.NewScript(`
+		redis.call('DEL', KEYS[2])
+		local current = redis.call('GET', KEYS[1])
+		if not current then return 0 end
+		if tonumber(current) == tonumber(ARGV[2]) then return 0 end
+		if tonumber(current) ~= tonumber(ARGV[1]) then
+			return redis.call('DEL', KEYS[1])
+		end
+		redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+		return 1
+	`)
+
+	// updateRateLimitUsageScript updates existing hash windows from cost, TTL,
+	// observation Unix seconds, window durations, and aligned replacement anchor
+	// timestamps. Zero or expired starts reset to cost and the supplied anchor;
+	// active windows add cost, and the hash expiry is refreshed.
 	//
-	// Its six arguments are cost, TTL seconds, now Unix seconds, then the three
-	// window durations in seconds. Missing hashes stay absent. Compared with
-	// postgres.KeyUsageStore.IncrementRateLimitUsage, Lua resets usage at missing
-	// starts and uses current seconds for daily/seven-day anchors.
+	// Its eight arguments are cost, TTL seconds, now Unix seconds, the three
+	// window durations in seconds, dayStart Unix seconds, and weekStart Unix
+	// seconds. Missing hashes stay absent.
 	updateRateLimitUsageScript = redis.NewScript(`
 		local exists = redis.call('EXISTS', KEYS[1])
 		if exists == 0 then
@@ -92,24 +95,26 @@ var (
 		local win5h = tonumber(ARGV[4])
 		local win1d = tonumber(ARGV[5])
 		local win7d = tonumber(ARGV[6])
+		local day_start = tonumber(ARGV[7])
+		local week_start = tonumber(ARGV[8])
 
-		-- Helper: check if window is expired and update usage + window accordingly
+		-- Helper: check if window is expired and update usage + window accordingly.
 		-- Returns nothing, modifies the hash in-place.
-		local function update_window(usage_field, window_field, window_duration)
+		local function update_window(usage_field, window_field, window_duration, new_start)
 			local w = tonumber(redis.call('HGET', KEYS[1], window_field) or 0)
 			if w == 0 or (now - w) >= window_duration then
 				-- Window expired or never started: reset usage to cost, start new window
 				redis.call('HSET', KEYS[1], usage_field, tostring(cost))
-				redis.call('HSET', KEYS[1], window_field, tostring(now))
+				redis.call('HSET', KEYS[1], window_field, tostring(new_start))
 			else
 				-- Window still valid: accumulate
 				redis.call('HINCRBYFLOAT', KEYS[1], usage_field, cost)
 			end
 		end
 
-		update_window('usage_5h', 'window_5h', win5h)
-		update_window('usage_1d', 'window_1d', win1d)
-		update_window('usage_7d', 'window_7d', win7d)
+		update_window('usage_5h', 'window_5h', win5h, now)
+		update_window('usage_1d', 'window_1d', win1d, day_start)
+		update_window('usage_7d', 'window_7d', win7d, week_start)
 		redis.call('EXPIRE', KEYS[1], ARGV[2])
 		return 1
 	`)
@@ -133,7 +138,7 @@ func jitteredTTL() time.Duration {
 	if billingCacheJitter <= 0 {
 		return billingCacheTTL
 	}
-	jitter := time.Duration(rand.IntN(int(billingCacheJitter)))
+	jitter := time.Duration(mathrand.IntN(int(billingCacheJitter)))
 	return billingCacheTTL - jitter
 }
 
@@ -168,31 +173,35 @@ func (c *Cache) GetUserBalance(ctx context.Context, userID int64) (float64, erro
 	return strconv.ParseFloat(val, 64)
 }
 
-// SetUserBalance stores the supplied balance with a jittered expiration using
-// one Redis SET. The caller supplies a finite cache amount; existing data is
-// replaced and the caller owns the Redis client lifecycle.
-func (c *Cache) SetUserBalance(ctx context.Context, userID int64, balance float64) error {
+// BeginBalanceFill reserves a short-lived publication token for a coalesced
+// miss. Only a miss pays for this extra command. Expired tokens fail closed.
+func (c *Cache) BeginBalanceFill(ctx context.Context, userID int64) (billing.BalanceFill, error) {
 	key := billingBalanceKey(userID)
-	return c.rdb.Set(ctx, key, balance, jitteredTTL()).Err()
+	token := rand.Text()
+	if err := c.rdb.Set(ctx, key+":fill", token, 10*time.Second).Err(); err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, amount float64) error {
+		return publishBalanceScript.Run(ctx, c.rdb, []string{key, key + ":fill"}, token, amount, jitteredTTL().Milliseconds()).Err()
+	}, nil
 }
 
-// DeductUserBalance subtracts amount from an existing balance and refreshes
-// its jittered whole-second TTL in one Lua execution. A missing key remains
-// absent and succeeds; redis.Nil is suppressed, while other errors are logged
-// and returned. The caller supplies a finite amount and coordinates repeated
-// updates.
-func (c *Cache) DeductUserBalance(ctx context.Context, userID int64, amount float64) error {
+// SetUserBalance primes the cache and revokes older pending fills.
+func (c *Cache) SetUserBalance(ctx context.Context, userID int64, balance float64) error {
 	key := billingBalanceKey(userID)
-	// Lua uses whole-second expiry for this mutation, while go-redis SET can
-	// encode jittered durations in milliseconds through PX.
-	_, err := deductBalanceScript.Run(ctx, c.rdb, []string{key}, amount, int(jitteredTTL().Seconds())).Result()
-	// Missing-key results leave refill responsibility with eligibility; report
-	// other command failures because this cached deduction may not have completed.
-	if err != nil && !errors.Is(err, redis.Nil) {
-		logging.LegacyPrintf("cache.billing", "Warning: deduct balance cache failed for user %d: %v", userID, err)
-		return err
-	}
-	return nil
+	_, err := c.rdb.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.Del(ctx, key+":fill")
+		pipe.Set(ctx, key, balance, jitteredTTL())
+		return nil
+	})
+	return err
+}
+
+// ReconcileUserBalance publishes a committed wallet change and revokes
+// any outstanding fill in one Redis operation. Missing keys stay absent.
+func (c *Cache) ReconcileUserBalance(ctx context.Context, userID int64, before, after float64) error {
+	key := billingBalanceKey(userID)
+	return reconcileBalanceScript.Run(ctx, c.rdb, []string{key, key + ":fill"}, before, after, jitteredTTL().Milliseconds()).Err()
 }
 
 // InvalidateUserBalance deletes the user balance snapshot through the supplied
@@ -202,7 +211,7 @@ func (c *Cache) InvalidateUserBalance(ctx context.Context, userID int64) error {
 	key := billingBalanceKey(userID)
 	// Delete the cached amount so a later Redis miss can drive eligibility back
 	// to persistent user fund data for its next balance observation.
-	return c.rdb.Del(ctx, key).Err()
+	return c.rdb.Del(ctx, key, key+":fill").Err()
 }
 
 // GetAPIKeyRateLimit reads USD usage and Unix-second window starts from the
@@ -270,28 +279,31 @@ func (c *Cache) SetAPIKeyRateLimit(ctx context.Context, keyID int64, data *billi
 	return err
 }
 
-// UpdateAPIKeyRateLimitUsage updates three spending windows using current Unix
-// seconds in one Lua execution. The caller supplies a finite cost; a missing
-// hash remains absent, redis.Nil is suppressed, and other errors are logged
-// and returned.
-//
-// A zero or elapsed start resets that window to this cost and records the
-// current second; other windows add to their previous usage. Successful
-// existing-hash updates refresh the seven-day expiry. Daily/seven-day cache starts
-// remain the supplied second, so this path does not implement PostgreSQL
-// midnight alignment.
+// UpdateAPIKeyRateLimitUsage updates three spending windows using the current
+// time and process-local calendar anchors in one Lua execution. A missing hash
+// remains absent, redis.Nil is suppressed, and other errors are logged and
+// returned.
 func (c *Cache) UpdateAPIKeyRateLimitUsage(ctx context.Context, keyID int64, cost float64) error {
+	return c.UpdateAPIKeyRateLimitUsageAt(ctx, keyID, cost, billing.APIKeyRateLimitAnchors(time.Now(), timezone.NewCalendar(time.Local)))
+}
+
+// UpdateAPIKeyRateLimitUsageAt updates three spending windows using the
+// supplied billing window anchors in one Lua execution. Zero or elapsed starts
+// reset that window to cost and record the corresponding anchor (Now for 5h,
+// DayStart for 1d, WeekStart for 7d); active windows add to previous usage.
+func (c *Cache) UpdateAPIKeyRateLimitUsageAt(ctx context.Context, keyID int64, cost float64, anchors billing.APIKeyRateLimitWindowAnchors) error {
 	key := billingRateLimitKey(keyID)
-	// The script stores seconds so this observation and all duration arguments
-	// use the same unit for its missing/elapsed start decisions.
-	now := time.Now().Unix()
+	// The script stores seconds so observation, durations, and aligned anchors
+	// all share the same unit for missing/elapsed start decisions.
 	_, err := updateRateLimitUsageScript.Run(ctx, c.rdb, []string{key},
 		cost,
 		int(rateLimitCacheTTL.Seconds()),
-		now,
-		int(rateLimitWindow5h.Seconds()),
-		int(rateLimitWindow1d.Seconds()),
-		int(rateLimitWindow7d.Seconds()),
+		anchors.Now.Unix(),
+		int(billing.RateLimitWindow5h.Seconds()),
+		int(billing.RateLimitWindow1d.Seconds()),
+		int(billing.RateLimitWindow7d.Seconds()),
+		anchors.DayStart.Unix(),
+		anchors.WeekStart.Unix(),
 	).Result()
 	// Missing-hash results leave refill responsibility with eligibility; report
 	// other command failures because this spending-cache update may not have completed.

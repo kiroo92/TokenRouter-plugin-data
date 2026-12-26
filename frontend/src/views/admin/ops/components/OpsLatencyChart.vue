@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Chart as ChartJS, ArcElement, Legend, Tooltip } from 'chart.js'
 import { Doughnut } from 'vue-chartjs'
-import type { OpsLatencyHistogramResponse } from '@/api/admin/ops'
+import type { OpsLatencyHistogramResponse } from '@/api/admin/ops.types'
 import type { ChartState } from '../types'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
@@ -112,12 +112,29 @@ const state = computed<ChartState>(() => {
   return 'empty'
 })
 
+// Read the cutoffs from the returned sample so a pending edit cannot relabel
+// older counts. Only switch the entire legend to seconds when no precision is lost.
+function bucketLabels(data: OpsLatencyHistogramResponse) {
+  const bounds = data.bucket_boundaries_ms
+  if (
+    !bounds?.length ||
+    bounds.length + 1 !== data.buckets.length ||
+    bounds.some((ms) => ms % 1000 !== 0)
+  ) {
+    return data.buckets.map((bucket) => bucket.range)
+  }
+  const seconds = [0, ...bounds.map((ms) => ms / 1000)]
+  return seconds.map((start, index) =>
+    index === bounds.length ? `≥${start} s` : `${start}–${seconds[index + 1]} s`,
+  )
+}
+
 // chartData combines the supplied bucket labels and values into datasets
 // consumed by the chart renderer.
 const chartData = computed(() => {
   if (!props.latencyData || !hasData.value) return null
   return {
-    labels: props.latencyData.buckets.map((b) => b.range),
+    labels: bucketLabels(props.latencyData),
     datasets: [
       {
         label: t('admin.ops.requests'),

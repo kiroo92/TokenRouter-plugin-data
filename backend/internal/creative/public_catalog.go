@@ -9,9 +9,10 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 )
 
 // public_catalog.go lists user-accessible Creative Studio models, discovers
@@ -46,9 +47,8 @@ type CreativeModelCapabilities struct {
 	ThinkingLevels            []string                                  // supported image reasoning options
 	DefaultThinkingLevel      string                                    // catalog default reasoning effort
 	MaxOutputCount            int                                       // maximum admitted output count
-	// MaxReferenceImages constrains submitted sources only when positive in
-	// ValidateCreateParams; explicit zero rejects reference images on pure
-	// text-to-image models when ImageOperations excludes edit and inpaint.
+	// A zero limit disallows references. An undeclared limit uses
+	// the studio's default source count.
 	MaxReferenceImages int // maximum admitted source count
 }
 
@@ -63,27 +63,13 @@ type creativeModelRoute struct {
 	Attributes modelcatalog.Attributes
 	// common attributes per operation
 	OperationAttributes map[string]modelcatalog.Attributes
+	// matched platforms per operation
+	OperationPlatforms map[string][]string
 	// Platform names the chosen platform; Model is its first resolved
-	// upstream image name.
-	Platform, Model string
-	Operations      []string // admitted operations by platform
-}
-
-// mappedCatalogModel returns trimmed nonblank provider mapping or the supplied
-// model as fallback. A nil provider returns empty; the returned mapping
-// matched flag does not influence this fallback selection.
-func mappedCatalogModel(a CatalogProvider, m string) string {
-	if a == nil {
-		return ""
-	}
-	value, _ := a.ResolveMappedModel(m)
-	// A blank mapped value cannot identify an upstream request model. Use the
-	// concrete supplied name so subsequent group restriction and image capability
-	// checks still evaluate a model identity instead of empty text.
-	if strings.TrimSpace(value) == "" {
-		return m
-	}
-	return strings.TrimSpace(value)
+	// upstream image name; ReferenceModel carries any resolved reference or
+	// canonical author model identity for token estimation.
+	Platform, Model, ReferenceModel string
+	Operations                      []string // admitted operations by platform
 }
 
 // GetCapabilities returns server prompt, media, and MIME limits for the
@@ -149,7 +135,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 		if !user.CanBindGroup(group.ID, group.IsExclusive) {
 			continue
 		}
-		if !group.AllowImageGeneration || !group.Active || group.ClaudeCodeOnly {
+		if !group.AllowsImageGeneration() || !group.Active || group.ClaudeCodeOnly {
 			continue
 		}
 		platformOperations := groupOperations(group)
@@ -200,8 +186,8 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 				continue
 			}
 			publicPricing := quote.ToPublic(effectiveRate)
-			if publicPricing.PricingMode == CreativePricingModeToken {
-				publicPricing.TokenEstimation = tokenEstimationFor(finalModel, model)
+			if publicPricing.PricingMode == string(pricing.BillingModeToken) {
+				publicPricing.TokenEstimation = pricing.ImageTokenRules(routes[model].ReferenceModel, finalModel, model)
 				if publicPricing.TokenEstimation == nil {
 					continue
 				}
@@ -220,7 +206,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 				if attrs.Media != nil {
 					rawFormats = attrs.Media.OutputFormats
 				}
-				formats := normalizeRouteOutputFormats(rawFormats, operation != CreativeOperationInpaint)
+				formats := normalizeRouteOutputFormats(rawFormats, operation != image.OperationInpaint)
 				formatsByOperation[operation] = formats
 				for _, format := range formats {
 					if !slices.Contains(outputFormats, format) {
@@ -233,7 +219,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 				displayName = s.ModelDisplayName(finalModel)
 			}
 			price512, price1K, price2K, price4K, price8K := 0.0, 0.0, 0.0, 0.0, 0.0
-			if quote.Mode != CreativePricingModeToken {
+			if quote.Mode != string(pricing.BillingModeToken) {
 				price512 = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "512", effectiveRate)
 				price1K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "1K", effectiveRate)
 				price2K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "2K", effectiveRate)
@@ -318,7 +304,7 @@ func (s *Public) ListCreativeModelCandidates(ctx context.Context) ([]CreativeMod
 	out := make([]CreativeModelCandidate, 0)
 	for i := range groups {
 		group := &groups[i]
-		if !group.Active || !group.AllowImageGeneration || group.ClaudeCodeOnly {
+		if !group.Active || !group.AllowsImageGeneration() || group.ClaudeCodeOnly {
 			continue
 		}
 		operations := groupOperations(group)
@@ -362,35 +348,6 @@ func (s *Public) CreativeModelSettings(ctx context.Context) []CreativeModelSetti
 	return s.Settings.GetCreativeModelSettings(ctx)
 }
 
-// CreativePrice returns the quoted image unit amount multiplied by the group
-// display rate. Missing quotes return zero, while successful zero quotes
-// remain valid through the separate availability result used during creation.
-func (s *Public) CreativePrice(ctx context.Context, group *GroupView, model, imageSize string) float64 {
-	unit, ok := s.ImageUnitPrice(ctx, group, model, imageSize)
-	if !ok {
-		// Display uses zero for a missing quote; creation separately
-		// retains quote
-		// availability so an unavailable amount cannot be admitted as a
-		// free task.
-		return 0
-	}
-	return unit * group.RateMultiplier
-}
-
-// CreativeOperationsForPlatform returns a new operation slice for a trimmed
-// supported platform. OpenAI includes inpaint, Gemini and Grok allow
-// generation/edit, and an unknown platform returns nil.
-func CreativeOperationsForPlatform(platform string) []string {
-	switch strings.TrimSpace(platform) {
-	case PlatformOpenAI:
-		return []string{CreativeOperationGenerate, CreativeOperationEdit, CreativeOperationInpaint}
-	case PlatformGemini, PlatformGrok:
-		return []string{CreativeOperationGenerate, CreativeOperationEdit}
-	default:
-		return nil
-	}
-}
-
 // CreativeCapabilitiesForModel returns media choices with one-output and
 // one-reference defaults. Only the first supplied attribute value participates;
 // its effort choices can populate ThinkingLevels even when Media is absent.
@@ -430,13 +387,11 @@ func CreativeCapabilitiesForModel(platform, model string, attributes ...modelcat
 		if len(result.ThinkingLevels) > 0 && result.DefaultThinkingLevel == "" {
 			result.DefaultThinkingLevel = CreativeDefaultOption(result.ThinkingLevels, "minimal")
 		}
-	} else {
-		media = modelrules.MediaForModel(platform, model)
 	}
 	if media == nil {
 		return result
 	}
-	result.SizeMode = EffectiveMediaSizeMode(media)
+	result.SizeMode = image.EffectiveMediaSizeMode(media)
 	if result.SizeMode == modelcatalog.ImageSizeModeCustomDimensions && media.CustomSize != nil {
 		copied := *media.CustomSize
 		allow := effectiveCustomSizeAllowsAuto(media)
@@ -479,7 +434,7 @@ func creativeRouteImageSizes(route creativeModelRoute) []string {
 		return nil
 	}
 	media := route.Attributes.Media
-	if EffectiveMediaSizeMode(media) == modelcatalog.ImageSizeModeCustomDimensions && media.CustomSize != nil {
+	if image.EffectiveMediaSizeMode(media) == modelcatalog.ImageSizeModeCustomDimensions && media.CustomSize != nil {
 		copied := *media.CustomSize
 		allow := effectiveCustomSizeAllowsAuto(media)
 		copied.AllowAuto = &allow
@@ -492,7 +447,7 @@ func creativeRouteImageSizes(route creativeModelRoute) []string {
 			return filtered
 		}
 		if w, h, ok := synthesizeDefaultCustomDimensions(&copied); ok {
-			return []string{FormatPixelDimensions(w, h)}
+			return []string{image.FormatPixelDimensions(w, h)}
 		}
 		return []string{}
 	}
@@ -519,7 +474,7 @@ func effectiveCustomSizeAllowsAuto(media *modelcatalog.MediaCapabilities) bool {
 // pair within spec when omitted requests or narrowed overrides lack presets.
 // Impossible bounds return zeros and false.
 func synthesizeDefaultCustomDimensions(spec *modelcatalog.CustomImageSizeCapabilities) (int, int, bool) {
-	if ValidateCustomDimensions(1024, 1024, spec) == nil {
+	if image.ValidateCustomDimensions(1024, 1024, spec) == nil {
 		return 1024, 1024, true
 	}
 	if spec == nil {
@@ -561,7 +516,7 @@ func synthesizeDefaultCustomDimensions(spec *modelcatalog.CustomImageSizeCapabil
 			break
 		}
 	}
-	if ValidateCustomDimensions(w, h, spec) == nil {
+	if image.ValidateCustomDimensions(w, h, spec) == nil {
 		return w, h, true
 	}
 	return 0, 0, false
@@ -586,11 +541,11 @@ func filterCustomDimensionPresets(presets []string, spec *modelcatalog.CustomIma
 			}
 			continue
 		}
-		w, h, ok := ParsePixelDimensions(trimmed)
+		w, h, ok := image.ParsePixelDimensions(trimmed)
 		if !ok {
 			continue
 		}
-		if ValidateCustomDimensions(w, h, spec) == nil {
+		if image.ValidateCustomDimensions(w, h, spec) == nil {
 			out = append(out, trimmed)
 		}
 	}
@@ -736,7 +691,7 @@ func (s *Public) effectiveUserGroupDisplayRate(ctx context.Context, userID int64
 // effective multipliers clamp to zero, and unpriced fallback lookups return zero.
 func (s *Public) quoteTierDisplayPrice(ctx context.Context, group *GroupView, model string, quote CreativeModelPricingQuote, tier string, effectiveRate float64) float64 {
 	rate := max(effectiveRate, 0)
-	if quote.Mode == CreativePricingModePerRequest {
+	if quote.Mode == string(pricing.BillingModePerRequest) {
 		return quote.UnitPrice * rate
 	}
 	if price, ok := quote.ImagePrices[tier]; ok {

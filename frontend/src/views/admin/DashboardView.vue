@@ -379,6 +379,7 @@
                 v-else-if="userTrendChartData"
                 :data="userTrendChartData"
                 :options="lineOptions"
+                :plugins="linePlugins"
               />
               <div
                 v-else
@@ -444,11 +445,8 @@ import {
   type RollingRangePreset,
 } from '@/utils/dateRange'
 import { formatTokens } from '@/utils/format'
-import {
-  useChartTheme,
-  CHART_TICK_FONT_SIZE,
-  CHART_LEGEND_FONT_SIZE,
-} from '@/composables/useChartTheme'
+import { useTrendChart } from '@/components/charts/useTrendChart'
+import { CHART_PALETTE, CHART_LEGEND_FONT_SIZE } from '@/composables/useChartTheme'
 
 // DashboardView.vue displays administrator totals, usage charts, user trends, and
 // spending rankings for a selected date range. The snapshot, user trend, and ranking
@@ -516,15 +514,9 @@ const granularityOptions = computed(() => [
   { value: 'hour', label: t('admin.dashboard.hour') },
 ])
 
-// Theme state feeds computed chart colors so changing the application theme updates
-// tick and grid colors reactively.
-const { isDark } = useChartTheme()
-// chartColors supplies the dashboard palette used by chart legends, axis ticks, and
-// grid lines in either theme.
-const chartColors = computed(() => ({
-  text: isDark.value ? '#D4D4D8' : '#2D4F68',
-  grid: isDark.value ? '#27272A' : '#DDF4FC',
-}))
+// Retain the dashboard's softer dark labels while sharing the time grid.
+const { colors: themeColors, isDark, timeAxis, valueAxis, linePlugins } = useTrendChart()
+const chartText = computed(() => (isDark.value ? '#D4D4D8' : themeColors.value.text))
 
 // User-trend chart options use the external tooltip renderer and sort tooltip items by
 // descending token values.
@@ -539,7 +531,7 @@ const lineOptions = computed(() => ({
     legend: {
       position: 'top' as const,
       labels: {
-        color: chartColors.value.text,
+        color: chartText.value,
         usePointStyle: true,
         pointStyle: 'circle',
         padding: 15,
@@ -564,29 +556,8 @@ const lineOptions = computed(() => ({
     },
   },
   scales: {
-    x: {
-      grid: {
-        color: chartColors.value.grid,
-      },
-      ticks: {
-        color: chartColors.value.text,
-        font: {
-          size: CHART_TICK_FONT_SIZE,
-        },
-      },
-    },
-    y: {
-      grid: {
-        color: chartColors.value.grid,
-      },
-      ticks: {
-        color: chartColors.value.text,
-        font: {
-          size: CHART_TICK_FONT_SIZE,
-        },
-        callback: (value: string | number) => formatTokens(Number(value)),
-      },
-    },
+    x: timeAxis({ color: chartText.value }),
+    y: valueAxis({ color: chartText.value, integer: true, format: formatTokens }),
   },
 }))
 
@@ -636,20 +607,7 @@ const userTrendChartData = computed(() => {
   })
 
   const sortedDates = Array.from(allDates).sort()
-  const colors = [
-    '#3b82f6',
-    '#10b981',
-    '#f59e0b',
-    '#ef4444',
-    '#8b5cf6',
-    '#ec4899',
-    '#00D2FF',
-    '#f97316',
-    '#6366f1',
-    '#84cc16',
-    '#06b6d4',
-    '#a855f7',
-  ]
+  const colors = CHART_PALETTE
 
   const datasets = Array.from(userGroups.values()).map((group, idx) => ({
     label: group.name,

@@ -3,11 +3,12 @@ import type { FooterLinkGroup } from '@/api/settings.types'
 import { newContentID, originalContent, resolveContent } from '@/i18n/content'
 import { getLocale } from '@/i18n'
 import { useI18n } from 'vue-i18n'
-import type { UsageRankingSortBy } from '@/api/admin/settings'
+import type { UsageRankingSortBy } from '@/api/usage.types'
 import type { MarketplaceGroup } from '@/api/marketplace.types'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { getMarketplaceModels } from '@/api/marketplace'
 import type { SettingsForm } from './settingsState'
+import { useSiteFavicon } from './siteFavicon'
 import { tablePageSizeMin, tablePageSizeMax } from './settingsDefaults'
 
 /**
@@ -43,6 +44,8 @@ export type GeneralSettingsForm = Pick<
   | 'home_featured_models'
   | 'localized_settings'
   | 'marketplace_availability_bucket_minutes'
+  | 'marketplace_metrics_min_samples'
+  | 'marketplace_metrics_min_input_tokens'
   | 'marketplace_availability_window_days'
   | 'reasoning_point_rmb_unit_price'
   | 'site_logo'
@@ -73,6 +76,7 @@ export function useGeneralSettings(form: GeneralSettingsForm) {
   // Translations follow the interface locale, which also selects balance-preview
   // content and the language of generated default footer labels.
   const { t, locale } = useI18n()
+  const favicon = useSiteFavicon(form)
 
   // The page hydrates this text separately and validates it before updating
   // numeric page-size options in the shared settings draft.
@@ -453,6 +457,7 @@ export function useGeneralSettings(form: GeneralSettingsForm) {
     return deduped
   }
   return {
+    favicon,
     tablePageSizeOptionsInput,
     usageRankingSortOptions,
     ensureUsageRankingSortMetricVisible,

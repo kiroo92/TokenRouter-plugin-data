@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 import test from 'node:test'
 import { loadConfigFromFile } from 'vite'
 import { frontendRoot } from './source-analysis.mjs'
@@ -33,7 +33,7 @@ test('Vite scripts select TypeScript despite stale JavaScript configuration', as
       configFile,
       directory,
     )
-    assert.equal(loaded.path, join(directory, 'vite.config.ts'), name)
+    assert.equal(normalize(loaded.path), join(directory, 'vite.config.ts'), name)
     assert.equal(loaded.config.define.__CONFIG_SOURCE__, 'true', name)
   }
 })

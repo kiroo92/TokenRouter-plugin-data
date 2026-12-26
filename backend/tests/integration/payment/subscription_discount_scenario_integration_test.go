@@ -17,6 +17,7 @@ import (
 	paymentadapter "github.com/TokenFlux/TokenRouter/internal/payment/provider"
 	paymenttestkit "github.com/TokenFlux/TokenRouter/internal/payment/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // subscription_discount_scenario_integration_test.go exercises discount policy
@@ -59,7 +60,7 @@ func TestSubscriptionDiscountCheckout(t *testing.T) {
 				require.NoError(t, client.PaymentProviderInstance.DeleteOneID(instance.ID).Exec(context.Background()))
 				require.NoError(t, client.SubscriptionPlan.DeleteOneID(plan.ID).Exec(context.Background()))
 			})
-			settings := &paymentFulfillmentSettingRepoStub{values: map[string]string{payment.SettingPaymentEnabled: "true", payment.SettingRechargeFeeRate: "2", payment.SettingPaymentExchangeRates: `{"USD":7.25}`}}
+			settings := &paymentFulfillmentSettingRepoStub{values: map[string]string{settingscore.SettingKeyPaymentEnabled: "true", payment.SettingRechargeFeeRate: "2", payment.SettingPaymentExchangeRates: `{"USD":7.25}`}}
 			cfg := paymenttestkit.Configuration(client, settings, nil)
 			instances := paymentpostgres.NewInstanceStore(client)
 			checkout := payment.NewCheckout(store, cfg, payment.NewVisibleMethodLoadBalancer(payment.NewDefaultLoadBalancer(instances, nil), cfg), nil, payment.CheckoutRuntime{

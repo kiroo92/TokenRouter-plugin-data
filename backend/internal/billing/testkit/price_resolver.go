@@ -8,7 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -47,7 +47,7 @@ func ResolverFallbackPrices() map[string]*billingpricing.ModelPricing {
 // configured cards and base calculator. The repository fixture exposes one
 // active configuration; production identity lookup and pricing location
 // loading are retained for these card-resolution tests.
-func ResolverWithCards(t *testing.T, bs *billing.Calculator, pricing []routing.ModelPricingEntry) *billing.PriceResolver {
+func ResolverWithCards(t *testing.T, bs *billing.Calculator, pricing []billingpricing.ModelPricingEntry) *billing.PriceResolver {
 	t.Helper()
 	const groupID = 100
 	platform := capability.PlatformAnthropic
@@ -88,7 +88,7 @@ func PriceResolver(pricingConfigs *routing.PricingConfigService, calculator *bil
 	var stats billing.ProviderStatsSource
 	if pricingConfigs != nil {
 		source = pricingConfigs
-		stats = gatewayprovider.ProviderStatsSource{Service: pricingConfigs}
+		stats = capture.ProviderStatsSource{Service: pricingConfigs}
 	}
 	return billing.NewPriceResolver(source, calculator, modelidentity.Identity, func(model string, err error) {
 		slog.Debug("failed to get model pricing from model catalog, using fallback", "model", model, "error", err)
@@ -99,7 +99,7 @@ func PriceResolver(pricingConfigs *routing.PricingConfigService, calculator *bil
 // supplied group, settings and cards. Its configuration service supplies both
 // effective user cards and provider statistics, while the caller-provided
 // calculator remains the catalog base source.
-func SharedPriceResolver(calculator *billing.Calculator, groupID int64, settings billingpricing.BillingSettings, cards []routing.ModelPricingEntry) *billing.PriceResolver {
+func SharedPriceResolver(calculator *billing.Calculator, groupID int64, settings billingpricing.BillingSettings, cards []billingpricing.ModelPricingEntry) *billing.PriceResolver {
 	rows := []routingtestkit.Configuration{{ID: groupID, Status: routing.StatusActive, GroupIDs: []int64{groupID}, BillingSettings: &settings, ModelPricing: cards}}
 	configs := routingtestkit.ModelConfigFromData(routingtestkit.ModelConfigDataFromRows(rows, nil))
 	return PriceResolver(configs, calculator)

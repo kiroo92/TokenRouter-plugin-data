@@ -189,6 +189,17 @@ export default {
         actualCost: '实际消费',
       },
     },
+    marketplaceMetrics: {
+      title: '模型广场运行数据样本阈值',
+      description:
+        '适用于全站所有分组。样本不足的时段以虚线标记，仍计入区间均值。任一项设为 0 可关闭该项判断。',
+      minSamples: '最低有效样本数',
+      minSamplesHint: '首字延迟、输出速度和总耗时分别统计有效样本，缓存命中率按请求数判断。',
+      minInputTokens: '最低输入 Token 数',
+      minInputTokensHint:
+        '仅用于缓存命中率，包含普通输入、缓存写入和缓存读取。请求数或输入量低于阈值时均会标记。',
+      invalidThreshold: '模型广场样本阈值必须是 0 到 {max} 之间的整数。',
+    },
     marketplaceAvailability: {
       title: '模型广场可用率',
       description: '调整公开模型广场可用率条的统计窗口和柱状粒度，保存后下次刷新模型广场立即生效。',
@@ -787,8 +798,7 @@ export default {
       antigravityUserAgentVersionHint:
         '留空时使用 ANTIGRAVITY_USER_AGENT_VERSION 或内置默认值 2.33.0；填写后后台设置优先。',
       openaiCodexUserAgent: 'OpenAI Codex UA',
-      openaiCodexUserAgentPlaceholder:
-        'codex-tui/0.144.1 (Ubuntu 22.4.0; x86_64) xterm-256color (codex-tui; 0.144.1)',
+      openaiCodexUserAgentPlaceholder: '留空使用内置 Codex 客户端身份',
       openaiCodexUserAgentHint:
         '用于规避 OpenAI 上游 Cloudflare 对浏览器 UA 的访问质询。仅在检测到客户端 User-Agent 为浏览器（Mozilla/...）时生效，其他客户端原样透传。留空使用内置 codex-tui 默认值。',
       openaiAllowClaudeCodeCodexPlugin: '允许在 Claude Code 中使用 Codex 插件',
@@ -935,6 +945,9 @@ export default {
       uploadImage: '上传图片',
       remove: '移除',
       logoHint: 'PNG、JPG 或 SVG 格式，最大 300KB。建议：80x80px 正方形图片。',
+      generateFavicon: '生成站点图标',
+      faviconPending: '图标已生成，保存设置后生效。',
+      faviconFailed: '站点图标生成失败，将继续使用原 Logo。请尝试上传本地图片。',
       logoSizeError: '图片大小超过 300KB 限制（{size}KB）',
       logoTypeError: '请选择图片文件',
       logoReadError: '读取图片文件失败',
@@ -997,7 +1010,30 @@ export default {
         '余额充值本金、全局限额及未指定币种套餐默认使用的 ISO 三字母币种码（默认 CNY）',
       exchangeRatesTitle: '多币种结算汇率',
       exchangeRatesHint:
-        '按 1 外币 = X {baseCurrency} 填写（例如基准币种为 CNY 时填 1 USD = 7.25 CNY）。跨币种渠道在未配置对应正数汇率时会在结账页自动禁用。',
+        '按 1 外币 = X {baseCurrency} 结算。自动模式每 6 小时检查一次 Frankfurter 每日参考汇率，未获取到有效汇率的跨币种渠道暂不可用。',
+      exchangeMode: '{currency} 汇率模式',
+      exchangeManualLabel: '{currency} 手动汇率',
+      exchangeAuto: '自动',
+      exchangeManual: '手动',
+      exchangeSync: '立即同步',
+      exchangeSyncing: '同步中…',
+      exchangeSaveFirst: '请先保存汇率设置。保存后将自动同步新增币种。',
+      exchangeLastSuccess: '上次同步成功：{time}',
+      exchangeQuoteDate: '报价日期：{date}',
+      exchangeFallback: '首次同步成功前沿用已保存的手动汇率。',
+      exchangePending: '等待同步',
+      exchangeRetained: '继续使用上次有效汇率。',
+      exchangeUnavailable: '相关跨币种支付暂不可用。',
+      exchangeStale: '报价已超过 7 天，请核对汇率。',
+      exchangeSyncSuccess: '汇率同步成功',
+      exchangeSyncPartial: '部分汇率未能同步，请查看对应币种的提示。',
+      exchangeConfigChanged: '汇率设置已变更，请刷新页面。',
+      exchangeErrors: {
+        unavailable: '无法获取汇率。',
+        missing: '数据源未提供该币种报价。',
+        invalid: '报价或日期无效。',
+        older: '收到的报价早于已保存的报价。',
+      },
       exchangeRatesEmpty:
         '尚未配置外币结算汇率。同币种渠道可直接收款；若启用外币渠道请添加对应汇率。',
       addExchangeRate: '添加币种汇率',
@@ -1159,6 +1195,9 @@ export default {
       customMethodUpstreamType: '上游 type',
       customMethodDisplayName: '显示名称',
       customMethodDisplayNamePlaceholder: '如：信用卡',
+      stripeAutoCreateInvoice: '自动生成发票（Invoice）',
+      stripeAutoCreateInvoiceHint:
+        'Stripe 在付款成功后自动开票。所有启用的 Stripe 实例都关闭此项后，用户无需填写账单信息，仍可查看付款收据。仅影响新订单。',
       stripeWebhookHint: '请在 Stripe Dashboard 中将以下地址配置为 Webhook 端点：',
       stripeWebhookApiVersionHint:
         'Webhook 端点的 API 版本请与当前集成的 Stripe SDK 对齐，建议选择 {version}；版本不一致可能导致回调事件解析失败。',
@@ -1374,28 +1413,6 @@ export default {
       realtimeEnabledHint: '启用实时请求速率和指标推送（WebSocket）',
       metricsInterval: '采集频率（秒）',
       metricsIntervalHint: '系统/请求指标采集频率（60-3600 秒）',
-    },
-    adminApiKey: {
-      title: '管理员 API Key',
-      description: '用于外部系统集成的全局 API Key，拥有完整的管理员权限',
-      notConfigured: '尚未配置管理员 API Key',
-      configured: '管理员 API Key 已启用',
-      currentKey: '当前密钥',
-      regenerate: '重新生成',
-      regenerating: '生成中...',
-      delete: '删除',
-      deleting: '删除中...',
-      create: '创建密钥',
-      creating: '创建中...',
-      regenerateConfirm: '确定要重新生成吗？当前密钥将立即失效。',
-      deleteConfirm: '确定要删除管理员 API Key 吗？外部集成将停止工作。',
-      keyGenerated: '新的管理员 API Key 已生成',
-      keyDeleted: '管理员 API Key 已删除',
-      copyKey: '复制密钥',
-      keyCopied: '密钥已复制到剪贴板',
-      keyWarning: '此密钥仅显示一次，请立即复制保存。',
-      securityWarning: '警告：此密钥拥有完整的管理员权限，请妥善保管。',
-      usage: '使用方法：在请求头中添加 x-api-key: <your-admin-api-key>',
     },
     overloadCooldown: {
       title: '529 过载冷却',
@@ -1671,14 +1688,15 @@ export default {
       title: '使用记录',
       description: '与终端用户可见的用量及失败请求记录相关的设置。',
     },
-    chatCostGuard: {
-      title: '对话费用保护',
-      description: '在转发对话请求前估算预期费用，并在请求执行期间通过 Redis 软预占控制并发透支。',
-      enabled: '启用对话费用保护',
+    apiCostGuard: {
+      title: 'API 请求费用保护',
+      description: '转发前估算对话和生图费用，临时预占额度以减少并发透支。创作台任务独立预占。',
+      enabled: '启用 API 请求费用保护',
       enabledHint:
-        '开启后，文本和 Gemini 生成请求会在转发前校验单次费用上限，并在请求运行期间预占估算费用。',
+        '适用于文本对话、Images 生成和编辑、Gemini 生成及 Responses 每轮请求。可选生图工具按对话预估。',
       maxRequestCost: '单次请求费用上限',
-      maxRequestCostHint: '拒绝预估费用超过该上限的请求。设为 0 表示不限制单次请求费用。',
+      maxRequestCostHint:
+        '首选资金来源的预估费用或各来源的预占合计超过上限时，拒绝请求。实际费用可能更高。设为 0 取消单次上限。',
       overdraftTolerance: '小额透支容忍度',
       overdraftToleranceHint: '并发预占时允许的额外余额缓冲额度，超过后拒绝新请求。默认为 10。',
       estimateMultiplier: '估算倍率系数',
@@ -1775,6 +1793,7 @@ export default {
 
     // Messages
     nameRequired: '请输入规则名称',
+    invalidResponseCode: '自定义错误状态码必须是 400 到 599 之间的整数',
     conditionsRequired: '请至少配置一个错误码或关键词',
     ruleCreated: '规则创建成功',
     ruleUpdated: '规则更新成功',

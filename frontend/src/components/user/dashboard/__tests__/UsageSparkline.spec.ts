@@ -20,6 +20,13 @@ describe('UsageSparkline', () => {
     expect(pathOf([0, 5, 10])).toBe('M0.00 30.00 L50.00 16.00 L100.00 2.00')
   })
 
+  // The card owns the theme color for both the SVG stroke and the HTML endpoint.
+  it('inherits the same foreground for the line and its endpoint', () => {
+    const wrapper = mount(UsageSparkline, { props: { values: [0, 5] } })
+    expect(wrapper.get('path').attributes('stroke')).toBe('currentColor')
+    expect(wrapper.get('[data-testid="sparkline-end"]').classes()).toContain('bg-current')
+  })
+
   // The series contains either all zeros or one nonzero bucket. The test protects a visible
   // horizontal line for both cases and the correct vertical level.
   it('全为 0 时画贴底平线，只有一个时段时画成横线', () => {
@@ -41,5 +48,24 @@ describe('UsageSparkline', () => {
         .find('path')
         .exists(),
     ).toBe(false)
+  })
+
+  // Only the links touching a flagged bucket are dashed, and an idle interval
+  // leaves the final observed zero disconnected from its previous neighbor.
+  it('keeps low-sample links separate from normal segments and gaps', () => {
+    const wrapper = mount(UsageSparkline, {
+      props: {
+        values: [4, 3, 1, 4, null, 0],
+        spanGaps: false,
+        lowSamples: [false, false, true, false, false, true],
+      },
+    })
+    expect(wrapper.get('path:not([stroke-dasharray])').attributes('d')).toBe(
+      'M0.00 2.00 L20.00 9.00',
+    )
+    const dashed = wrapper.get('path[stroke-dasharray]')
+    expect(dashed.attributes('d')).toBe('M20.00 9.00 L40.00 23.00 L60.00 2.00M100.00 30.00l0 0')
+    expect(dashed.attributes('opacity')).toBe('0.5')
+    expect(wrapper.get('[data-testid="sparkline-end"]').classes()).toContain('border-current')
   })
 })

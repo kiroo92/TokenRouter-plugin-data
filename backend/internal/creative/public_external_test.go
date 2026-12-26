@@ -2,14 +2,19 @@ package creative_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -34,7 +39,7 @@ func TestCreativeCreateRunPersistsOnlyMetadata(t *testing.T) {
 
 	params := validCreateParams()
 	params.Prompt = "这是一段绝不应落库的 prompt 明文"
-	params.SourceImages = []creative.CreativeInputImage{{Bytes: makeTestPNG(t, 4, 4), Mime: "image/png"}}
+	params.SourceImages = []image.InputImage{{Bytes: makeTestPNG(t, 4, 4), Mime: "image/png"}}
 	created, err := svc.CreateRun(ctx, testCreativeScope(7), params, "")
 	require.NoError(t, err)
 	require.True(t, creative.IsValidCreativeRunID(created.ID))
@@ -66,9 +71,9 @@ func TestCreativeCreateRunPersistsOnlyMetadata(t *testing.T) {
 // the tier is absent.
 func TestCreativePricingUsesResolvedPricingConfigPrice(t *testing.T) {
 	price := 1.0
-	resolver := newResolverWithPricingConfig(t, []routing.ModelPricingEntry{{
+	resolver := newResolverWithPricingConfig(t, []pricing.ModelPricingEntry{{
 		Models:          []string{"gpt-image-2"},
-		BillingMode:     routing.BillingModeImage,
+		BillingMode:     pricing.BillingModeImage,
 		PerRequestPrice: &price,
 	}})
 	svc := newCreativeTestService()
@@ -77,18 +82,24 @@ func TestCreativePricingUsesResolvedPricingConfigPrice(t *testing.T) {
 	group.ID = 100
 
 	// Permit floating-point rounding across the flat image-card tier quotes.
-	require.InDelta(t, 1, svc.CreativePrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "1K"), 1e-9)
-	require.InDelta(t, 1, svc.CreativePrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "2K"), 1e-9)
-	require.InDelta(t, 1, svc.CreativePrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "4K"), 1e-9)
+	unit, ok := svc.ImageUnitPrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "1K")
+	require.True(t, ok)
+	require.InDelta(t, 1, unit, 1e-9)
+	unit, ok = svc.ImageUnitPrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "2K")
+	require.True(t, ok)
+	require.InDelta(t, 1, unit, 1e-9)
+	unit, ok = svc.ImageUnitPrice(context.Background(), creativeGroupProjection(group), "gpt-image-2", "4K")
+	require.True(t, ok)
+	require.InDelta(t, 1, unit, 1e-9)
 
 	// Gemini 512 prefers a matching price tier, then the price card's default.
 	price512 := 0.5
 	defaultPrice := 1.25
-	resolver = newResolverWithPricingConfig(t, []routing.ModelPricingEntry{{
+	resolver = newResolverWithPricingConfig(t, []pricing.ModelPricingEntry{{
 		Models:          []string{"gemini-3.1-flash-image"},
-		BillingMode:     routing.BillingModeImage,
+		BillingMode:     pricing.BillingModeImage,
 		PerRequestPrice: &defaultPrice,
-		Intervals: []routing.PricingInterval{{
+		Intervals: []pricing.PricingInterval{{
 			TierLabel:       "512",
 			PerRequestPrice: &price512,
 		}},
@@ -98,15 +109,19 @@ func TestCreativePricingUsesResolvedPricingConfigPrice(t *testing.T) {
 	geminiGroup.ID = 100
 
 	// Permit floating-point rounding when comparing the selected 512 dollar quote.
-	require.InDelta(t, price512, svc.CreativePrice(context.Background(), creativeGroupProjection(geminiGroup), "gemini-3.1-flash-image", "512"), 1e-9)
-	resolver = newResolverWithPricingConfig(t, []routing.ModelPricingEntry{{
+	unit, ok = svc.ImageUnitPrice(context.Background(), creativeGroupProjection(geminiGroup), "gemini-3.1-flash-image", "512")
+	require.True(t, ok)
+	require.InDelta(t, price512, unit, 1e-9)
+	resolver = newResolverWithPricingConfig(t, []pricing.ModelPricingEntry{{
 		Models:          []string{"gemini-3.1-flash-image"},
-		BillingMode:     routing.BillingModeImage,
+		BillingMode:     pricing.BillingModeImage,
 		PerRequestPrice: &defaultPrice,
 	}})
 	svc.ImageUnitPrice = creativePriceFixture(nil, resolver)
 	// Permit floating-point rounding when the card default supplies this quote.
-	require.InDelta(t, defaultPrice, svc.CreativePrice(context.Background(), creativeGroupProjection(geminiGroup), "gemini-3.1-flash-image", "512"), 1e-9)
+	unit, ok = svc.ImageUnitPrice(context.Background(), creativeGroupProjection(geminiGroup), "gemini-3.1-flash-image", "512")
+	require.True(t, ok)
+	require.InDelta(t, defaultPrice, unit, 1e-9)
 }
 
 // TestCreateRunIdempotency submits same-key replays, a changed prompt and
@@ -195,7 +210,7 @@ func TestCreativeEnabledGate(t *testing.T) {
 	t.Run("运行时开启时 ListModels 正常返回", func(t *testing.T) {
 		svc := newCreativeTestService()
 		svc.Settings = &creativeFakeSettingReader{enabled: true, models: []creative.CreativeModelSetting{{
-			GroupID: 12, Model: "gemini-3.1-flash-image", Operations: []string{creative.CreativeOperationGenerate},
+			GroupID: 12, Model: "gemini-3.1-flash-image", Operations: []string{image.OperationGenerate},
 		}}}
 
 		models, err := svc.ListModels(context.Background(), 7)
@@ -267,23 +282,24 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 		observedWarnings = append(observedWarnings, event)
 	}
 	var recordedLogs []*usage.UsageLog
-	svc.Results.RecordUsage = func(_ context.Context, row *usage.UsageLog) {
+	svc.Results.RecordUsage = func(_ context.Context, row *usage.UsageLog) error {
 		recordedLogs = append(recordedLogs, row)
+		return nil
 	}
 
 	group88 := &routing.Group{
-		ID:                   88,
-		Name:                 "ChatGPT Image (Azure)",
-		Status:               billing.StatusActive,
-		AllowImageGeneration: true,
-		RateMultiplier:       1.5,
+		ID:               88,
+		Name:             "ChatGPT Image (Azure)",
+		Status:           billing.StatusActive,
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits},
+		RateMultiplier:   1.5,
 	}
 	groups.byID[88] = group88
 	groups.active = []routing.Group{*group88}
 	providers.byGroup[88] = []providercore.Record{{
 		ID:          881,
 		Platform:    capability.PlatformOpenAI,
-		Type:        providercore.ProviderTypeAPIKey,
+		Type:        capability.ProviderTypeAPIKey,
 		Status:      billing.StatusActive,
 		Schedulable: true,
 		Credentials: map[string]any{
@@ -293,13 +309,13 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 	settings.models = []creative.CreativeModelSetting{{
 		GroupID:    88,
 		Model:      "gpt-image-2.5",
-		Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit, creative.CreativeOperationInpaint},
+		Operations: []string{image.OperationGenerate, image.OperationEdit, image.OperationInpaint},
 	}}
 
 	inRate, outRate, imgInRate, imgOutRate := 5e-6, 40e-6, 8e-6, 30e-6
-	setCreativeConfigPricing(svc, 88, []routing.ModelPricingEntry{{
+	setCreativeConfigPricing(svc, 88, []pricing.ModelPricingEntry{{
 		Models:           []string{"gpt-image-2.5"},
-		BillingMode:      routing.BillingModeToken,
+		BillingMode:      pricing.BillingModeToken,
 		InputPrice:       &inRate,
 		OutputPrice:      &outRate,
 		ImageInputPrice:  &imgInRate,
@@ -310,7 +326,7 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, listed.Data, 1)
 	require.NotNil(t, listed.Data[0].Pricing)
-	require.Equal(t, creative.CreativePricingModeToken, listed.Data[0].Pricing.PricingMode)
+	require.Equal(t, string(pricing.BillingModeToken), listed.Data[0].Pricing.PricingMode)
 	require.NotNil(t, listed.Data[0].Pricing.TokenEstimation)
 	require.Equal(t, 24, listed.Data[0].Pricing.TokenEstimation.Grid["medium"])
 	require.InDelta(t, 7.5, *listed.Data[0].Pricing.InputPricePer1M, 1e-9)
@@ -321,7 +337,7 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 	createParams := creative.CreateCreativeRunParamsPublic{
 		GroupID:   88,
 		Model:     "gpt-image-2.5",
-		Operation: creative.CreativeOperationGenerate,
+		Operation: image.OperationGenerate,
 		Prompt:    "minimalist ceramic mug on oak table",
 		Width:     &width,
 		Height:    &height,
@@ -329,7 +345,7 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 	}
 	created, err := svc.CreateRun(context.Background(), testCreativeScope(7), createParams, "token-observed")
 	require.NoError(t, err)
-	require.Equal(t, creative.CreativePricingModeToken, created.PricingMode)
+	require.Equal(t, string(pricing.BillingModeToken), created.PricingMode)
 	require.NotNil(t, fx.billing.lastReserveCmd)
 	// The auto request keeps the browser's medium estimate for its hold.
 	// Its provider can still report higher usage after choosing a quality.
@@ -338,14 +354,14 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 	require.InDelta(t, expectedHoldBase*1.5, fx.billing.lastReserveCmd.HoldAmount, 1e-9)
 
 	// The provider chose high quality, requiring an overage charge.
-	fx.exec.result = &creative.CreativeExecuteResult{
+	fx.exec.result = &image.ExecuteResult{
 		UpstreamModel: "gpt-image-2.5",
-		Outputs: []creative.CreativeOutput{{
+		Outputs: []images.Output{{
 			Index: 0,
 			Bytes: makeTestPNG(t, 16, 16),
 			Mime:  "image/png",
 		}},
-		Usage: creative.CreativeTokenUsage{
+		Usage: image.TokenUsage{
 			InputTokens:       120,
 			OutputTokens:      1756,
 			ImageOutputTokens: 1756,
@@ -369,20 +385,23 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 	require.Equal(t, 1756, settledRun.Usage.ImageOutputTokens)
 	require.Len(t, recordedLogs, 1)
 	require.NotNil(t, recordedLogs[0].BillingMode)
-	require.Equal(t, creative.CreativePricingModeToken, *recordedLogs[0].BillingMode)
+	require.Equal(t, string(pricing.BillingModeToken), *recordedLogs[0].BillingMode)
 	require.Equal(t, 1756, recordedLogs[0].ImageOutputTokens)
 
 	// Second run: upstream relay strips usage (all token counts zero) despite returning an image.
 	fallbackCreated, err := svc.CreateRun(context.Background(), testCreativeScope(7), createParams, "token-fallback")
 	require.NoError(t, err)
-	fx.exec.result = &creative.CreativeExecuteResult{
+	// The prepared Gemini profile must not govern the winning OpenAI route.
+	fx.exec.preparedReference = "google/gemini-3.1-flash-image"
+	fx.exec.result = &image.ExecuteResult{
+		ProviderID: 56, Platform: capability.PlatformOpenAI,
 		UpstreamModel: "gpt-image-2.5",
-		Outputs: []creative.CreativeOutput{{
+		Outputs: []images.Output{{
 			Index: 0,
 			Bytes: makeTestPNG(t, 1536, 1024),
 			Mime:  "image/png",
 		}},
-		Usage: creative.CreativeTokenUsage{},
+		Usage: image.TokenUsage{},
 	}
 	fx.queue.reserveBatch = []string{fallbackCreated.ID}
 	require.NoError(t, fx.worker.RunOnce(context.Background()))
@@ -402,7 +421,7 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 	// an image. Completing its missing output bucket would inflate the bill.
 	partial, err := svc.CreateRun(t.Context(), testCreativeScope(7), createParams, "token-partial")
 	require.NoError(t, err)
-	fx.exec.result.Usage = creative.CreativeTokenUsage{InputTokens: 19}
+	fx.exec.result.Usage = image.TokenUsage{InputTokens: 19}
 	fx.queue.reserveBatch = []string{partial.ID}
 	require.NoError(t, fx.worker.RunOnce(t.Context()))
 	reported, err := svc.GetRun(t.Context(), testCreativeScope(7), partial.ID)
@@ -427,23 +446,24 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	settings := testassert.MustType[*creativeFakeSettingReader](svc.Settings)
 
 	var recordedLogs []*usage.UsageLog
-	svc.Results.RecordUsage = func(_ context.Context, row *usage.UsageLog) {
+	svc.Results.RecordUsage = func(_ context.Context, row *usage.UsageLog) error {
 		recordedLogs = append(recordedLogs, row)
+		return nil
 	}
 
 	group90 := &routing.Group{
-		ID:                   90,
-		Name:                 "ChatGPT Image Tiered",
-		Status:               billing.StatusActive,
-		AllowImageGeneration: true,
-		RateMultiplier:       2.0,
+		ID:               90,
+		Name:             "ChatGPT Image Tiered",
+		Status:           billing.StatusActive,
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits},
+		RateMultiplier:   2.0,
 	}
 	groups.byID[90] = group90
 	groups.active = []routing.Group{*group90}
 	providers.byGroup[90] = []providercore.Record{{
 		ID:          901,
 		Platform:    capability.PlatformOpenAI,
-		Type:        providercore.ProviderTypeAPIKey,
+		Type:        capability.ProviderTypeAPIKey,
 		Status:      billing.StatusActive,
 		Schedulable: true,
 		Credentials: map[string]any{
@@ -453,15 +473,15 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	settings.models = []creative.CreativeModelSetting{{
 		GroupID:    90,
 		Model:      "gpt-image-2.5",
-		Operations: []string{creative.CreativeOperationGenerate},
+		Operations: []string{image.OperationGenerate},
 	}}
 
 	cardDefault, oneK, twoK, fourK := 0.01, 0.04, 0.08, 0.16
-	setCreativeConfigPricing(svc, 90, []routing.ModelPricingEntry{{
+	setCreativeConfigPricing(svc, 90, []pricing.ModelPricingEntry{{
 		Models:          []string{"gpt-image-2.5"},
-		BillingMode:     routing.BillingModeImage,
+		BillingMode:     pricing.BillingModeImage,
 		PerRequestPrice: &cardDefault,
-		Intervals: []routing.PricingInterval{
+		Intervals: []pricing.PricingInterval{
 			{TierLabel: "1K", PerRequestPrice: &oneK},
 			{TierLabel: "2K", PerRequestPrice: &twoK},
 			{TierLabel: "4K", PerRequestPrice: &fourK},
@@ -473,7 +493,7 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	custom2K, err := svc.CreateRun(context.Background(), testCreativeScope(7), creative.CreateCreativeRunParamsPublic{
 		GroupID:   90,
 		Model:     "gpt-image-2.5",
-		Operation: creative.CreativeOperationGenerate,
+		Operation: image.OperationGenerate,
 		Prompt:    "portrait poster",
 		Width:     &w2k,
 		Height:    &h2k,
@@ -482,9 +502,9 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	require.InDelta(t, twoK, fx.billing.lastReserveCmd.BaseAmountUSD, 1e-9)
 	require.InDelta(t, twoK*2.0, fx.billing.lastReserveCmd.HoldAmount, 1e-9)
 
-	fx.exec.result = &creative.CreativeExecuteResult{
+	fx.exec.result = &image.ExecuteResult{
 		UpstreamModel: "gpt-image-2.5",
-		Outputs: []creative.CreativeOutput{{
+		Outputs: []images.Output{{
 			Index: 0,
 			Bytes: makeTestPNG(t, 1200, 1600),
 			Mime:  "image/png",
@@ -510,16 +530,16 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	auto1K, err := svc.CreateRun(context.Background(), testCreativeScope(7), creative.CreateCreativeRunParamsPublic{
 		GroupID:   90,
 		Model:     "gpt-image-2.5",
-		Operation: creative.CreativeOperationGenerate,
+		Operation: image.OperationGenerate,
 		Prompt:    "compact avatar",
 		ImageSize: "auto",
 	}, "image-tier-auto-1k")
 	require.NoError(t, err)
 	require.InDelta(t, twoK, fx.billing.lastReserveCmd.BaseAmountUSD, 1e-9)
 
-	fx.exec.result = &creative.CreativeExecuteResult{
+	fx.exec.result = &image.ExecuteResult{
 		UpstreamModel: "gpt-image-2.5",
-		Outputs: []creative.CreativeOutput{{
+		Outputs: []images.Output{{
 			Index: 0,
 			Bytes: makeTestPNG(t, 816, 816),
 			Mime:  "image/png",
@@ -539,16 +559,16 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	auto4K, err := svc.CreateRun(context.Background(), testCreativeScope(7), creative.CreateCreativeRunParamsPublic{
 		GroupID:   90,
 		Model:     "gpt-image-2.5",
-		Operation: creative.CreativeOperationGenerate,
+		Operation: image.OperationGenerate,
 		Prompt:    "ultrawide banner",
 		ImageSize: "auto",
 	}, "image-tier-auto-4k")
 	require.NoError(t, err)
 	require.InDelta(t, twoK, fx.billing.lastReserveCmd.BaseAmountUSD, 1e-9)
 
-	fx.exec.result = &creative.CreativeExecuteResult{
+	fx.exec.result = &image.ExecuteResult{
 		UpstreamModel: "gpt-image-2.5",
-		Outputs: []creative.CreativeOutput{{
+		Outputs: []images.Output{{
 			Index: 0,
 			Bytes: makeTestPNG(t, 2064, 480),
 			Mime:  "image/png",
@@ -557,7 +577,7 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	fx.queue.reserveBatch = []string{auto4K.ID}
 	require.NoError(t, fx.worker.RunOnce(context.Background()))
 	require.InDelta(t, fourK, fx.billing.lastCaptureCmd.ActualBaseAmountUSD, 1e-9)
-	require.Equal(t, billing.TaskOverageChargeBalance, fx.billing.lastCaptureCmd.OveragePolicy)
+	require.Greater(t, fx.billing.lastCaptureCmd.ActualBaseAmountUSD, fx.billing.lastCaptureCmd.BaseAmountUSD)
 	require.Len(t, recordedLogs, 3)
 	require.Equal(t, "4K", *recordedLogs[2].ImageSize)
 	require.Equal(t, "auto", *recordedLogs[2].ImageInputSize)
@@ -574,8 +594,9 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t *testing.T) {
 	var rows []*usage.UsageLog
 	results := &creative.Results{
-		RecordUsage: func(_ context.Context, row *usage.UsageLog) {
+		RecordUsage: func(_ context.Context, row *usage.UsageLog) error {
 			rows = append(rows, row)
+			return nil
 		},
 	}
 	providerID := int64(901)
@@ -590,8 +611,8 @@ func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t
 		Platform:                   "openai",
 		Model:                      "gpt-image-2.5",
 		RequestedModel:             "gpt-image-2.5",
-		Operation:                  creative.CreativeOperationGenerate,
-		PricingMode:                creative.CreativePricingModeImage,
+		Operation:                  image.OperationGenerate,
+		PricingMode:                string(pricing.BillingModeImage),
 		ImageSize:                  "auto",
 		BaseUnitPrice:              0.08,
 		ActualBaseAmountUSD:        &base,
@@ -606,7 +627,8 @@ func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t
 	}}
 
 	// Mixed subscription ($0.04 at 1x) + balance overage ($0.24 at 2x) = $0.28 actual on $0.16 base -> 1.75x.
-	results.RecordCreativeUsageLog(context.Background(), run, 0.28, 1, &billing.TaskFundsResult{
+	require.NoError(t, results.RecordCreativeUsageLog(context.Background(), run, 1, &billing.TaskFundsResult{
+		BaseAmountUSD:         base,
 		ActualAmountUSD:       0.28,
 		SubscriptionAmountUSD: 0.04,
 		BalanceAmountUSD:      0.24,
@@ -614,7 +636,7 @@ func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t
 			{Type: billing.BillingAllocationTypeSubscription, SubscriptionID: &subID, AmountUSD: 0.04},
 			{Type: billing.BillingAllocationTypeBalance, AmountUSD: 0.24},
 		},
-	}, time.Now(), outputs...)
+	}, time.Now(), outputs...))
 	require.Len(t, rows, 1)
 	require.Zero(t, rows[0].ImageOutputCost)
 	require.InDelta(t, 0.16, rows[0].TotalCost, 1e-9)
@@ -625,9 +647,10 @@ func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t
 	// Explicit 0x free rate on a priced model preserves TotalCost = 0.16, ActualCost = 0, RateMultiplier = 0.
 	freeRun := *run
 	freeRun.BalanceRateMultiplier = 0
-	results.RecordCreativeUsageLog(context.Background(), &freeRun, 0, 1, &billing.TaskFundsResult{
+	require.NoError(t, results.RecordCreativeUsageLog(context.Background(), &freeRun, 1, &billing.TaskFundsResult{
+		BaseAmountUSD:   base,
 		ActualAmountUSD: 0,
-	}, time.Now(), outputs...)
+	}, time.Now(), outputs...))
 	require.Len(t, rows, 2)
 	require.InDelta(t, 0.16, rows[1].TotalCost, 1e-9)
 	require.Zero(t, rows[1].ActualCost)
@@ -644,7 +667,7 @@ func TestCreativeGrokPricing(t *testing.T) {
 			svc := fx.service
 			providers := testassert.MustType[*creativeFakeProviderRepo](testassert.MustType[creativeProviderReader](svc.ProviderRepo).source)
 			providers.byGroup[12] = []providercore.Record{{
-				ID: 55, Platform: creative.PlatformGrok, Status: "active", Schedulable: true,
+				ID: 55, Platform: capability.PlatformGrok, Status: "active", Schedulable: true,
 				Credentials: map[string]any{
 					"model_mapping":   map[string]any{"draw": "grok-imagine-image-2.0"},
 					"model_whitelist": []string{"grok-imagine-image-2.0"},
@@ -675,4 +698,47 @@ func TestCreativeGrokPricing(t *testing.T) {
 			require.Empty(t, run.UsageSource)
 		})
 	}
+}
+
+// TestCreativeQualityReservation freezes the selected resolution's rates and
+// charges source images once in both the displayed estimate and the hold.
+func TestCreativeQualityReservation(t *testing.T) {
+	table := map[string]pricing.MediaPrices{"low": {"1.5K": 0.05}, "medium": {"1.5K": 0.07}}
+	public := &creative.Public{ModelPricing: func(context.Context, *creative.GroupView, string, []string) (creative.CreativeModelPricingQuote, bool) {
+		return creative.CreativeModelPricingQuote{Mode: "image", ImagePricesByQuality: table, InputPricePerImage: new(0.01)}, true
+	}}
+	params := &creative.ValidatedCreativeParams{Group: &creative.GroupView{ID: 1, RateMultiplier: 2}, Operation: "edit", Quality: "auto", Model: "future", FinalModel: "future", ImageSize: "1.5K", Sources: make([]image.InputImage, 2), OutputCount: 1}
+	quote, err := public.ResolveCreativePricing(t.Context(), 1, params)
+	require.NoError(t, err)
+	require.InDelta(t, 0.18, quote.EstimatedCost, 1e-10)
+	require.NotNil(t, quote.ImageUsage)
+	table["medium"]["1.5K"] = 1
+	require.Equal(t, 0.07, quote.ImageUsage.OutputRates["medium"])
+	hold, err := creative.BuildHoldCommand(&creative.CreativeRun{RunID: "image-quote", APIKeyID: 5, PricingMode: "image", RequestedOutputCount: 1, ImageUsage: quote.ImageUsage, BaseUnitPrice: quote.BaseUnitPrice, EstimatedBaseAmountUSD: quote.EstimatedBaseAmountUSD, EstimatedCost: quote.EstimatedCost}, "hold", 0)
+	require.NoError(t, err)
+	require.InDelta(t, 0.09, hold.BaseAmountUSD, 1e-10)
+	params.ImageSize = "4K"
+	_, err = public.ResolveCreativePricing(t.Context(), 1, params)
+	require.ErrorIs(t, err, creative.ErrCreativePricingMissing)
+}
+
+// TestCreativeCreateRunPreEnqueueFailureReleasesIdempotencyKey verifies that a
+// pre-enqueue reservation failure releases the idempotency key so a subsequent
+// retry with the same key creates a fresh run instead of replaying failed.
+func TestCreativeCreateRunPreEnqueueFailureReleasesIdempotencyKey(t *testing.T) {
+	svc := newCreativeTestService()
+	ctx := context.Background()
+	repo := testassert.MustType[*creativeFakeRunRepo](svc.Repo)
+	bill := testassert.MustType[*creativeFakeBillingRepo](creativeFixtureBilling(svc))
+	bill.reserveErr = errors.New("insufficient balance")
+
+	_, err := svc.CreateRun(ctx, testCreativeScope(7), validCreateParams(), "idem-retry-1")
+	require.Error(t, err)
+	require.Empty(t, repo.byIdem, "pre-enqueue failure must clear idempotency key")
+
+	bill.reserveErr = nil
+	created, err := svc.CreateRun(ctx, testCreativeScope(7), validCreateParams(), "idem-retry-1")
+	require.NoError(t, err)
+	require.False(t, created.IdempotentReplay)
+	require.Len(t, repo.createParams, 2)
 }

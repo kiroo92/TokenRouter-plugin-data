@@ -16,7 +16,7 @@ Compose 用户保留现有的 YAML 和 `.env`，用原来的服务名升级镜�
 
 ### 运行模式的变化
 
-所有部署统一执行余额、订阅、Key 配额检查和正常计费。旧的环境变量 `RUN_MODE`、YAML 的 `run_mode` 和 `SIMPLE_MODE_CONFIRM` 已经没有作用，v1 升级会删除这些 YAML 键，残留环境变量会告警；v2 文件不再接受这些未知键。升级前，为需要继续调用的用户准备好余额或有效订阅；原来简易部署里的请求，升级后同样按正常规则计费。
+所有部署统一执行余额、订阅、Key 配额检查和正常计费。旧的环境变量 `RUN_MODE`、YAML 的 `run_mode` 和 `SIMPLE_MODE_CONFIRM` 已经没有作用，v1 升级会删除这些 YAML 键，残留环境变量会告警；当前版本不接受这些未知键。升级前，为需要继续调用的用户准备好余额或有效订阅；原来简易部署里的请求，升级后同样按正常规则计费。
 
 已有的余额、订阅、管理员并发和历史用量保持原值，不会追补历史费用。新安装的管理员默认并发为 5。`GET /api/v1/auth/me` 不再返回 `run_mode`，外部调用方需要去掉对这个字段的依赖。
 
@@ -56,7 +56,9 @@ sudo systemctl enable tokenrouter
 
 ### 升级
 
-在管理后台左上角点击"检测更新"，可以在线升级：自动检测新版本，下载并应用更新，也支持回滚。
+脚本安装的二进制可在管理后台左上角检查更新、升级和回退。执行升级前请阅读目标版本的升级说明并验证备份。若 GitHub 查询失败，页面可能展示缓存的版本信息，但不会直接安装缓存版本。
+
+`v0.10.0` 和 `v0.10.1` 的内置更新器不识别 GitHub 的附件下载重定向域名。需要使用安装脚本的 `upgrade` 命令升级到含修复的版本。跨越数据库迁移 354–358 时请先按[升级说明](../../operations/upgrade_notes.md#未发布与近期升级)排空在途请求和创作台任务。
 
 匿名访问 GitHub Release API 被限流时，安装脚本仍可读取其进程环境里的 `UPDATE_GITHUB_TOKEN`。已安装应用需在 `config.yaml` 设置 `update.github_token`；使用 `update.github_token: ${UPDATE_GITHUB_TOKEN}` 时，Docker `.env` 提供被引用的值。这个令牌只会发给 `https://api.github.com` 的版本检查请求，跨目标的重定向会移除认证头；Release 资源和校验和的下载始终是匿名的。系统不会改用 `GITHUB_TOKEN` 或 `GH_TOKEN`。
 
@@ -80,7 +82,7 @@ curl -sSL https://raw.githubusercontent.com/TokenFlux/TokenRouter/main/deploy/in
 
 Compose 部署包含应用、PostgreSQL 和 Redis 三个容器。
 
-官方的多架构镜像是 `ghcr.io/tokenflux/tokenrouter`。生产环境建议固定 `vX.Y.Z` 标签或镜像摘要；支持的架构和独立容器需要的变量，见 [Docker 镜像说明](../../../deploy/DOCKER.md)。
+官方的多架构镜像是 `ghcr.io/tokenflux/tokenrouter`。生产环境建议固定 `X.Y.Z` 标签（不带 `v`）或镜像摘要；支持的架构和独立容器需要的变量，见 [Docker 镜像说明](../../../deploy/DOCKER.md)。
 
 前置条件：Docker 20.10 或更高，Docker Compose v2 或更高。
 
@@ -196,10 +198,16 @@ docker compose -f docker-compose.local.yml logs tokenrouter | grep "admin passwo
 
 ### 升级
 
+**后台在线更新和回退**：官方镜像支持在管理后台左上角检查版本、更新和回退。先阅读目标版本说明，排空相关请求与任务，验证备份后再操作。程序替换成功后按提示重启服务。官方 Compose 的 `restart: unless-stopped` 会让同一容器重新启动；未配置自动重启时，请手动重启原容器。
+
+**重启和重建不同**：`docker restart` 或 `docker compose restart` 会保留同一容器内在线更新或回退的结果。重建容器（例如 `docker compose up -d --force-recreate`）会使用所选镜像中的程序，可能恢复到镜像原始版本。即使复用 `/app/data`，旧容器的程序和本地回退备份也不会保留。数据库迁移不会自动撤销。
+
+**使用镜像升级**：为避免以后重建时版本意外变化，建议同步更新 Compose 中的镜像标签或摘要。`v0.10.0`、`v0.10.1` 官方发布镜像需要先[更换为包含修复的镜像](../../operations/upgrade_notes.md#未发布与近期升级)并重建一次。沿用原项目、配置、密钥和数据卷，以下以本地目录版为例：
+
 ```bash
-# 拉取最新镜像并重建容器
-docker compose -f docker-compose.local.yml pull
-docker compose -f docker-compose.local.yml up -d
+# 只更新应用服务
+docker compose -f docker-compose.local.yml pull tokenrouter
+docker compose -f docker-compose.local.yml up -d --no-deps tokenrouter
 ```
 
 ### 迁移到新服务器（本地目录版）
@@ -276,7 +284,7 @@ go build -tags embed -o tokenrouter ./cmd/server
 
 ### 创建管理员
 
-初始管理员只能通过 setup 向导创建（第一次启动时访问 `http://<host>:8080`）。v2 配置不包含初始管理员字段；自动安装使用 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。
+初始管理员只能通过 setup 向导创建（第一次启动时访问 `http://<host>:8080`）。v4 配置不包含初始管理员字段；自动安装使用 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。
 
 如果在第一次启动前就创建了 `config.yaml`，服务会认为已经配置完成，跳过 setup 向导、直接进入正常模式；这时 `users` 表是空的，第一次登录会返回 `invalid email or password`。所以建议直接运行程序，让向导生成配置：
 
@@ -285,7 +293,7 @@ go build -tags embed -o tokenrouter ./cmd/server
 ./tokenrouter
 ```
 
-向导会引导你完成数据库、Redis 和管理员账号的配置，并写出带 `config_version: 2` 和稳定加密密钥的 `config.yaml`。
+向导会引导你完成数据库、Redis 和管理员账号的配置，并写出带 `config_version: 4` 和稳定加密密钥的 `config.yaml`。
 
 如果已经手动创建了 `config.yaml`，第一次启动前先把它临时移走，触发向导，完成后再恢复：
 
@@ -306,7 +314,7 @@ cp ../deploy/config.example.yaml ./config.yaml
 ```
 
 ```yaml
-config_version: 2
+config_version: 4
 server:
   host: "0.0.0.0"
   port: 8080
@@ -335,7 +343,7 @@ billing:
   fallback_rate_multiplier: 1.0
 ```
 
-密码通过文件中的显式引用读取；不要再用 `GATEWAY_*` 等环境变量覆盖应用配置。旧文件首次启动会备份到 `config.yaml.v1.bak` 并自动升级。只读挂载使用 `tokenrouter -migrate-config -config <源文件> -out <输出文件>`，随后替换挂载。回退二进制前恢复旧配置和原部署环境，详见[配置文件版本 2](../../operations/upgrade_notes.md#config_version_2)。
+密码通过文件中的显式引用读取；不要再用 `GATEWAY_*` 等环境变量覆盖应用配置。旧文件首次启动会按原版本备份到 `config.yaml.v1.bak` 、`config.yaml.v2.bak` 或 `config.yaml.v3.bak` 并自动升级。只读挂载使用 `tokenrouter -migrate-config -config <源文件> -out <输出文件>`，随后替换挂载。回退二进制前恢复旧配置和原部署环境，详见[配置文件版本 4](../../operations/upgrade_notes.md#config_version_4)。
 
 ## 常用配置
 
@@ -390,7 +398,9 @@ gateway:
 
 网关的防护建议：
 
-- `gateway.upstream_response_max_bytes`：限制非流式上游响应的读取大小（默认 `128MiB`），防止异常响应占用过多内存。
+- [图片响应容量](../../interfaces/configuration.md#image_response_limits)由 `gateway.images.max_output_bytes` 和 `gateway.images.response_max_bytes` 独立确定，创作台及 Images API 共用。同步长耗时请求优先使用支持 SSE 的客户端。
+- 按实际大图并发和未确认图片积压量配置 Go 与 Redis 内存。单张 8K 正方形 RGBA PNG 可达约 256 MiB，Redis 同时容纳 8 张时仅图片数据就超过 2 GiB。Compose 默认 1536 MiB 的 Redis 容量不足以支持这一负载，还要给队列、缓存、分配器及持久化预留空间。压测后调整 Redis 容器和 maxmemory，或使用现有 Images 并发配置与创作台 worker 数控制负载。
+- `gateway.upstream_response_max_bytes`：限制 Images 以外的非流式上游响应读取大小（默认 `128MiB`），防止异常响应占用过多内存。
 - `egress.proxy_probe.response_max_bytes`：限制代理探测响应的读取大小（默认 `1MB`）。
 - `gateway.gemini.debug_response_headers`：默认 `false`，排查问题时短时间开启即可，常开会给高频请求带来日志开销。
 - `/auth/register`、`/auth/login`、`/auth/login/2fa`、`/auth/send-verify-code` 在服务端也有限流，Redis 故障时拒绝请求。
@@ -441,6 +451,4 @@ transport http {
 curl --http2-prior-knowledge -I http://localhost:8080/health
 # HTTP/1.1 回退
 curl --http1.1 -I http://localhost:8080/health
-# WebSocket 回退验证（需要管理员 token）
-websocat -H="Sec-WebSocket-Protocol: tokenrouter-admin, jwt.<ADMIN_TOKEN>" ws://localhost:8080/api/v1/admin/ops/ws/qps
 ```

@@ -18,10 +18,12 @@ import {
   type ChartData,
   type ChartOptions,
   type Plugin,
+  type ScriptableLineSegmentContext,
   type TooltipItem,
 } from 'chart.js'
 import { Line } from 'vue-chartjs'
-import { useChartTheme, CHART_TICK_FONT_SIZE } from '@/composables/useChartTheme'
+import { useTrendChart } from '@/components/charts/useTrendChart'
+import { CHART_SERIES_COLORS, CHART_TICK_FONT_SIZE } from '@/composables/useChartTheme'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import type {
   MarketplaceModelRuntimeMetricsPoint,
@@ -30,7 +32,8 @@ import type {
 import {
   formatRuntimeMetricAxisValue,
   formatRuntimeMetricValue,
-  metricValueFromPoint,
+  isLowSample,
+  metricValue,
   type RuntimeMetricsGranularity,
 } from './modelRuntimeMetrics'
 
@@ -42,8 +45,7 @@ import {
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip)
 
-// BRAND_LINE_COLOR and CARD_SURFACE match the shared dashboard trend line and
-// modal card backgrounds in light and dark themes.
+// Non-cache metrics use the brand color. Cache hits share the usage charts' purple.
 const BRAND_LINE_COLOR = { light: '#12A7E8', dark: '#00D2FF' }
 const CARD_SURFACE = { light: '#FFFFFF', dark: '#0F0F10' }
 const LABEL_HEIGHT = 18
@@ -58,22 +60,46 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
-const { colors: themeColors, isDark } = useChartTheme()
+const {
+  colors: themeColors,
+  isDark,
+  timeAxis,
+  valueAxis,
+  linePlugins,
+  drawAverageLine,
+} = useTrendChart()
 
-const mainColor = computed(() => (isDark.value ? BRAND_LINE_COLOR.dark : BRAND_LINE_COLOR.light))
+const mainColor = computed(() => {
+  if (props.metric === 'cache_hit_rate') return CHART_SERIES_COLORS.cacheHitRate
+  return isDark.value ? BRAND_LINE_COLOR.dark : BRAND_LINE_COLOR.light
+})
 const surfaceColor = computed(() => (isDark.value ? CARD_SURFACE.dark : CARD_SURFACE.light))
 
 // series extracts numeric values or nulls for the selected metric in bucket order.
 const series = computed<Array<number | null>>(() =>
-  props.points.map((point) => metricValueFromPoint(point, props.metric)),
+  props.points.map((point) => metricValue(point, props.metric)),
 )
 
-// pointRadii renders a small dot only for isolated single-bucket points whose
-// neighbors are null so single observations remain visible when spanGaps is false.
+// A low-sample observation affects both adjacent segments, never the underlying
+// values or the gaps left by idle buckets.
+const lowSamples = computed(() => props.points.map((point) => isLowSample(point, props.metric)))
+
+function isLowSampleSegment({ p0DataIndex, p1DataIndex }: ScriptableLineSegmentContext): boolean {
+  return lowSamples.value[p0DataIndex] || lowSamples.value[p1DataIndex]
+}
+
+// Keep the fill distinct even on hover. Isolated points have no adjacent
+// segments that could otherwise distinguish low samples from normal readings.
+const pointFills = computed(() =>
+  lowSamples.value.map((low) => (low ? surfaceColor.value : mainColor.value)),
+)
+
+// Show every low-sample marker and any isolated normal reading.
 const pointRadii = computed<number[]>(() => {
   const vals = series.value
   return vals.map((val, idx) => {
     if (val === null) return 0
+    if (lowSamples.value[idx]) return 3
     const prevNull = idx === 0 || vals[idx - 1] === null
     const nextNull = idx === vals.length - 1 || vals[idx + 1] === null
     return prevNull && nextNull ? 3 : 0
@@ -108,55 +134,54 @@ const chartData = computed<ChartData<'line', Array<number | null>>>(() => ({
       tension: 0.25,
       fill: false,
       spanGaps: false,
+      // Leave room for the entire hover ring at the zero and 100% boundaries.
+      clip: 6,
+      segment: {
+        borderDash: (segment) => (isLowSampleSegment(segment) ? [4, 4] : undefined),
+        borderColor: (segment) =>
+          isLowSampleSegment(segment) ? mainColor.value + '80' : mainColor.value,
+      },
       pointRadius: pointRadii.value,
       pointHoverRadius: 4.5,
-      pointBackgroundColor: surfaceColor.value,
+      pointBackgroundColor: pointFills.value,
       pointBorderColor: mainColor.value,
       pointBorderWidth: 2,
-      pointHoverBackgroundColor: surfaceColor.value,
+      pointHoverBackgroundColor: pointFills.value,
       pointHoverBorderColor: mainColor.value,
       pointHoverBorderWidth: 2,
     },
   ],
 }))
 
-// crosshairPlugin paints a subtle vertical guide under the hovered bucket.
-const crosshairPlugin: Plugin<'line'> = {
-  id: 'marketplaceMetricsCrosshair',
-  beforeDatasetsDraw(chart) {
-    const active = chart.getActiveElements()
-    if (!active.length) return
-    const { ctx, chartArea } = chart
-    const x = active[0].element.x
-    ctx.save()
-    ctx.strokeStyle = themeColors.value.muted
-    ctx.globalAlpha = 0.45
-    ctx.lineWidth = 1
-    ctx.setLineDash([3, 3])
-    ctx.beginPath()
-    ctx.moveTo(x, chartArea.top)
-    ctx.lineTo(x, chartArea.bottom)
-    ctx.stroke()
-    ctx.restore()
-  },
-}
-
 // drawAverageCapsule renders a compact rounded pill at the right edge of the
 // dashed period-average line without overflowing the chart area.
 function drawAverageCapsule(
-  ctx: CanvasRenderingContext2D,
+  chart: Chart<'line'>,
   text: string,
-  chartArea: Chart['chartArea'],
   y: number,
   fill: string,
   textColor: string,
 ): void {
+  const { ctx, chartArea } = chart
   const width = ctx.measureText(text).width + LABEL_PADDING_X * 2
-  const x = Math.max(chartArea.left, chartArea.right - width)
+  const x = chartArea.right - width - 4
+  if (x < chartArea.left + 4) return
   const clampedY = Math.min(
-    Math.max(y - LABEL_HEIGHT / 2, chartArea.top),
-    chartArea.bottom - LABEL_HEIGHT,
+    Math.max(y - LABEL_HEIGHT / 2, chartArea.top + 4),
+    chartArea.bottom - LABEL_HEIGHT - 4,
   )
+  // The legend already shows this value. Keep the latest measurements visible
+  // when the average label would cover the line or a low-sample marker.
+  const overlaps = chart
+    .getDatasetMeta(0)
+    .data.some(
+      (point, index) =>
+        series.value[index] !== null &&
+        point.x >= x - 6 &&
+        point.y >= clampedY - 6 &&
+        point.y <= clampedY + LABEL_HEIGHT + 6,
+    )
+  if (overlaps) return
   ctx.fillStyle = fill
   ctx.beginPath()
   if (typeof ctx.roundRect === 'function') {
@@ -182,34 +207,25 @@ const averageLinePlugin: Plugin<'line'> = {
     const y = yScale.getPixelForValue(avg)
     if (!Number.isFinite(y) || y < chartArea.top - 1 || y > chartArea.bottom + 1) return
 
-    ctx.save()
-    ctx.strokeStyle = themeColors.value.muted
-    ctx.globalAlpha = 0.7
-    ctx.lineWidth = 1.25
-    ctx.setLineDash([4, 4])
-    ctx.beginPath()
-    ctx.moveTo(chartArea.left, y)
-    ctx.lineTo(chartArea.right, y)
-    ctx.stroke()
-    ctx.restore()
+    drawAverageLine(chart, y)
 
     ctx.save()
     ctx.font = `500 ${CHART_TICK_FONT_SIZE + 1}px ${ChartJS.defaults.font.family}`
     ctx.textBaseline = 'middle'
     const label = `${t('marketplace.runtimeMetrics.average')} · ${formatRuntimeMetricValue(props.metric, avg)}`
-    drawAverageCapsule(ctx, label, chartArea, y, surfaceColor.value, themeColors.value.muted)
+    drawAverageCapsule(chart, label, y, surfaceColor.value, themeColors.value.muted)
     ctx.restore()
   },
 }
 
-const chartPlugins: Plugin<'line'>[] = [crosshairPlugin, averageLinePlugin]
+const chartPlugins = [...linePlugins, averageLinePlugin]
 
 const chartOptions = computed<ChartOptions<'line'>>(() => ({
   responsive: true,
   maintainAspectRatio: false,
   animation: false,
   interaction: { mode: 'index', intersect: false },
-  layout: { padding: { top: 8, right: 4, bottom: 0, left: 0 } },
+  layout: { padding: { top: 8, right: 8, bottom: 0, left: 0 } },
   plugins: {
     legend: { display: false },
     tooltip: {
@@ -221,6 +237,12 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
           const val = typeof item.parsed.y === 'number' ? item.parsed.y : null
           return `${t(`marketplace.runtimeMetrics.shortLabels.${props.metric}`)}: ${formatRuntimeMetricValue(props.metric, val)}`
         },
+        footer: (items: TooltipItem<'line'>[]) => {
+          const idx = items[0]?.dataIndex
+          return idx !== undefined && lowSamples.value[idx]
+            ? t('marketplace.runtimeMetrics.lowSamplePoint')
+            : ''
+        },
         // afterBody surfaces the other group-enabled metrics observed in the
         // same bucket without ever displaying request counts.
         afterBody: (items: TooltipItem<'line'>[]) => {
@@ -231,7 +253,7 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
           const lines: string[] = []
           for (const key of props.enabledMetrics) {
             if (key === props.metric) continue
-            const val = metricValueFromPoint(point, key)
+            const val = metricValue(point, key)
             if (val === null) continue
             lines.push(
               `${t(`marketplace.runtimeMetrics.shortLabels.${key}`)}: ${formatRuntimeMetricValue(key, val)}`,
@@ -243,33 +265,11 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
     },
   },
   scales: {
-    x: {
-      grid: { display: false },
-      border: { display: false },
-      ticks: {
-        color: themeColors.value.text,
-        maxRotation: 0,
-        autoSkip: true,
-        maxTicksLimit: 7,
-        font: { size: CHART_TICK_FONT_SIZE },
-        callback(_value, index) {
-          const label = props.points[index]?.bucket ?? ''
-          return formatBucketAxis(label)
-        },
-      },
-    },
+    x: timeAxis({ format: (index) => formatBucketAxis(props.points[index]?.bucket ?? '') }),
     y: {
+      ...valueAxis({ format: (value) => formatRuntimeMetricAxisValue(props.metric, value) }),
       beginAtZero: true,
       ...(props.metric === 'cache_hit_rate' ? { max: 100 } : { grace: '15%' }),
-      grid: { color: themeColors.value.grid, drawTicks: false },
-      border: { display: false },
-      ticks: {
-        color: themeColors.value.text,
-        padding: 8,
-        maxTicksLimit: 5,
-        font: { size: CHART_TICK_FONT_SIZE },
-        callback: (value) => formatRuntimeMetricAxisValue(props.metric, Number(value)),
-      },
     },
   },
 }))

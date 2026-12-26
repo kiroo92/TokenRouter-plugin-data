@@ -65,6 +65,21 @@ func (r *SystemRecorder) Record(ctx context.Context, row *UsageLog, providerType
 	row.BillingAllocations = nil
 	row.RateMultiplier = 1
 	row.SystemUsage.CostState = "unknown"
+	if row.ImageCount > 0 && row.VideoCount == 0 {
+		// Probe transports may supply raw geometry or no dimensions. Apply
+		// the same billing and persistence rules as user-facing exchanges.
+		var fixed string
+		if row.ImageUsage != nil {
+			fixed = row.ImageUsage.Resolution
+		}
+		sizes := purepricing.ResolveImageCharge(systemString(row.ImageSize), []string{systemString(row.ImageOutputSize)}, fixed, row.ImageCount)
+		row.ImageSize = &sizes.BillingSize
+		row.ImageSizeSource = &sizes.Source
+		row.ImageSizeBreakdown = sizes.Breakdown
+		if row.ImageUsage != nil {
+			row.ImageUsage.Resolution = sizes.BillingSize
+		}
+	}
 	r.price(writeCtx, row)
 	var err error
 	for attempt := range 3 {
@@ -105,7 +120,7 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 		r.priceDeepSeekTool(ctx, row)
 		return
 	}
-	tokens := billing.UsageTokens{
+	tokens := purepricing.UsageTokens{
 		InputTokens: row.InputTokens, OutputTokens: row.OutputTokens,
 		CacheCreationTokens: row.CacheCreationTokens, CacheReadTokens: row.CacheReadTokens,
 		CacheCreation5mTokens: row.CacheCreation5mTokens, CacheCreation1hTokens: row.CacheCreation1hTokens,
@@ -124,7 +139,7 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 	count := max(1, row.ImageCount)
 	input := billing.CostInput{
 		Ctx: ctx, Model: model, GroupID: row.GroupID,
-		Tokens: tokens, RequestCount: count, SizeTier: systemString(row.ImageSize),
+		ImageUsage: row.ImageUsage, Tokens: tokens, RequestCount: count, SizeTier: systemString(row.ImageSize),
 		RateMultiplier: 1, PricingAt: row.CreatedAt,
 		ServiceTier:             systemString(row.ServiceTier),
 		ReasoningEffort:         systemString(row.ReasoningEffort),
@@ -154,7 +169,7 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 	}
 	measured := row.SystemUsage.UsageState != "missing"
 	if measured {
-		settled := billing.SettleCacheWrite(billing.CacheWriteRates{}, tokens, defaultFamily, 0)
+		settled := purepricing.SettleCacheWrite(purepricing.CacheWriteRates{}, tokens, defaultFamily, 0)
 		if err == nil && cost != nil && cost.CacheWrite != nil {
 			settled = *cost.CacheWrite
 		}
@@ -173,21 +188,23 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 	if (measured || row.SystemUsage.Outcome == "success") && r.Resolver != nil {
 		providerTokens := tokens
 		if !measured {
-			providerTokens = billing.UsageTokens{}
+			providerTokens = purepricing.UsageTokens{}
 		}
 		groupID := int64(0)
 		if row.GroupID != nil {
 			groupID = *row.GroupID
 		}
 		providerCost, providerMode := r.Resolver.ResolveProviderStatsWithMode(ctx, billing.ProviderStatsCostInput{
-			PricingAt:  row.CreatedAt,
+			ImageUsage: row.ImageUsage, PricingAt: row.CreatedAt,
 			ProviderID: row.ProviderID, GroupID: groupID,
 			DisableCatalogFallback: r.RequiresExplicitPricing != nil && r.RequiresExplicitPricing(row.Platform, model),
 			UpstreamModel:          model, RequestedModel: row.RequestedModel, MappedModel: row.SystemUsage.MappedModel,
 			PreferRequestedModel: row.Platform == "qoder",
 			Tokens:               providerTokens, RequestCount: count,
-			ServiceTier:     systemString(row.ServiceTier),
-			ReasoningEffort: systemString(row.ReasoningEffort),
+			SizeTier:                systemString(row.ImageSize),
+			DefaultCacheWriteFamily: defaultFamily,
+			ServiceTier:             systemString(row.ServiceTier),
+			ReasoningEffort:         systemString(row.ReasoningEffort),
 		})
 		if providerCost != nil && providerMode != "token" && (row.SystemUsage.Outcome != "success" || (providerMode == "image" && row.ImageCount == 0)) {
 			// Partial tokens do not prove that an operation-priced model completed.
@@ -229,7 +246,7 @@ func (r *SystemRecorder) priceDeepSeekTool(ctx context.Context, row *UsageLog) {
 	}
 	tool := strings.ToLower(strings.TrimSpace(row.SystemUsage.DeepSeekTool))
 	quote := r.Calculator.DeepSeekToolDisplayPricing(tool, settings, 1)
-	var breakdown *billing.CostBreakdown
+	var breakdown *purepricing.CostBreakdown
 	var toolUsage billing.DeepSeekToolUsage
 	switch tool {
 	case "search":
@@ -313,6 +330,7 @@ func (r *SystemRecorder) priceDeepSeekTool(ctx context.Context, row *UsageLog) {
 			RequestedModel: row.RequestedModel,
 			MappedModel:    row.SystemUsage.MappedModel,
 			RequestCount:   1,
+			UsageUnits:     units,
 		})
 		if providerCost != nil {
 			if row.BillingMode == nil {
@@ -338,23 +356,23 @@ func systemString(value *string) string {
 
 // defaultCacheWriteFamilyForRow selects the fallback cache-write TTL family
 // from recorded platform or model prefixes when usage and price cards are flat.
-func defaultCacheWriteFamilyForRow(platform, model string) billing.CacheWriteFamily {
+func defaultCacheWriteFamilyForRow(platform, model string) purepricing.CacheWriteFamily {
 	switch strings.ToLower(strings.TrimSpace(platform)) {
 	case "openai", "grok":
-		return billing.CacheWriteFamilyOpenAI
+		return purepricing.CacheWriteFamilyOpenAI
 	}
 	normalized := strings.ToLower(strings.TrimSpace(model))
 	for _, prefix := range []string{"gpt-", "chatgpt-", "o1", "o3", "o4", "codex"} {
 		if strings.HasPrefix(normalized, prefix) {
-			return billing.CacheWriteFamilyOpenAI
+			return purepricing.CacheWriteFamilyOpenAI
 		}
 	}
-	return billing.CacheWriteFamilyClaude
+	return purepricing.CacheWriteFamilyClaude
 }
 
 // applySystemCacheWriteSettlement stores settled cache-write buckets and
 // optional anomaly diagnostics onto a system usage row.
-func applySystemCacheWriteSettlement(row *UsageLog, settled billing.CacheWriteSettlement) {
+func applySystemCacheWriteSettlement(row *UsageLog, settled purepricing.CacheWriteSettlement) {
 	row.CacheCreationTokens = settled.BilledTotal
 	row.CacheCreation5mTokens = settled.Billed5m
 	row.CacheCreation1hTokens = settled.Billed1h
@@ -371,7 +389,7 @@ func applySystemCacheWriteSettlement(row *UsageLog, settled billing.CacheWriteSe
 
 // CloneCacheWriteAnomaly returns an independent copy of a cache-write anomaly
 // record, including its optional 30m and 12h pointer fields.
-func CloneCacheWriteAnomaly(src *billing.CacheWriteAnomaly) *billing.CacheWriteAnomaly {
+func CloneCacheWriteAnomaly(src *purepricing.CacheWriteAnomaly) *purepricing.CacheWriteAnomaly {
 	if src == nil {
 		return nil
 	}
@@ -391,7 +409,7 @@ func CloneCacheWriteAnomaly(src *billing.CacheWriteAnomaly) *billing.CacheWriteA
 // Claude price for a compatible provider's unrelated model. Resolved references
 // retain their target identity in input.Resolved, so the subsequent calculator
 // uses the same profile snapshot instead of rereading a changing mapping.
-func (r *SystemRecorder) calculate(ctx context.Context, row *UsageLog, input billing.CostInput) (*billing.CostBreakdown, error) {
+func (r *SystemRecorder) calculate(ctx context.Context, row *UsageLog, input billing.CostInput) (*purepricing.CostBreakdown, error) {
 	if r.RequiresExplicitPricing != nil && r.RequiresExplicitPricing(row.Platform, input.Model) {
 		if r.Resolver == nil || row.GroupID == nil {
 			return nil, errors.New("system model requires explicit pricing")
@@ -404,4 +422,11 @@ func (r *SystemRecorder) calculate(ctx context.Context, row *UsageLog, input bil
 		input.Resolved = resolved
 	}
 	return r.Calculator.CalculateCostUnified(input)
+}
+
+// RecordImageSelection captures only the per-image pricing dimensions available
+// before a system probe is sent. A served quality can supersede the estimate.
+func (row *UsageLog) RecordImageSelection(operation, size, quality string, count int) {
+	image := purepricing.ImageSelection(operation, size, quality, "", count)
+	row.ImageUsage = &image
 }

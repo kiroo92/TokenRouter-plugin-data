@@ -94,7 +94,7 @@ func buildMCPMetadataFields() map[string]mcpMetadataKind {
 			apikey_max_conns_factor max_ingress_connections_per_api_key replay_token_dropped ollama_max_tokens_cap`,
 		metadataBoolean: `has_api_key has_access_token has_refresh_token has_id_token has_password
 			has_agent_private_key has_security_oauth_token has_machine_token has_session_key
-			has_new_api_user_access_token has_clearTextPassword has_aws_secret_access_key has_aws_session_token
+			has_new_api_user_access_token has_getoken_balance_query_key has_clearTextPassword has_aws_secret_access_key has_aws_session_token
 			has_private_key has_sso_token session_token_present antigravity_force_token_refresh
 			api_key_configured api_key_deleted clear_api_key api_key_acl_trust_forwarded_ip
 			password_auth_enabled password_reset_enabled password_configured totp_enabled totp_encryption_key_configured
@@ -214,6 +214,12 @@ func publicMCPField(operation, path, key string, value any) bool {
 			return true
 		}
 	}
+	// This setting is a numeric sample threshold. Keep credential-like
+	// strings and identically named fields outside the settings DTO masked.
+	if metadataNumber.accepts(value) && ((operation == "settings.list" || operation == "settings.update") && path == "response/data/marketplace_metrics_min_input_tokens" ||
+		operation == "settings.update" && path == "arguments/body/marketplace_metrics_min_input_tokens") {
+		return true
+	}
 	if path == "response/code" {
 		return metadataNumber.accepts(value) || metadataString.accepts(value)
 	}
@@ -311,7 +317,7 @@ func isSingleProviderViewOperation(operation string) bool {
 	case "providers.get", "providers.create", "providers.duplicate.create", "providers.update",
 		"providers.recover_state.create", "providers.clear_rate_limit.create", "providers.set_privacy.create",
 		"providers.refresh.create", "providers.apply_oauth_credentials.create", "providers.schedulable.create",
-		"providers.reset_quota.create", "providers.clear_error.create", "providers.shadow.create",
+		"providers.reset_quota.create", "providers.clear_error.create",
 		"grok.oauth.create_from_oauth.create", "grok.providers.refresh.create",
 		"openai.providers.refresh.create", "openai.create_from_oauth.create", "openai.create_from_codex_pat.create":
 		return true

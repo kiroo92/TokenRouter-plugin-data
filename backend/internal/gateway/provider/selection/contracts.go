@@ -104,7 +104,7 @@ type GenericDependencies struct {
 // CompatibleDependencies supplies response ownership, health state, and quota observations for compatible selection.
 type CompatibleDependencies struct {
 	Generic       *Generic                     // Anthropic runtime eligibility
-	Gemini        *Gemini                      // Gemini quota eligibility
+	GeminiQuota   *provider.GeminiPrecheck     // Gemini quota eligibility
 	Reads                                      // provider and group readers
 	Shared                                     // application scheduling services
 	Responses     *session.OpenAIWSStateStore  // response provider bindings
@@ -118,20 +118,10 @@ type CompatibleDependencies struct {
 	// ProxyCircuit supplies stream-quarantine observations. NewCompatible creates
 	// a circuit using egress defaults when no instance is supplied.
 	ProxyCircuit *egress.ProxyStreamCircuit
-	// StickyStats holds hash-migration observations. NewCompatible allocates a
-	// selector-local counter set when the application omits a shared instance.
-	StickyStats *schedulercore.StickyStats
 	// FreeQuota and NewAdvancedFreeQuota serve different selection caches: basic
 	// calls share FreeQuota, while each advanced picker publishes a gate constructed by the factory.
 	FreeQuota            *provider.FreeQuotaGate        // basic Grok soft gate
 	NewAdvancedFreeQuota func() *provider.FreeQuotaGate // advanced gate construction
-}
-
-// GeminiDependencies supplies shared selection resources and Gemini quota prechecks.
-type GeminiDependencies struct {
-	Reads                                  // provider and group readers
-	Shared                                 // application scheduling services
-	QuotaPrecheck *provider.GeminiPrecheck // local Gemini quota checks
 }
 
 // Options contains startup configuration. The app distinguishes unset values from explicit zero values.
@@ -141,22 +131,16 @@ type Options struct {
 	// StickyTTL and ResponseTTL feed SessionStickyTTL and OpenAIHTTPResponseStickyTTL
 	// respectively. Those compatible helpers use a positive supplied duration or
 	// one hour when the corresponding configured value is nonpositive.
-	StickyTTL         time.Duration // session binding lifetime
-	ResponseTTL       time.Duration // response binding lifetime
-	ReadLegacySticky  bool          // legacy hash lookup
-	WriteLegacySticky bool          // legacy hash dual write
+	StickyTTL   time.Duration // session binding lifetime
+	ResponseTTL time.Duration // response binding lifetime
 }
 
-// DefaultOptions returns startup defaults for callers that omit process
-// configuration. Bindings last one hour, legacy sticky reads and writes are
-// enabled, and load-batch selection uses bounded sticky and fallback waits.
+// DefaultOptions supplies one-hour bindings and bounded waits.
 func DefaultOptions() Options {
 	return Options{
 		Scheduling: schedulercore.FlowOptions{StickySessionMaxWaiting: 3, StickySessionWaitTimeout: 45 * time.Second, FallbackWaitTimeout: 30 * time.Second, FallbackMaxWaiting: 100, LoadBatchEnabled: true},
 
-		StickyTTL:         time.Hour,
-		ResponseTTL:       time.Hour,
-		ReadLegacySticky:  true,
-		WriteLegacySticky: true,
+		StickyTTL:   time.Hour,
+		ResponseTTL: time.Hour,
 	}
 }

@@ -141,17 +141,6 @@ func ClassifyWSErrorEventFromRaw(codeRaw, errTypeRaw, msgRaw string) (string, bo
 	return "event_error", false
 }
 
-// ClassifyWSErrorEvent parses event fields and delegates recovery
-// classification. Empty messages return event_error with false eligibility,
-// letting callers distinguish absent evidence from a recognized transport or
-// continuation failure.
-func ClassifyWSErrorEvent(message []byte) (string, bool) {
-	if len(message) == 0 {
-		return "event_error", false
-	}
-	return ClassifyWSErrorEventFromRaw(protocolopenai.ParseWSErrorEventFields(message))
-}
-
 // WSErrorHTTPStatusFromRaw maps normalized code and type evidence to an HTTP
 // status. Invalid input precedes authentication, permission, and rate/usage
 // limits; unmatched fields return BadGateway for the enclosing gateway failure.
@@ -159,6 +148,8 @@ func WSErrorHTTPStatusFromRaw(codeRaw, errTypeRaw string) int {
 	code := strings.ToLower(strings.TrimSpace(codeRaw))
 	errType := strings.ToLower(strings.TrimSpace(errTypeRaw))
 	switch {
+	case isPayloadLimit(code, errType):
+		return http.StatusRequestEntityTooLarge
 	case strings.Contains(errType, "invalid_request"),
 		strings.Contains(code, "invalid_request"),
 		strings.Contains(code, "bad_request"),

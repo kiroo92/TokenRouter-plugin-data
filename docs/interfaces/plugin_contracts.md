@@ -33,7 +33,7 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 <a id="packages"></a>
 ## 安装包与完整性
 
-安装包命名为 `<id>-<version>-<os>-<arch>.tar.gz`，纯前端插件使用 `<id>-<version>-any.tar.gz`。归档根目录直接包含 `plugin.json` 和声明文件，无外层包装目录。支持 Linux amd64/arm64、macOS amd64/arm64 和 Windows amd64，Windows 声明的可执行路径追加 `.exe`。
+安装包命名为 `<id>-<version>-<os>-<arch>.tar.gz`（纯前端插件用 `any`），归档根目录直放 `plugin.json` 与声明文件，无外层目录。支持 Linux/macOS `amd64`/`arm64` 与 Windows `amd64`（可执行路径追加 `.exe`）。
 
 `plugin-sdk/go/pkgfmt` 限制以下归档与资产上限：
 
@@ -102,7 +102,7 @@ KV 与安装记录先事务提交，再清理文件；清理失败可重试。
 
 - 配置提交：普通字段按提交内容替换并补默认值；`secret` 省略保留、空字符串清除，GET 返回 `{set: boolean}`。停用安装可保存未填完整的必填项，启用前须通过完整校验。
 - 额度提交：未给出的字段取默认值，显式 `0` 禁止对应操作，拒绝 `null` 和未知字段。金额额度使用精确十进制 JSON 数字，浏览器可能输出的指数形式先无损归一化，仍限制最多 7 位整数和 8 位小数；能力 RPC 的金额字符串继续要求普通十进制形式。
-- 表单校验与分离保存：管理表单保留数值输入原文，提交前检查整数安全范围和金额实际小数位，避免 JavaScript 舍入将无效输入转为合法值。文本长度按 Unicode 字符计数；RE2 pattern 仅在服务端执行，字段问题经 `metadata.fields` 定位。配置与额度为两个独立保存动作，界面明确报告部分成功，重试时跳过已完成且未修改的配置。
+- 校验与分离保存：文本长度按 Unicode 字符计数；RE2 pattern 在服务端执行，字段错误经 `metadata.fields` 定位；提交前校验整数安全范围与金额小数位。`/config` 与 `/limits` 为两个独立保存接口，不存在跨接口事务。
 
 本地数据管理接口如下，路径均位于 `/api/v1/admin/plugins`：
 
@@ -113,7 +113,9 @@ KV 与安装记录先事务提交，再清理文件；清理失败可重试。
 | `GET /:id/data/archive` | 导出已停用或已卸载插件的 ZIP 数据备份 |
 | `POST /:id/data/archive` | 接收原始 `application/zip`，恢复到匹配 ID 的空目录或新目录 |
 
-清除、导出和恢复均要求管理员 step-up。恢复通过浏览器文件上传，不接受 MCP JSON 代替文件内容。备份成功响应不缓存，并返回附件下载头。档案和解压数据各限 1 GiB，最多 10000 个条目。相对路径最多 512 字节、20 层。ZIP 包含版本为 1 的 `manifest.json` 和 `data/` 下的文件及目录，清单记录 plugin_id、相对路径、目录标记、字节数和 SHA-256。符号链接、特殊文件、重复路径及未声明条目被拒绝。档案不包含宿主配置、KV、台账或外部存储。
+清除、导出和恢复均要求管理员 step-up。恢复通过浏览器文件上传，不接受 MCP JSON 代替文件内容。备份成功响应不缓存，并返回附件下载头。档案和解压数据各限 1 GiB，最多 10000 个条目。相对路径最多 512 字节、20 层。
+
+ZIP 包含版本为 1 的 `manifest.json` 和 `data/` 下的文件及目录，清单记录 plugin_id、相对路径、目录标记、字节数和 SHA-256。符号链接、特殊文件、重复路径及未声明条目被拒绝。档案不包含宿主配置、KV、台账或外部存储。
 
 `PLUGIN_DATA_REQUIRES_STOP` 要求先停用插件；`PLUGIN_DATA_EXISTS` 表示目标非空；`PLUGIN_DATA_NOT_FOUND` 表示没有本地目录；`PLUGIN_DATA_INVALID` 表示目录或档案校验失败；`PLUGIN_DATA_TOO_LARGE` 表示超过档案限制。普通插件 HTTP 的大小限制保持原值。
 
@@ -126,10 +128,11 @@ KV 与安装记录先事务提交，再清理文件；清理失败可重试。
 
 `ANY /api/v1/plugins/:id/api/*path` 按 manifest 顺序匹配方法和精确或前缀路径，未声明端点返回 404。路径只解码一次，拒绝 dot segment、反斜杠、控制字符和重复分隔符，保留有意义的末尾 `/`。所有动态端点经过 Backend 模式门禁，不进入面板命令幂等协调器。
 
-- 鉴权与限流：`public` 可匿名，提供 `Authorization` 时走现有 JWT 校验并保留其失败规则；`user` 用用户 JWT；`admin` 用管理员中间件。公开端点先走公网 IP 限流，已认证请求再走用户面板限流。
-- 请求过滤：请求体按路由限额，超限返回 413。仅转发 `Accept`、`Accept-Language`、`Content-Type`、`If-None-Match`、`If-Modified-Since`、`User-Agent`、`X-Request-Id` 和 `X-Plugin-*`，不转发 `Authorization`、`Cookie`、管理密钥与代理地址头。
+- 鉴权与限流：`public` 可匿名，提供 `Authorization` 时走现有 JWT 校验并保留其失败规则；`user` 用用户 JWT；`admin` 要求管理员 JWT。公开端点先走公网 IP 限流，已认证请求再走用户面板限流。
+- 请求过滤：超限返 413；仅转发 `Accept`、`Accept-Language`、`Content-Type`、`If-None-Match`、`If-Modified-Since`、`User-Agent`、`X-Request-Id`、`X-Plugin-*`，剥离 `Authorization`、`Cookie`、`X-Api-Key` 与代理头。
 - 上下文与版本复核：`Caller` 传入已验证用户及当前用户名（匿名无 `Caller`）；`Locale` 原样传入宿主协商后的请求语言；`grant` 走私有 RPC 字段；客户端 IP 复用宿主安全地址解析器。取得租约后复核版本和 manifest 摘要，声明切换时返回 503 `PLUGIN_RESTARTING`。
-- 响应体与 MIME：成功响应原样输出 body（不套宿主 envelope），状态须为 200 至 599，body 上限 4 MiB。必须提供可解析的 `Content-Type`，允许 `application/json`、`text/plain`、`text/csv`、`image/png`、`image/jpeg`、`image/webp`、`image/gif`、`application/octet-stream` 及其参数。
+- 响应状态与体积：成功响应原样输出 body（不套宿主 envelope），状态码须在 200 至 599，body 上限 4 MiB。
+- 允许 MIME：须提供可解析的 `Content-Type`，允许 `application/json`、`text/plain`、`text/csv`、`image/png`、`image/jpeg`、`image/webp`、`image/gif`、`application/octet-stream` 及其参数。
 - 响应头过滤：仅保留 `Content-Type`、`Cache-Control`、`ETag`、`Last-Modified`、`Content-Disposition`、`Retry-After`、`X-Plugin-*`（拒绝大小写重复的允许头），并附加 `nosniff`。
 
 宿主生成的失败响应使用正常面板错误 envelope：
@@ -154,7 +157,7 @@ KV 与安装记录先事务提交，再清理文件；清理失败可重试。
 `GET /api/v1/plugins/ui` 要求登录并遵循 Backend 模式门禁，使用标准 envelope，`data.plugins` 为按 ID 排序的数组。响应不缓存，不包含配置、密文或本地路径。
 
 - 收录条件：仅包含已启用且所需脚本与样式仍在本地的贡献，后端进程状态不影响页面发现。缺少必要 bundle 时省略该插件，缺少可选图标仍保留菜单。
-- 返回内容：版本化资源 URL 和 SHA-384 SRI、按请求语言解析的名称和标题，以及按角色过滤的页面和菜单（管理员同时可见 `user`/`admin` audience）。菜单继承目标页面 audience；用户路由为 `/ext/:id[/path]`，管理员为 `/admin/ext/:id[/path]`；SVG 由前端 sanitizer 处理。
+- 返回内容：含版本化资源 URL、SHA-384 SRI、按请求语言解析的标题，以及按角色过滤的页面和菜单（管理员可见 `user`/`admin`，菜单继承页面 audience）。用户与管理员路由分别为 `/ext/:id[/path]`、`/admin/ext/:id[/path]`，SVG 经前端消毒。
 
 <a id="process_protocol"></a>
 ## 进程协议与 SDK
@@ -172,8 +175,11 @@ SDK 的 `Serve` 负责握手、日志、请求转换、配置更新、panic 恢�
 
 `GrantSubscription` 沿用宿主的独立订阅规则，新发放的同套餐订阅立即生效，`queued=false`，有效期从本次发放计算，其他订阅的日期和额度保持各自计算。权限、发放限额及事务台账继续生效；同一幂等键重放返回已保存的结果。使用顺序见[独立订阅与使用顺序](../domains/payments_and_entitlements.md#subscription_consumption_order)。
 
-`IssueRedeemCode` 要求 `redeem.issue`。balance 的 value 遵循钱包正金额格式；concurrency 使用无小数、无前导零的正整数字符串，并限制在原生并发 INTEGER 范围内。subscription 要求有效 plan_id，value 为空或 `0`；validity_days 非负，0 在新发码时读取套餐默认值，按原生订阅规则规范化并固定保存。其他类型不能携带 plan_id 或天数。expires_unix 为 0 时码不过期；非零必须在新发码时刻之后且不超过 365×24 小时。已提交重放不重新检查相对期限或当前套餐默认值。
-宿主能力按站点、用户、钱包、兑换码、订阅、用量、订单、模型、邮件、验证码和 KV 分组。金额使用十进制字符串，扣款和本人用量调用从 `Caller` 取私有 grant。SDK 将 `ErrorInfo` reason 映射为可用 `errors.Is` 判断的错误，包括投递结果不明的 `ErrEmailDeliveryUnknown`（不得更换幂等键盲目重发邮件）。
+`IssueRedeemCode` 要求 `redeem.issue`。balance 的 value 遵循钱包正金额格式；concurrency 使用无小数、无前导零的正整数字符串，并限制在原生并发 INTEGER 范围内。subscription 要求有效 plan_id，value 为空或 `0`。
+
+validity_days 非负，0 在新发码时读取套餐默认值，按原生订阅规则规范化并固定保存。其他类型不能携带 plan_id 或天数。expires_unix 为 0 时码不过期；非零必须在新发码时刻之后且不超过 365×24 小时。已提交重放不重新检查相对期限或当前套餐默认值。
+
+宿主能力按站点、用户、钱包、兑换码、订阅、用量、订单、模型、邮件、验证码与 KV 分组；金额用十进制字符串，扣款与本人用量从 `Caller` 取私有 grant。SDK 将 `ErrorInfo` reason 映射为 `errors.Is` 可判错误（含结果不明的 `ErrEmailDeliveryUnknown`，禁止换幂等键盲目重发）。
 
 ### 兑换码签发（`IssueRedeemCode`）
 
@@ -204,7 +210,9 @@ SDK 的 `Serve` 负责握手、日志、请求转换、配置更新、panic 恢�
 
 ### 测试工具
 
-`plugintest` 提供进程内 gRPC 假宿主、余额和 KV，可注入协议错误。`plugintest.New(t)` 为每个测试宿主提供独立、可写的 `Env.StateDir` 和 `Env.DataDir`，测试结束时自动清理；插件应先关闭数据库和文件句柄。临时目录支持本地文件测试，不替代真实宿主的卸载保留、备份恢复、权限、额度、审计及 PostgreSQL 事务测试。签到示例使用 pending 记录固定奖励金额，再调用钱包幂等加款，最后 CAS 标记完成，允许恢复在 KV 认领后失败的加款。
+`plugintest` 提供进程内 gRPC 假宿主、余额和 KV，可注入协议错误。`plugintest.New(t)` 为每个测试宿主提供独立、可写的 `Env.StateDir` 和 `Env.DataDir`，测试结束时自动清理；插件应先关闭数据库和文件句柄。
+
+临时目录支持本地文件测试，不替代真实宿主的卸载保留、备份恢复、权限、额度、审计及 PostgreSQL 事务测试。签到示例使用 pending 记录固定奖励金额，再调用钱包幂等加款，最后 CAS 标记完成，允许恢复在 KV 认领后失败的加款。
 
 <a id="kv_api"></a>
 ## KV 接口
@@ -226,7 +234,7 @@ SDK 的 `Serve` 负责握手、日志、请求转换、配置更新、panic 恢�
 
 - 选择器隔离：CSS 选择器添加 `data-tr-plugin` 前缀，嵌套规则继承外层作用域并保留相对关系。
 - 动画隔离：动画定义及引用同步加插件前缀，shorthand 按 CSS 语法识别名称，不改写同名 easing、direction 等关键字。
-- 动态变量限制：存在本地 keyframes 时动画名称必须可静态确定。`fade var(--duration) ease` 可保留动态时长，变量只能提供名称以外分量，不能展开额外动画名称或逗号分隔列表；完全由变量决定名称或产生歧义的声明会使构建失败。需要动态属性时可单独设置字面量 `animation-name` 与动态 `animation-duration`。
+- 动态变量限制：含本地 keyframes 时动画名须可静态确定。`fade var(--duration) ease` 等变量仅可提供名称外的分量，不可展开新名称或逗号列表（歧义或纯变量名导致构建失败）；动态场景可拆分字面量 `animation-name` 与动态 `animation-duration`。
 
 ### 宿主 API 与内置组件
 

@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
@@ -80,7 +81,7 @@ func (s *OpenAIWebSocketExecutor) BeginOpenAIWSIngressSessionPreemption(
 	}
 
 	preemptSessionHash := ""
-	preemptGroupID := gatewayhttp.OpenAIResponseGroupID(c)
+	preemptGroupID := gatewayexchange.OpenAIResponseGroupID(c)
 	if provider != nil && provider.Record.Platform == capability.PlatformOpenAI && provider.Record.Type == capability.ProviderTypeOAuth {
 		preemptSessionHash = gatewayhttp.GenerateOpenAISessionHash(c, firstClientMessage)
 	}
@@ -113,17 +114,6 @@ func newOpenAIWSSessionPreemptKey(groupID, apiKeyID int64, sessionHash string) (
 		return openAIWSSessionPreemptKey{}, false
 	}
 	return openAIWSSessionPreemptKey{groupID: groupID, apiKeyID: apiKeyID, sessionHash: sessionHash}, true
-}
-
-// Begin registers the scoped cancellation callback through the gateway's
-// generation registry. A nil wrapper returns no-op cleanup and false;
-// otherwise cleanup and prior-owner replacement results retain the core's
-// generation-aware behavior.
-func (r *openAIWSSessionPreemptRegistry) Begin(key openAIWSSessionPreemptKey, cancel func()) (func(), bool) {
-	if r == nil {
-		return func() {}, false
-	}
-	return r.PreemptRegistry.Begin(gatewayws.PreemptKey{GroupID: key.groupID, APIKeyID: key.apiKeyID, SessionHash: key.sessionHash}, cancel)
 }
 
 // beginOpenAIWSSessionPreemptContext validates eligibility and delegates

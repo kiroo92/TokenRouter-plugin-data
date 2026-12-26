@@ -37,6 +37,14 @@ export interface CustomImageSizeCapabilities {
   max_aspect_ratio?: number // Maximum major-to-minor edge ratio.
 }
 
+// ResponsesCapabilities describes optional native OpenAI Responses runtime capabilities
+// configurable per model route.
+export interface ResponsesCapabilities {
+  persistent_reasoning?: boolean // Responses persistent reasoning support.
+  hosted_clock?: boolean // Hosted Responses clock tool support.
+  video_read?: boolean // Client Responses video_read tool support.
+}
+
 // MediaCapabilities describes supported media operations, output formats, and generation
 // limits.
 export interface MediaCapabilities {
@@ -83,6 +91,7 @@ export interface ModelAttributes {
         field: 'reasoning_content' | 'reasoning_details' // Upstream reasoning field.
       } // Interleaved reasoning representation.
   conditions?: Partial<Record<ConditionalCapability, ParameterCondition>> // Conditional capability requirements.
+  responses?: ResponsesCapabilities // Native OpenAI Responses capabilities.
   media?: MediaCapabilities // Media generation capabilities.
   attachment?: boolean // Attachment input support.
   route_differences?: boolean // Differing route capabilities.
@@ -102,10 +111,6 @@ export const attributeCapabilities = [
 // attributeLimits lists token capacity fields edited as numeric bounds in model attribute
 // forms.
 export const attributeLimits = ['context', 'input_limit', 'output_limit'] as const
-
-// attributeModalities lists accepted media labels for model input and output capability
-// selectors.
-export const attributeModalities = ['text', 'image', 'audio', 'video', 'pdf'] as const
 
 // reasoningEfforts lists effort labels accepted by backend validation and offered by the
 // reasoning editor.
@@ -129,7 +134,7 @@ export const conditionalCapabilities = ['temperature', 'top_p', 'tool_call'] as 
 export type ConditionalCapability = (typeof conditionalCapabilities)[number]
 
 // defaultReasoningEfforts lists effort labels accepted as a model's declared default reasoning
-// effort by backend capability validation.
+// effort by backend capability validation and reasoning-effort mappings.
 export const defaultReasoningEfforts = [
   'none',
   'minimal',
@@ -139,6 +144,9 @@ export const defaultReasoningEfforts = [
   'xhigh',
   'max',
 ] as const
+
+// ReasoningEffortValue names one canonical reasoning effort wire label.
+export type ReasoningEffortValue = (typeof defaultReasoningEfforts)[number]
 
 // imageOperations lists the canonical image generation operations accepted by backend validation.
 export const imageOperations = ['generate', 'edit', 'inpaint'] as const
@@ -176,6 +184,17 @@ export const mediaListFields = [
   'video_operations',
   'video_parameters',
 ] as const
+
+// responsesCapabilityFields lists the boolean native OpenAI Responses capabilities edited in
+// model attribute forms and rendered in attribute summaries.
+export const responsesCapabilityFields = [
+  'persistent_reasoning',
+  'hosted_clock',
+  'video_read',
+] as const
+
+// ResponsesCapabilityField names a boolean capability inside ModelAttributes.responses.
+export type ResponsesCapabilityField = (typeof responsesCapabilityFields)[number]
 
 // mediaLimitFields identifies numeric media generation limits displayed and edited by
 // model capability forms.

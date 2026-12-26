@@ -1,4 +1,5 @@
 import { apiClient } from '../client'
+import type { ExchangeRateStatus } from './settings.types'
 import type {
   DashboardStats,
   SubscriptionDiscountCode,
@@ -6,7 +7,6 @@ import type {
   RechargeBonusTier,
   RechargeBonusMode,
   PaymentOrder,
-  PaymentChannel,
   SubscriptionPlan,
   ProviderInstance,
   PaymentDocument,
@@ -20,14 +20,20 @@ import type { BasePaginationResponse } from '@/api/common.types'
  * that have dedicated response shapes.
  */
 
+/** ExchangeRateResult returns the saved policy and effective local quotes. */
+export interface ExchangeRateResult {
+  base_currency: string // Pricing base currency.
+  exchange_rates: Record<string, number> // Effective rates, including manual entries.
+  exchange_rate_auto_currencies: string[] // Saved automatic codes.
+  exchange_rate_sync_state: Record<string, ExchangeRateStatus> // Per-currency outcomes.
+}
+
 /**
  * AdminPaymentConfig contains current checkout limits, enabled methods and
  * payment presentation settings for administrators.
  */
-export interface AdminPaymentConfig {
+export interface AdminPaymentConfig extends Partial<ExchangeRateResult> {
   enabled: boolean // Feature activation flag.
-  base_currency?: string // Pricing base currency code.
-  exchange_rates?: Record<string, number> // Foreign-to-base exchange rates.
   min_amount: number // Minimum payment amount.
   max_amount: number // Maximum payment amount.
   daily_limit: number // Configured daily limit.
@@ -47,35 +53,6 @@ export interface AdminPaymentConfig {
   product_name_suffix: string // Product name suffix.
   help_image_url: string // Help image URL.
   help_text: string // Configured help text.
-}
-
-/**
- * UpdatePaymentConfigRequest contains selected payment-setting edits; omitted
- * properties stay outside the submitted update payload.
- */
-export interface UpdatePaymentConfigRequest {
-  enabled?: boolean // Feature activation flag.
-  base_currency?: string // Pricing base currency code.
-  exchange_rates?: Record<string, number> // Foreign-to-base exchange rates.
-  min_amount?: number // Minimum payment amount.
-  max_amount?: number // Maximum payment amount.
-  daily_limit?: number // Requested daily limit.
-  order_timeout_minutes?: number // Order timeout minutes.
-  max_pending_orders?: number // Max pending orders.
-  enabled_payment_types?: string[] // Enabled payment types.
-  balance_disabled?: boolean // Requested balance disabled.
-  balance_recharge_multiplier?: number // Balance recharge multiplier.
-  recharge_bonus_tiers?: RechargeBonusTier[] // Ordered recharge benefit thresholds.
-  recharge_bonus_mode?: RechargeBonusMode // Campaign benefit calculation mode.
-  recharge_bonus_notice?: string // Campaign Markdown display text.
-  recharge_bonus_ends_at?: string // RFC3339 deadline; empty means ongoing.
-  subscription_usd_to_cny_rate?: number // Subscription USD to cny rate.
-  recharge_fee_rate?: number // Recharge fee rate.
-  load_balance_strategy?: string // Load balance strategy.
-  product_name_prefix?: string // Product name prefix.
-  product_name_suffix?: string // Product name suffix.
-  help_image_url?: string // Help image URL.
-  help_text?: string // Requested help text.
 }
 
 /**
@@ -143,11 +120,9 @@ export const adminPaymentAPI = {
     return apiClient.get<AdminPaymentConfig>('/admin/payment/config')
   },
 
-  /**
-   * updateConfig updates payment configuration and returns the server result.
-   */
-  updateConfig(data: UpdatePaymentConfigRequest) {
-    return apiClient.put('/admin/payment/config', data)
+  /** syncExchangeRates refreshes only persisted automatic currencies. */
+  syncExchangeRates() {
+    return apiClient.post<ExchangeRateResult>('/admin/payment/exchange-rates/sync')
   },
 
   /**
@@ -196,8 +171,7 @@ export const adminPaymentAPI = {
   },
 
   /**
-   * getOrderInvoice retrieves an order's Stripe invoice or historical receipt
-   * link.
+   * getOrderInvoice retrieves an order's Stripe invoice or receipt link.
    */
   getOrderInvoice(id: number) {
     return apiClient.get<PaymentDocument>(`/admin/payment/orders/${id}/invoice`)
@@ -256,35 +230,6 @@ export const adminPaymentAPI = {
       `/admin/payment/orders/${id}/refund/query`,
       refundID ? { refund_id: refundID } : undefined,
     )
-  },
-
-  /**
-   * getChannels retrieves payment channel records in the shared client response
-   * object.
-   */
-  getChannels() {
-    return apiClient.get<PaymentChannel[]>('/admin/payment/channels')
-  },
-
-  /**
-   * createChannel creates a payment channel and returns the server result.
-   */
-  createChannel(data: Partial<PaymentChannel>) {
-    return apiClient.post<PaymentChannel>('/admin/payment/channels', data)
-  },
-
-  /**
-   * updateChannel updates a payment channel and returns the server result.
-   */
-  updateChannel(id: number, data: Partial<PaymentChannel>) {
-    return apiClient.put<PaymentChannel>(`/admin/payment/channels/${id}`, data)
-  },
-
-  /**
-   * deleteChannel deletes a payment channel and returns the server result.
-   */
-  deleteChannel(id: number) {
-    return apiClient.delete(`/admin/payment/channels/${id}`)
   },
 
   /**

@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
@@ -23,12 +24,9 @@ import (
 // settings, and group scope before lookup; a found block writes the selected
 // client error form and submits a dedicated Ops observation.
 //
-// Policy recording can write a supplied block plan before warning scope checks
-// or request deduplication. In-scope evidence then sets the handled marker,
-// attempts warning persistence, and asks moderationflow.Runtime to snapshot
-// completion data for background work. These decisions are separate: a handled
-// marker reports dispatch preparation, while task acceptance and persisted
-// warning success retain their own behavior in the bound dependencies.
+// Policy recording first deduplicates the turn and checks warning scope.
+// Accepted evidence writes the ordered session keys once, then captures
+// warning and completion data for background processing.
 
 // Cyber response formats choose the local block envelope, and the recorded key
 // marks policy handling already performed for this HTTP request or WS turn.
@@ -94,11 +92,8 @@ type CyberPolicyCall struct {
 	Usage          *completion.Input
 	Model          string // requested model observation
 	ForwardErrored bool   // enable cyber usage completion
-	// BlockKey supplies the deferred single-key block, while Plan contains early
-	// block keys. HasPlan selects Plan.ScopeKey over BlockKey before deduplication and warning scope checks.
-	BlockKey string                   // deferred session block key
-	Plan     moderationflow.BlockPlan // early scope and block keys
-	HasPlan  bool                     // supplied block plan applies
+	// A scope groups transcript keys. Explicit keys are valid without a scope.
+	Plan moderationflow.BlockPlan
 }
 
 // NewCyberHandler binds cyber request operations and the supplied moderation runtime.
@@ -189,32 +184,17 @@ func (h *CyberHandler) EnqueueBlocked(c *gin.Context, key *apikey.APIKey, model,
 	h.runtime.Ops.Enqueue(moderationflow.BuildSessionBlockedOpsEntry(h.Meta(c, key, nil, model, "openai", false, blockKey)))
 }
 
-// RecordPolicy handles current upstream policy evidence and prepares completion dispatch.
-// Callers provide an initialized handler and stable call data. No marker or
-// context returns false; a prior handled marker returns true after any supplied
-// early block plan has been processed again.
-//
-// A supplied plan reaches early block processing before warning scope validation
-// and deduplication. Scope rejection or failure returns false with any completed
-// early block action retained.
-// Admitted evidence sets the handled marker before warning persistence and
-// runtime dispatch, preventing a later request callback from repeating those
-// operations. True reports that handling decision, not successful persistence
-// or accepted background execution. Callers serialize recording and retain the
-// same turn until snapshots are captured; its check and handled-marker write
-// form separate operations.
+// RecordPolicy accepts a marked turn at most once. Scope rejection and
+// lookup errors leave it unhandled and do not write session blocks.
+// A true result reports admission, independent of background task acceptance.
+// Callers serialize this operation with all other writers for the turn.
 func (h *CyberHandler) RecordPolicy(c *gin.Context, in CyberPolicyCall) bool {
 	mark := h.backend.Mark(c)
 	if mark == nil || c == nil {
 		return false
 	}
-	blockKey := strings.TrimSpace(in.BlockKey)
-	// The supplied plan carries immediate block keys as well as scope identity.
-	// Apply it before warning scope and deduplication so those later decisions do not erase this earlier block action.
-	if in.HasPlan {
-		blockKey = in.Plan.ScopeKey
-		h.runtime.MarkBeforeScope(in.Plan)
-	}
+	// Deduplicate before evaluating scope or writing session blocks so repeated
+	// callbacks for the same request cannot re-trigger session writes.
 	if c.GetBool(CyberPolicyRecordedKey) {
 		return true
 	}
@@ -222,14 +202,12 @@ func (h *CyberHandler) RecordPolicy(c *gin.Context, in CyberPolicyCall) bool {
 	if in.Provider != nil && strings.TrimSpace(in.Provider.Platform) != "" {
 		platform = in.Provider.Platform
 	}
-	meta := h.Meta(c, in.Key, in.Provider, in.Model, platform, GetOpsStream(c), blockKey)
+	meta := h.Meta(c, in.Key, in.Provider, in.Model, platform, GetOpsStream(c), strings.TrimSpace(in.Plan.ScopeKey))
 	excerpt := CurrentOpenAICyberWarningPromptExcerpt(c)
 	warning := BuildOpenAICyberWarningInput(h.endpoints, c, in.Key, in.Provider, in.Model, mark.UpstreamStatus, []byte(mark.Body), mark.Message, excerpt)
 	if h.moderator != nil {
 		scope, err := h.moderator.CyberWarningInScope(c.Request.Context(), warning)
 		if err != nil {
-			// Earlier block processing has already run. A failed warning-scope read
-			// leaves that work intact and returns unhandled before setting deduplication or submitting completion.
 			RequestLogger(c, "handler.openai_gateway.cyber_policy").Warn("content_moderation.cyber_policy_scope_check_failed", zap.Error(err))
 			return false
 		}
@@ -237,21 +215,21 @@ func (h *CyberHandler) RecordPolicy(c *gin.Context, in CyberPolicyCall) bool {
 			return false
 		}
 	}
-	// Set request deduplication before warning persistence and task submission.
-	// Those dependencies may fail independently; later callbacks still see this request's handling decision.
+	// Set request deduplication after scope admission and before writing session
+	// blocks, warning persistence, or background completion dispatch.
 	c.Set(CyberPolicyRecordedKey, true)
+	// The runtime ignores empty plans. Never replay a scope as an exact
+	// session key in the deferred task.
+	h.runtime.MarkBeforeScope(in.Plan)
 	RecordOpenAICyberWarningWithSnapshot(h.endpoints, h.moderator, c, RequestLogger(c, "handler.openai_gateway.cyber_policy"), in.Key, in.Provider, in.Model, mark.UpstreamStatus, []byte(mark.Body), mark.Message, excerpt, CurrentOpenAICyberWarningSnapshot(c))
-	// Runtime captures Usage, GroupID, and selected correlation context before task
-	// creation. The task receives Meta and Mark values without closing over this Gin context.
-	h.runtime.Dispatch(c.Request.Context(), moderationflow.PolicyCompletion{Usage: in.Usage, Meta: meta, Mark: *mark, ForwardErrored: in.ForwardErrored, BlockKey: blockKey})
+	h.runtime.Dispatch(c.Request.Context(), moderationflow.PolicyCompletion{Usage: in.Usage, Meta: meta, Mark: *mark, ForwardErrored: in.ForwardErrored})
 	return true
 }
 
 // Meta captures scalar request, committed HTTP status, and provider
-// observations for cyber Ops work. Callers supply a request-bearing context.
-// ClientStatus is recorded only for non-WebSocket HTTP writers that have
-// committed headers. The current API-key user ID is recorded as provided,
-// and GroupID receives a copied pointer.
+// observations for cyber Ops work. The resolved risk actor identity comes from
+// ResolveContentModerationIdentity so team keys attribute the acting member
+// rather than the billing owner.
 func (h *CyberHandler) Meta(c *gin.Context, key *apikey.APIKey, provider *moderationflow.Provider, model, platform string, stream bool, blockKey string) moderationflow.OpsMeta {
 	meta := moderationflow.OpsMeta{RequestID: telemetry.RequestIDValue(c.Request.Context()), ClientRequestID: telemetry.RequestIDValue(c.Request.Context()), Platform: platform, Model: strings.TrimSpace(model), Stream: stream, InboundEndpoint: h.endpoints.Inbound(c), UpstreamEndpoint: h.backend.UpstreamEndpoint(c, platform), UserAgent: c.GetHeader("User-Agent"), ClientIP: clientip.GetClientIP(c), CreatedAt: time.Now(), SessionBlockKey: blockKey}
 	if c.Writer != nil && GetOpenAIClientTransport(c) != OpenAIClientTransportWS && c.Writer.Written() {
@@ -262,6 +240,9 @@ func (h *CyberHandler) Meta(c *gin.Context, key *apikey.APIKey, provider *modera
 	if c.Request != nil && c.Request.URL != nil {
 		meta.RequestPath = c.Request.URL.Path
 	}
+	subject, _ := authctx.GetAuthSubjectFromContext(c)
+	identity := ResolveContentModerationIdentity(key, subject)
+	meta.UserID = identity.UserID
 	if key != nil {
 		meta.APIKeyID = key.ID
 		meta.APIKeyPrefix = key.Key
@@ -269,7 +250,6 @@ func (h *CyberHandler) Meta(c *gin.Context, key *apikey.APIKey, provider *modera
 		if len(meta.APIKeyPrefix) > 8 {
 			meta.APIKeyPrefix = meta.APIKeyPrefix[:8]
 		}
-		meta.UserID = key.UserID
 		meta.GroupID = CloneContentModerationID(key.GroupID)
 	}
 	if provider != nil {

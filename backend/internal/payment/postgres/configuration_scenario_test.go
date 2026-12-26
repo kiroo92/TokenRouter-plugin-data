@@ -21,6 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	paymenttestkit "github.com/TokenFlux/TokenRouter/internal/payment/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 	sqlitetest "github.com/TokenFlux/TokenRouter/internal/testutil/sqlite"
 )
 
@@ -260,6 +261,34 @@ func TestPcAggregateMethodCurrency(t *testing.T) {
 	currency, ok = svc.ConfigPcAggregateMethodCurrency([]*payment.ProviderInstance{easypay})
 	require.True(t, ok)
 	require.Equal(t, payment.DefaultPaymentCurrency, currency)
+}
+
+// TestStripeBillingPreview checks all enabled Stripe instances, including
+// legacy subtype lists, without exposing individual merchant configuration.
+func TestStripeBillingPreview(t *testing.T) {
+	ctx := t.Context()
+	client := sqlitetest.NewClient(t)
+	svc := paymenttestkit.Configuration(client, &paymentConfigSettingRepoStub{values: map[string]string{}}, nil)
+	_, err := client.PaymentProviderInstance.Create().SetName("No invoices").
+		SetProviderKey(payment.TypeStripe).SetEnabled(true).SetSupportedTypes(payment.TypeStripe).
+		SetConfig(`{"autoCreateInvoice":"false"}`).Save(ctx)
+	require.NoError(t, err)
+	legacy, err := client.PaymentProviderInstance.Create().SetName("Legacy").
+		SetProviderKey(payment.TypeStripe).SetEnabled(false).SetSupportedTypes("card,link").
+		SetConfig(`{}`).Save(ctx)
+	require.NoError(t, err)
+	check := func(required bool) {
+		t.Helper()
+		limits, err := svc.GetAvailableMethodLimits(ctx)
+		require.NoError(t, err)
+		require.Contains(t, limits.Methods, payment.TypeStripe)
+		require.Equal(t, required, limits.Methods[payment.TypeStripe].BillingInfoRequired)
+	}
+	check(false)
+	require.NoError(t, client.PaymentProviderInstance.UpdateOneID(legacy.ID).SetEnabled(true).Exec(ctx))
+	check(true)
+	require.NoError(t, client.PaymentProviderInstance.UpdateOneID(legacy.ID).SetConfig(`{"autoCreateInvoice":"false"}`).Exec(ctx))
+	check(false)
 }
 
 // TestGetAvailableMethodLimitsOmitsMixedCurrencyMethod stores two enabled
@@ -1496,7 +1525,7 @@ func TestParsePaymentConfig(t *testing.T) {
 	t.Run("all values populated", func(t *testing.T) {
 		t.Parallel()
 		vals := map[string]string{
-			payment.SettingPaymentEnabled:      "true",
+			settings.SettingKeyPaymentEnabled:  "true",
 			payment.SettingMinRechargeAmount:   "5.00",
 			payment.SettingMaxRechargeAmount:   "1000.00",
 			payment.SettingDailyRechargeLimit:  "5000.00",
@@ -1716,92 +1745,6 @@ func TestGetBasePaymentType(t *testing.T) {
 	}
 }
 
-// TestApplyVisibleMethodRoutingToEnabledTypes supplies visible-method settings
-// and unequal source availability for an existing method list. It retains
-// available Alipay and Stripe while removing unavailable official WeChat in
-// the asserted output.
-func TestApplyVisibleMethodRoutingToEnabledTypes(t *testing.T) {
-	t.Parallel()
-
-	base := []string{"alipay", "wxpay", "stripe"}
-	vals := map[string]string{
-		payment.SettingPaymentVisibleMethodAlipayEnabled: "true",
-		payment.SettingPaymentVisibleMethodAlipaySource:  payment.VisibleMethodSourceOfficialAlipay,
-		payment.SettingPaymentVisibleMethodWxpayEnabled:  "true",
-		payment.SettingPaymentVisibleMethodWxpaySource:   payment.VisibleMethodSourceOfficialWechat,
-	}
-	available := map[string]bool{
-		payment.VisibleMethodSourceOfficialAlipay: true,
-		payment.VisibleMethodSourceOfficialWechat: false,
-	}
-
-	got := payment.ConfigApplyVisibleMethodRoutingToEnabledTypes(base, vals, available)
-	want := []string{"alipay", "stripe"}
-	if len(got) != len(want) {
-		t.Fatalf("applyVisibleMethodRoutingToEnabledTypes len = %d, want %d (%v)", len(got), len(want), got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("applyVisibleMethodRoutingToEnabledTypes[%d] = %q, want %q (full=%v)", i, got[i], want[i], got)
-		}
-	}
-}
-
-// TestApplyVisibleMethodRoutingAddsConfiguredVisibleMethod starts with Stripe
-// and configures an available EasyPay Alipay source. It expects Alipay
-// appended to that base list by the isolated routing helper.
-func TestApplyVisibleMethodRoutingAddsConfiguredVisibleMethod(t *testing.T) {
-	t.Parallel()
-
-	base := []string{"stripe"}
-	vals := map[string]string{
-		payment.SettingPaymentVisibleMethodAlipayEnabled: "true",
-		payment.SettingPaymentVisibleMethodAlipaySource:  payment.VisibleMethodSourceEasyPayAlipay,
-	}
-	available := map[string]bool{
-		payment.VisibleMethodSourceEasyPayAlipay: true,
-	}
-
-	got := payment.ConfigApplyVisibleMethodRoutingToEnabledTypes(base, vals, available)
-	want := []string{"stripe", "alipay"}
-	if len(got) != len(want) {
-		t.Fatalf("applyVisibleMethodRoutingToEnabledTypes len = %d, want %d (%v)", len(got), len(want), got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("applyVisibleMethodRoutingToEnabledTypes[%d] = %q, want %q (full=%v)", i, got[i], want[i], got)
-		}
-	}
-}
-
-// TestBuildVisibleMethodSourceAvailability supplies official and EasyPay
-// support observations with default false Enabled fields. It expects all four
-// source labels, exercising the helper caller-supplied eligibility assumption
-// rather than enabled filtering.
-func TestBuildVisibleMethodSourceAvailability(t *testing.T) {
-	t.Parallel()
-
-	instances := []*payment.ProviderInstance{
-		{ProviderKey: payment.TypeAlipay, SupportedTypes: "alipay"},
-		{ProviderKey: payment.TypeEasyPay, SupportedTypes: "wxpay_direct, alipay"},
-		{ProviderKey: payment.TypeWxpay, SupportedTypes: "wxpay_direct"},
-	}
-
-	got := payment.ConfigBuildVisibleMethodSourceAvailability(instances)
-	if !got[payment.VisibleMethodSourceOfficialAlipay] {
-		t.Fatalf("expected %q to be available", payment.VisibleMethodSourceOfficialAlipay)
-	}
-	if !got[payment.VisibleMethodSourceEasyPayAlipay] {
-		t.Fatalf("expected %q to be available", payment.VisibleMethodSourceEasyPayAlipay)
-	}
-	if !got[payment.VisibleMethodSourceOfficialWechat] {
-		t.Fatalf("expected %q to be available", payment.VisibleMethodSourceOfficialWechat)
-	}
-	if !got[payment.VisibleMethodSourceEasyPayWechat] {
-		t.Fatalf("expected %q to be available", payment.VisibleMethodSourceEasyPayWechat)
-	}
-}
-
 // TestGetPaymentConfigKeepsStoredEnabledTypes stores one EasyPay Alipay
 // instance but lists three enabled methods in settings. It expects
 // GetPaymentConfig to retain the parsed stored method sequence for that
@@ -1921,8 +1864,8 @@ func TestUpdatePaymentConfig_OmittedVisibleMethodRoutingIsPreserved(t *testing.T
 			t.Fatalf("visible method setting %q = %q, want preserved value %q", key, repo.values[key], wantVisibleMethods[key])
 		}
 	}
-	if repo.updates[payment.SettingPaymentEnabled] != "true" {
-		t.Fatalf("payment enabled update = %q, want true", repo.updates[payment.SettingPaymentEnabled])
+	if repo.updates[settings.SettingKeyPaymentEnabled] != "true" {
+		t.Fatalf("payment enabled update = %q, want true", repo.updates[settings.SettingKeyPaymentEnabled])
 	}
 }
 
@@ -2192,6 +2135,42 @@ func validWxpayProviderConfigWithJSAPIAppID(t *testing.T) map[string]string {
 // requests.
 func paymentConfigStrPtr(value string) *string {
 	return &value
+}
+
+// TestStripeAutoCreateInvoiceConfig changes the switch with an outstanding
+// order and checks that a partial edit keeps the policy and stored secrets.
+func TestStripeAutoCreateInvoiceConfig(t *testing.T) {
+	ctx := t.Context()
+	client := sqlitetest.NewClient(t)
+	svc := paymenttestkit.Configuration(client, nil, nil)
+	req := payment.CreateProviderInstanceRequest{
+		ProviderKey: payment.TypeStripe, Name: "Stripe", SupportedTypes: []string{payment.TypeStripe},
+		Config: validStripeProviderConfig(t),
+	}
+	req.Config["autoCreateInvoice"] = "0"
+	_, err := svc.CreateProviderInstance(ctx, req)
+	require.Equal(t, "VALIDATION_ERROR", apperror.Reason(err))
+
+	req.Enabled = true
+	req.Config["autoCreateInvoice"] = "true"
+	instance, err := svc.CreateProviderInstance(ctx, req)
+	require.NoError(t, err)
+	createPendingProviderConfigOrder(t, ctx, client, instance)
+
+	update := func(config map[string]string) error {
+		_, err := svc.UpdateProviderInstance(ctx, instance.ID, payment.UpdateProviderInstanceRequest{Config: config})
+		return err
+	}
+	require.NoError(t, update(map[string]string{"autoCreateInvoice": "false"}))
+	require.NoError(t, update(map[string]string{"publishableKey": "pk_test_edited"}))
+	require.Equal(t, "VALIDATION_ERROR", apperror.Reason(update(map[string]string{"autoCreateInvoice": "yes"})))
+
+	listed, err := svc.ListProviderInstancesWithConfig(ctx)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Equal(t, map[string]string{
+		"autoCreateInvoice": "false", "currency": "CNY", "publishableKey": "pk_test_edited",
+	}, listed[0].Config)
 }
 
 // TestEasyPayTradeNumberCompatibilityConfig saves the string switch through

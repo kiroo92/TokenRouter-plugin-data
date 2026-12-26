@@ -11,7 +11,7 @@ import {
   readSource,
 } from './helpers/sourceSyntax'
 
-// surfaceTheme.spec.ts verifies the unified light and dark surface, Dual-Ink,
+// surfaceTheme.spec.ts verifies the unified light and dark surface, neutral ink,
 // border-calibration, link-underline, and empty-state contracts across Tailwind
 // configuration, global and secondary stylesheets, and plugin variables. It enforces
 // single declarations for every semantic surface and ink tier, preserves fixed brand
@@ -47,9 +47,9 @@ const SURFACE_TIERS = [
 // and exact RGB triplets for light and dark themes.
 const INK_TIERS = [
   ['DEFAULT', '--ink-primary-rgb', '--ink-primary', '24 24 27', '250 250 250'],
-  ['ui', '--ink-ui-rgb', '--ink-ui', '45 79 104', '222 224 226'],
-  ['secondary', '--ink-secondary-rgb', '--ink-secondary', '66 97 119', '161 161 170'],
-  ['muted', '--ink-muted-rgb', '--ink-muted', '122 147 166', '139 139 148'],
+  ['ui', '--ink-ui-rgb', '--ink-ui', '63 63 70', '222 224 226'],
+  ['secondary', '--ink-secondary-rgb', '--ink-secondary', '91 91 100', '161 161 170'],
+  ['muted', '--ink-muted-rgb', '--ink-muted', '111 111 120', '139 139 148'],
 ] as const
 
 describe('surface theme', () => {
@@ -127,11 +127,55 @@ describe('surface theme', () => {
     expect(cssRules(parsedStyle, '.sidebar-link-active').flatMap(applyTokens)).toEqual(
       expect.arrayContaining([
         'bg-primary-100',
-        'hover:bg-primary-200',
+        'hover:bg-primary-100',
         'dark:bg-primary-500/8',
         'dark:hover:bg-primary-500/8',
       ]),
     )
+  })
+
+  // Hover must not outrank a selected button, tab or checkbox label. The
+  // transparent border and hidden inline check both retain their layout slots.
+  it('keeps chip geometry stable and uses the navigation tint for every selection mode', () => {
+    expect(cssRules(parsedStyle, '.choice-chip').flatMap(applyTokens)).toEqual(
+      expect.arrayContaining(['border', 'border-black/8', 'bg-surface', 'dark:border-dark-600']),
+    )
+    const hover = ".choice-chip:where(:hover:not(:disabled, [aria-disabled='true']))"
+    expect(cssRules(parsedStyle, hover).flatMap(applyTokens)).toContain('bg-surface-hover')
+    expect(
+      cssRules(parsedStyle, ".choice-chip[aria-pressed='false'] > .choice-check").flatMap(
+        applyTokens,
+      ),
+    ).toEqual(['invisible'])
+    const navigation = cssRules(parsedStyle, '.sidebar-link-active').flatMap(applyTokens)
+    const tint = [
+      'bg-primary-100',
+      'text-primary-700',
+      'dark:bg-primary-500/8',
+      'dark:text-primary-500',
+    ]
+    expect(navigation).toEqual(expect.arrayContaining(tint))
+    for (const selector of [
+      ".choice-chip[aria-pressed='true']",
+      ".choice-chip[aria-selected='true']",
+      '.choice-chip:has(> input:checked)',
+    ]) {
+      expect(cssRules(parsedStyle, selector).flatMap(applyTokens).sort()).toEqual(
+        [...tint, 'border-transparent', 'dark:border-transparent'].sort(),
+      )
+    }
+  })
+
+  // Large selections must leave the card surface and typography untouched.
+  it('matches the selected card outline to its sparkline without tinting the card', () => {
+    const edge = ['border-primary-600', 'dark:border-primary-500']
+    expect(cssRules(parsedStyle, '.choice-card-selected').flatMap(applyTokens)).toEqual(edge)
+    expect(cssRules(parsedStyle, '.choice-sparkline').flatMap(applyTokens)).toEqual(
+      expect.arrayContaining(['text-gray-400', 'dark:text-dark-500']),
+    )
+    expect(
+      cssRules(parsedStyle, '.choice-card-selected .choice-sparkline').flatMap(applyTokens),
+    ).toEqual(['text-primary-600', 'dark:text-primary-500'])
   })
 
   // Same-tier containers, table headers, and interactive controls must all resolve
@@ -150,25 +194,30 @@ describe('surface theme', () => {
     expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('bg-surface')
   })
 
-  // Buttons, the global search trigger and closed pickers share the field
-  // hover fill. A second border or shadow change would amplify the contrast.
-  it('keeps neutral control borders stable on hover and distinct when expanded', () => {
+  // Moving the pointer from a trigger into its panel should retain the
+  // hover fill without introducing a stronger border or shadow.
+  it('shares one fill for hovered and expanded neutral controls', () => {
     const [hover] = cssRules(parsedStyle, '.input:read-write:hover:not(:focus)')
     expect(applyTokens(hover)).toEqual(['bg-surface-hover'])
     const selector = hover.selectors.find((item) => item.startsWith(':is('))
-    for (const control of ['.btn-secondary', '.control-surface', '.input-trigger']) {
+    expect(selector).toContain(":is(:hover, [aria-expanded='true'])")
+    expect(selector).toContain(':disabled')
+    expect(selector).toContain("[aria-disabled='true']")
+    expect(selector).toContain("[aria-selected='true']")
+    const controls = ['.btn-secondary', '.control-surface', '.input-trigger']
+    for (const control of controls) {
       expect(selector).toContain(control)
       expect(
         cssRules(parsedStyle, control)
           .flatMap(applyTokens)
           .filter((token) => token.includes('hover:')),
       ).toEqual([])
-      expect(
-        cssRules(parsedStyle, `${control}:where([aria-expanded='true'])`).flatMap(applyTokens),
-      ).toEqual(['border-black/[0.22]', 'dark:border-dark-400/80'])
     }
-    expect(selector).toContain(':disabled')
-    expect(selector).toContain("[aria-expanded='true']")
+    parsedStyle.walkRules(/aria-expanded/, (rule) => {
+      if (controls.some((control) => rule.selector.includes(control))) {
+        expect(applyTokens(rule)).toEqual(['bg-surface-hover'])
+      }
+    })
     const trigger = parseVue('components/layout/search/GlobalSearchTrigger.vue').elements.find(
       (element) => attribute(element, 'data-testid') === 'global-search-trigger',
     )
@@ -214,19 +263,6 @@ describe('surface theme', () => {
     expect(cssRules(parsedStyle, '.input').flatMap(applyTokens)).toEqual(
       expect.arrayContaining(['disabled:bg-surface-subtle', 'disabled:opacity-60']),
     )
-    expect(cssRules(parsedStyle, '.tabs').flatMap(applyTokens)).toContain('bg-surface-subtle')
-    expect(cssRules(parsedStyle, '.tab-active').flatMap(applyTokens)).toEqual(
-      expect.arrayContaining([
-        'bg-surface',
-        'dark:bg-surface-strong',
-        'text-ink-ui',
-        'dark:text-white',
-        'ring-1',
-        'ring-black/10',
-        'dark:ring-dark-600',
-      ]),
-    )
-    expect(cssRules(parsedStyle, '.dark .tab-active')).toHaveLength(0)
     expect(cssRules(parsedStyle, '.segmented').flatMap(applyTokens)).toContain('bg-surface-subtle')
     expect(cssRules(parsedStyle, '.segmented-item').flatMap(applyTokens)).toEqual(
       expect.arrayContaining(['text-ink-secondary', 'hover:text-ink-ui', 'dark:hover:text-white']),
@@ -234,7 +270,7 @@ describe('surface theme', () => {
     expect(cssRules(parsedStyle, '.code').flatMap(applyTokens)).toEqual(
       expect.arrayContaining([
         'bg-primary-100',
-        'dark:bg-surface-subtle',
+        'dark:bg-primary-600/10',
         'text-primary-700',
         'dark:text-primary-300',
       ]),
@@ -312,6 +348,15 @@ describe('surface theme', () => {
     expect(menuItemTokens).not.toContain('rounded-control')
   })
 
+  // A trailing checkmark changes the width of a flexible label. Native button
+  // centering would shift the label on selection and center each wrapped line.
+  it.each(['.dropdown-item', '.dropdown-item-sm', '.menu-item'])(
+    'keeps %s labels left-aligned with or without a trailing checkmark',
+    (selector) => {
+      expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('text-left')
+    },
+  )
+
   // Semantic ink utilities must resolve through root RGB channel variables and
   // define each dual-theme tier once so content, chrome, helper, and muted copy align.
   it.each(INK_TIERS)(
@@ -351,7 +396,6 @@ describe('surface theme', () => {
       '.btn-secondary',
       '.btn-ghost',
       '.input-label',
-      '.tab-active',
       '.segmented-item-active',
     ]) {
       expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('text-ink-ui')
@@ -362,7 +406,6 @@ describe('surface theme', () => {
       '.stat-label',
       '.sidebar-section-title',
       '.table th',
-      '.tab',
       '.segmented-item',
     ]) {
       expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('text-ink-secondary')
@@ -409,19 +452,44 @@ describe('surface theme', () => {
       '.btn-secondary',
       '.control-surface',
       '.table-container',
-      '.table th',
       '.dropdown',
       '.modal-content',
-      '.modal-header',
-      '.modal-footer',
       '.kbd',
       '.segmented',
       '.canvas-island',
     ]) {
       expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('border-black/8')
     }
-    for (const selector of ['.sidebar', '.table td', '.menu-section + .menu-section']) {
+    for (const selector of [
+      '.sidebar',
+      '.table th',
+      '.table td',
+      '.menu-section + .menu-section',
+      '.card-header',
+    ]) {
       expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('border-black/6')
+    }
+    expect(cssRules(parsedStyle, '.card-header').flatMap(applyTokens)).toEqual(
+      expect.arrayContaining(['mx-6', 'border-b', 'border-black/6', 'dark:border-dark-700']),
+    )
+    // Dialog and scrolling panel dividers rest transparent and adopt the separator
+    // tone only while the scroll region hides content beyond them.
+    for (const selector of [
+      '.modal-header',
+      '.modal-footer',
+      '.scroll-divider-b',
+      '.scroll-divider-t',
+    ]) {
+      expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('border-transparent')
+    }
+    for (const selector of [
+      '.scroll-divider-b[data-clipped]',
+      '.modal-content[data-overflow-top] > .modal-header',
+      '.modal-content[data-overflow-bottom] > .modal-footer',
+    ]) {
+      expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toEqual(
+        expect.arrayContaining(['border-black/6', 'dark:border-dark-700']),
+      )
     }
   })
 

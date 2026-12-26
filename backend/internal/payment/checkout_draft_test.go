@@ -14,6 +14,19 @@ import (
 // optional plan labels, and enabled conversion so later order rendering can
 // use saved facts after global settings change.
 
+// TestOrderDailyLimitAmountInBaseCurrency_ExcludesFeeForSameCurrency ensures
+// legacy same-currency balance orders without a base_amount snapshot deduct
+// FeeAmount just like foreign-currency balance orders.
+func TestOrderDailyLimitAmountInBaseCurrency_ExcludesFeeForSameCurrency(t *testing.T) {
+	got, err := orderDailyLimitAmountInBaseCurrency(&Order{
+		OrderType: OrderTypeBalance,
+		PayAmount: 103.50,
+		FeeAmount: 3.50,
+	}, "CNY", nil)
+	require.NoError(t, err)
+	require.InDelta(t, 100.0, got, 1e-12)
+}
+
 // TestBuildCheckoutDraftCapturesSubscriptionPriceCurrency prepares subscriptions
 // with explicit and unspecified price labels across single-currency and
 // cross-currency settlements. Unlabeled plans record legacy USD when only
@@ -36,7 +49,7 @@ func TestBuildCheckoutDraftCapturesSubscriptionPriceCurrency(t *testing.T) {
 		{"non-CNY direct price", "NZD", "CNY", nil, "NZD", 7, "NZD", "NZD"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			plan := &SubscriptionPlan{ID: 1, Name: "Plan", Price: 10, Currency: tc.planCurrency, ValidityDays: 30}
+			plan := &billing.SubscriptionPlan{ID: 1, Name: "Plan", Price: 10, Currency: tc.planCurrency, ValidityDays: 30}
 			draft := BuildCheckoutDraft(
 				CreateOrderRequest{OrderType: OrderTypeSubscription, PaymentType: TypeStripe, Locale: "en"},
 				&Buyer{ID: 1}, plan, &PaymentConfig{
@@ -64,7 +77,7 @@ func TestBuildCheckoutDraftCapturesSubscriptionPriceCurrency(t *testing.T) {
 // editable plan changes. Fulfillment must issue the quantity and per-card cap
 // purchased by this order, including the fractional Premium benefit amount.
 func TestBuildCheckoutDraftCapturesResetCards(t *testing.T) {
-	plan := &SubscriptionPlan{ID: 2, Name: "Premium", Price: 10, ValidityDays: 30, ResetCardCount: 2, ResetCardLimitUSD: 1162.5}
+	plan := &billing.SubscriptionPlan{ID: 2, Name: "Premium", Price: 10, ValidityDays: 30, ResetCardCount: 2, ResetCardLimitUSD: 1162.5}
 	draft := BuildCheckoutDraft(CreateOrderRequest{OrderType: OrderTypeSubscription, PaymentType: TypeStripe},
 		&Buyer{ID: 1}, plan, &PaymentConfig{}, 10, 10, FeeBreakdown{PayAmount: 10}, nil)
 	plan.ResetCardCount = 0

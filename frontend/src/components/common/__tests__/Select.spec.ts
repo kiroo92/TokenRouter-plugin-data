@@ -108,6 +108,38 @@ it('keeps creation and existing options distinct for an exact query', async () =
   wrapper.unmount()
 })
 
+// The same icon slot follows the stored value on the trigger and the listed
+// value in the menu. A search action keeps its own icon even for exact matches.
+it('shows option icons on the trigger and list while preserving custom values', async () => {
+  const wrapper = mount(Select, {
+    props: {
+      modelValue: '',
+      searchable: true,
+      creatable: true,
+      options: [{ value: 'Abacus.AI', label: 'Abacus.AI', search_terms: ['abacusai'] }],
+    },
+    slots: { icon: '<template #icon="{ value }"><i :data-brand="value" /></template>' },
+  })
+  expect(wrapper.find('[data-brand]').exists()).toBe(false)
+  await wrapper.get('button').trigger('click')
+  const search = document.body.querySelector<HTMLInputElement>('.select-search-input')!
+  search.value = 'abacusai'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await nextTick()
+  const rows = document.body.querySelectorAll<HTMLElement>('[role="option"]')
+  expect(rows).toHaveLength(2)
+  expect(rows[0].querySelector('[data-brand]')).toBeNull()
+  expect(rows[1].querySelector('[data-brand="Abacus.AI"]')).not.toBeNull()
+  rows[1].click()
+  expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['Abacus.AI'])
+  await wrapper.setProps({ modelValue: 'Abacus.AI' })
+  expect(wrapper.get('[data-brand]').attributes('data-brand')).toBe('Abacus.AI')
+  await wrapper.setProps({ modelValue: 'Private Relay' })
+  expect(wrapper.get('[data-brand]').attributes('data-brand')).toBe('Private Relay')
+  expect(wrapper.text()).toContain('Private Relay')
+  wrapper.unmount()
+})
+
 // Opening a select menu by click leaves the selected option free of the keyboard focus
 // fill. Pressing ArrowDown activates keyboard highlighting, and mouseenter clears it.
 it('omits keyboard focus highlight on click open and restores it on keyboard navigation', async () => {
@@ -143,4 +175,33 @@ it('omits keyboard focus highlight on click open and restores it on keyboard nav
   expect(options[0]!.classList.contains('select-option-focused')).toBe(true)
 
   wrapper.unmount()
+})
+
+// Both the trigger and teleported search field can own focus. The first Escape
+// belongs to the menu, while a second Escape remains available to the dialog.
+it.each([false, true])('consumes Escape only while open (searchable=%s)', async (searchable) => {
+  const wrapper = mount(Select, {
+    attachTo: document.body,
+    props: { modelValue: 'info', options: [{ value: 'info', label: 'Info' }], searchable },
+  })
+  const closeDialog = vi.fn()
+  document.addEventListener('keydown', closeDialog)
+  try {
+    const button = wrapper.get('button')
+    await button.trigger('click')
+    await nextTick()
+    const target = searchable ? document.querySelector('.select-search-input')! : button.element
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    )
+    await nextTick()
+    expect(button.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(button.element)
+    expect(closeDialog).not.toHaveBeenCalled()
+    await button.trigger('keydown', { key: 'Escape' })
+    expect(closeDialog).toHaveBeenCalledOnce()
+  } finally {
+    document.removeEventListener('keydown', closeDialog)
+    wrapper.unmount()
+  }
 })

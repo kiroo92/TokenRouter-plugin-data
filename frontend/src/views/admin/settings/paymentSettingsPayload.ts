@@ -5,9 +5,9 @@ import {
   normalizePaymentCurrency,
 } from '@/utils/payment/currency'
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import type { SettingsForm } from './settingsState'
-import type { UpdateSettingsRequest } from '@/api/admin/settings'
+import type { UpdateSettingsRequest } from '@/api/admin/settings.types'
 
 /**
  * paymentSettingsPayload.ts validates currency exchange-rate drafts and builds
@@ -22,7 +22,13 @@ import type { UpdateSettingsRequest } from '@/api/admin/settings'
  * base currency and foreign settlement exchange rates before bulk submission.
  */
 export function createPaymentSettingsValidation(
-  form: Pick<SettingsForm, 'payment_enabled' | 'payment_base_currency' | 'payment_exchange_rates'>,
+  form: Pick<
+    SettingsForm,
+    | 'payment_enabled'
+    | 'payment_base_currency'
+    | 'payment_exchange_rate_auto_currencies'
+    | 'payment_exchange_rates'
+  >,
 ) {
   const { t } = useI18n()
   const appStore = useAppStore()
@@ -54,6 +60,7 @@ export function createPaymentSettingsValidation(
         )
         return false
       }
+      if (form.payment_exchange_rate_auto_currencies.includes(code)) continue
       const rate = Number(rawRate)
       if (!Number.isFinite(rate) || rate <= 0) {
         appStore.showError(
@@ -83,6 +90,7 @@ export function buildPaymentSettingsPayload(
     | 'payment_invoice_allowlist_enabled'
     | 'payment_invoice_allowed_user_ids'
     | 'payment_base_currency'
+    | 'payment_exchange_rate_auto_currencies'
     | 'payment_exchange_rates'
     | 'payment_min_amount'
     | 'payment_max_amount'
@@ -108,6 +116,7 @@ export function buildPaymentSettingsPayload(
     | 'payment_alipay_force_qrcode'
     | 'payment_alipay_mobile_precreate_deep_link'
   >,
+  includeRates: boolean,
 ): Pick<
   UpdateSettingsRequest,
   | 'payment_enabled'
@@ -115,6 +124,7 @@ export function buildPaymentSettingsPayload(
   | 'payment_invoice_allowlist_enabled'
   | 'payment_invoice_allowed_user_ids'
   | 'payment_base_currency'
+  | 'payment_exchange_rate_auto_currencies'
   | 'payment_exchange_rates'
   | 'payment_min_amount'
   | 'payment_max_amount'
@@ -142,7 +152,7 @@ export function buildPaymentSettingsPayload(
 > {
   const baseCurrency = normalizePaymentCurrency(form.payment_base_currency)
   const exchangeRates = normalizeExchangeRateSettings(form.payment_exchange_rates, baseCurrency)
-  // Synchronize legacy USD-to-CNY storage when CNY is the base currency so binary rollbacks retain matching rates.
+  // Automatic USD is resolved by the server from the effective table, never the draft.
   const syncedLegacyUsdToCnyRate =
     baseCurrency === DEFAULT_PAYMENT_CURRENCY ? Number(exchangeRates.USD) || 0 : 0
 
@@ -154,9 +164,14 @@ export function buildPaymentSettingsPayload(
     payment_invoice_allowlist_enabled: form.payment_invoice_allowlist_enabled,
     payment_invoice_allowed_user_ids: form.payment_invoice_allowed_user_ids,
 
-    payment_base_currency: baseCurrency,
-
-    payment_exchange_rates: exchangeRates,
+    ...(includeRates
+      ? {
+          payment_base_currency: baseCurrency,
+          payment_exchange_rates: exchangeRates,
+          payment_exchange_rate_auto_currencies: [...form.payment_exchange_rate_auto_currencies],
+          payment_subscription_usd_to_cny_rate: syncedLegacyUsdToCnyRate,
+        }
+      : {}),
 
     payment_min_amount: Number(form.payment_min_amount) || 0,
 
@@ -175,8 +190,6 @@ export function buildPaymentSettingsPayload(
     payment_recharge_bonus_mode: form.payment_recharge_bonus_mode,
     payment_recharge_bonus_notice: form.payment_recharge_bonus_notice,
     payment_recharge_bonus_ends_at: form.payment_recharge_bonus_ends_at,
-
-    payment_subscription_usd_to_cny_rate: syncedLegacyUsdToCnyRate,
 
     payment_recharge_fee_rate: Number(form.payment_recharge_fee_rate) || 0,
 

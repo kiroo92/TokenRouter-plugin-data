@@ -2,8 +2,6 @@ import { apiClient } from './client'
 import type {
   PaymentConfig,
   SubscriptionDiscountQuote,
-  SubscriptionPlan,
-  MethodLimitsResponse,
   CheckoutInfoResponse,
   CreateOrderRequest,
   CreateOrderResult,
@@ -55,25 +53,20 @@ export const paymentAPI = {
   },
 
   /**
-   * getPlans retrieves available subscription plans and returns the server
-   * result.
+   * getLimits fetches the eligible methods for a quoted invoice service fee.
+   * The invoice form checks CNY settlement and per-order limits against the
+   * server total without requesting subscription plans or a recharge quote.
    */
-  getPlans() {
-    return apiClient.get<SubscriptionPlan[]>('/payment/plans')
+  getLimits() {
+    return apiClient.get<Pick<CheckoutInfoResponse, 'methods' | 'global_min' | 'global_max'>>(
+      '/payment/limits',
+    )
   },
-
   /**
    * getCheckoutInfo retrieves all checkout page data in a single call.
    */
   getCheckoutInfo() {
     return apiClient.get<CheckoutInfoResponse>('/payment/checkout-info')
-  },
-
-  /**
-   * getLimits retrieves payment method limits and fee rates.
-   */
-  getLimits() {
-    return apiClient.get<MethodLimitsResponse>('/payment/limits')
   },
 
   /**
@@ -108,8 +101,7 @@ export const paymentAPI = {
   },
 
   /**
-   * getOrderInvoice retrieves an order's Stripe invoice or historical receipt
-   * link.
+   * getOrderInvoice retrieves an order's Stripe invoice or receipt link.
    */
   getOrderInvoice(id: number) {
     return apiClient.get<PaymentDocument>(`/payment/orders/${id}/invoice`)

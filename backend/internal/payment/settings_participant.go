@@ -48,6 +48,7 @@ var paymentCompositeFields = []struct {
 	{"payment_recharge_bonus_ends_at", "recharge_bonus_ends_at"},
 	{"payment_base_currency", "base_currency"},
 	{"payment_exchange_rates", "exchange_rates"},
+	{"payment_exchange_rate_auto_currencies", "exchange_rate_auto_currencies"},
 	{"payment_subscription_usd_to_cny_rate", "subscription_usd_to_cny_rate"},
 	{"payment_recharge_fee_rate", "recharge_fee_rate"},
 	{"payment_method_fees", "method_fees"},
@@ -82,7 +83,7 @@ func SettingsParticipant(refresh func(context.Context) error) settings.Participa
 		fields[i] = field.input
 	}
 	return settings.Participant{Module: "payment", Fields: fields, Keys: []string{
-		SettingPaymentEnabled,
+		settings.SettingKeyPaymentEnabled,
 		SettingInvoiceEnabled,
 		SettingInvoiceAllowlistEnabled,
 		SettingInvoiceAllowedUserIDs,
@@ -100,6 +101,8 @@ func SettingsParticipant(refresh func(context.Context) error) settings.Participa
 		SettingRechargeBonusEndsAt,
 		SettingPaymentBaseCurrency,
 		SettingPaymentExchangeRates,
+		SettingExchangeRateAutoCurrencies,
+		SettingExchangeRateSyncState,
 		SettingSubscriptionUSDToCNYRate,
 		SettingRechargeFeeRate,
 		SettingPaymentMethodFees,

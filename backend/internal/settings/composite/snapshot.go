@@ -8,9 +8,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/settings"
-	"github.com/TokenFlux/TokenRouter/internal/site"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 )
 
 // snapshot.go defines the combined settings value used for administrator reads
@@ -65,7 +65,7 @@ type Snapshot struct {
 	// LoginAgreementDocuments can retain nested Localization pointers during
 	// value conversion and unchanged site preparation. Callers keep those editor
 	// objects stable while the update or response mapper reads them.
-	LoginAgreementDocuments []site.LoginAgreementDocument // editable login agreement document records
+	LoginAgreementDocuments []content.LoginAgreementDocument // editable login agreement document records
 
 	SMTPHost     string // outgoing mail server hostname
 	SMTPPort     int    // SMTP connection port number
@@ -185,8 +185,8 @@ type Snapshot struct {
 	GoogleOAuthRedirectURL            string // Google registered backend callback URL
 	GoogleOAuthFrontendRedirectURL    string // Google frontend authorization completion destination
 
-	LocalizedSettings           settings.LocalizedTexts         `json:"localized_settings"` // localized operational text editor updates
-	SiteTexts                   site.LocalizedTexts             `json:"site_texts"`         // localized site text editor updates
+	LocalizedSettings           locale.TextUpdates              `json:"localized_settings"` // localized operational text editor updates
+	SiteTexts                   locale.TextUpdates              `json:"site_texts"`         // localized site text editor updates
 	DefaultLocale               string                          `json:"default_locale"`     // default user-facing language code
 	SiteName                    string                          // source site display name
 	SiteLogo                    string                          // site logo reference text
@@ -245,12 +245,8 @@ type Snapshot struct {
 	USDExchangeRate                      float64                              // RMB amount per USD conversion
 	MarketplaceAvailabilityWindowDays    float64                              // fractional days
 	MarketplaceAvailabilityBucketMinutes int                                  // minutes
-
-	EnableModelFallback      bool   `json:"enable_model_fallback"`      // global fallback model selection switch
-	FallbackModelAnthropic   string `json:"fallback_model_anthropic"`   // Anthropic fallback model identifier
-	FallbackModelOpenAI      string `json:"fallback_model_openai"`      // OpenAI fallback model identifier
-	FallbackModelGemini      string `json:"fallback_model_gemini"`      // Gemini fallback model identifier
-	FallbackModelAntigravity string `json:"fallback_model_antigravity"` // Antigravity fallback model identifier
+	MarketplaceMetricsMinSamples         int                                  // minimum eligible samples
+	MarketplaceMetricsMinInputTokens     int                                  // minimum cache denominator
 
 	EnableIdentityPatch bool   `json:"enable_identity_patch"` // Claude-to-Gemini identity patch switch
 	IdentityPatchPrompt string `json:"identity_patch_prompt"` // configured identity replacement prompt
@@ -357,13 +353,13 @@ type Snapshot struct {
 
 	SubscriptionExpiryNotifyEnabled bool // subscription expiry mail notification switch
 
-	// ChatCostGuardEnabled, ChatCostGuardMaxRequestCost,
-	// ChatCostGuardOverdraftTolerance, and ChatCostGuardEstimateMultiplier configure
+	// APICostGuardEnabled, APICostGuardMaxRequestCost,
+	// APICostGuardOverdraftTolerance, and APICostGuardEstimateMultiplier configure
 	// global chat request cost estimation and concurrent in-flight holds.
-	ChatCostGuardEnabled            bool    // enables chat cost precheck and holds
-	ChatCostGuardMaxRequestCost     float64 // global single-request cap, 0 disables
-	ChatCostGuardOverdraftTolerance float64 // allowed overdraft buffer for positive accounts
-	ChatCostGuardEstimateMultiplier float64 // safety multiplier applied to base estimate
+	APICostGuardEnabled            bool    // enables API cost precheck and holds
+	APICostGuardMaxRequestCost     float64 // global single-request cap, 0 disables
+	APICostGuardOverdraftTolerance float64 // allowed overdraft buffer for positive accounts
+	APICostGuardEstimateMultiplier float64 // safety multiplier applied to base estimate
 
 	ProviderQuotaNotifyEnabled bool            // provider quota mail notification switch
 	ProviderQuotaNotifyEmails  []contact.Entry // provider quota mail recipient records

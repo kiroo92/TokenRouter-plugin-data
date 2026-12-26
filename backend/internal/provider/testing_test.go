@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -92,20 +93,20 @@ func TestNormalizeProviderTestMode(t *testing.T) {
 // protocols include SystemOne receive their family, kind and original payload,
 // while OpenAI rejects the request before execution.
 func TestDecisionTestingRequiresSystemOne(t *testing.T) {
-	for _, platform := range []string{PlatformJev, PlatformOpenCode, PlatformOpenAI} {
+	for _, platform := range []string{capability.PlatformJev, capability.PlatformOpenCode, capability.PlatformOpenAI} {
 		t.Run(platform, func(t *testing.T) {
 			called := false
 			kind := ProviderTestTypeDecision
-			request := TestRequest{Type: &kind, SystemOne: []byte(`{"state":["ready"],"questions":{"x":{"type":"noul","instructions":"Ready?"}}}`)}
-			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: platform, Type: ProviderTypeAPIKey}}, run: func(_ context.Context, got PreparedTestRequest, _ TestEventSink) error {
+			request := TestRequest{Model: "decision-model", Type: &kind, SystemOne: []byte(`{"state":["ready"],"questions":{"x":{"type":"noul","instructions":"Ready?"}}}`)}
+			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: platform, Type: capability.ProviderTypeAPIKey}}, run: func(ctx context.Context, got PreparedTestRequest, sink TestEventSink) error {
 				called = true
 				require.Equal(t, TestRouteDefault, got.Route)
 				require.Equal(t, kind, got.TestType)
 				require.Equal(t, request.SystemOne, got.SystemOne)
-				return nil
+				return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
 			}}}
 			err := NewTestService(loader, TestOptions{}).Test(context.Background(), request, &testSinkStub{})
-			if platform != PlatformOpenAI {
+			if platform != capability.PlatformOpenAI {
 				require.NoError(t, err)
 				require.True(t, called)
 			} else {
@@ -203,7 +204,10 @@ func TestTestingValidatesBeforeLoadAndPreservesMissingProvider(t *testing.T) {
 // default prepared mode, and the explicit-kind flag.
 func TestTestingDispatchesExplicitImageWithoutDuplicateLoad(t *testing.T) {
 	var got PreparedTestRequest
-	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: PlatformGemini, Type: ProviderTypeAPIKey}}, run: func(_ context.Context, req PreparedTestRequest, _ TestEventSink) error { got = req; return nil }}}
+	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}, run: func(ctx context.Context, req PreparedTestRequest, sink TestEventSink) error {
+		got = req
+		return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
+	}}}
 	svc := NewTestService(loader, TestOptions{})
 	kind := ProviderTestTypeImage
 	require.NoError(t, svc.Test(context.Background(), TestRequest{ProviderID: 9, Model: "explicit", Mode: ProviderTestModeCompact, Type: &kind}, &testSinkStub{}))
@@ -228,13 +232,13 @@ func TestTestingCancelsExecutionOnFirstWriteFailure(t *testing.T) {
 		// surface the guard error even when execution omits it.
 		return nil
 	}}}
-	require.ErrorIs(t, NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{}, sink), failed)
+	require.ErrorIs(t, NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{Model: "chosen"}, sink), failed)
 	require.Len(t, sink.emitted, 1)
 }
 
 // TestTestingBackgroundPreservesWireTextAndClock emits invalid UTF-8,
 // unencodable content data, an image, and an error followed by empty error text.
-// It verifies normalized retained text, successful final status, half-second
+// It verifies normalized retained text, retained failure, half-second
 // latency, and automatic/user-agent forwarding.
 func TestTestingBackgroundPreservesWireTextAndClock(t *testing.T) {
 	start := time.Date(2026, 9, 13, 0, 0, 0, 0, time.UTC)
@@ -263,9 +267,9 @@ func TestTestingBackgroundPreservesWireTextAndClock(t *testing.T) {
 	}})
 	result, err := svc.RunTestBackgroundRequest(context.Background(), TestRequest{ProviderID: 1, GroupID: 59, Model: "model", Prompt: "prompt", UserAgent: "probe/1.0"})
 	require.NoError(t, err)
-	require.Equal(t, "success", result.Status)
+	require.Equal(t, "failed", result.Status)
 	require.Equal(t, "a\ufffd", result.ResponseText)
-	require.Empty(t, result.ErrorMessage)
+	require.Equal(t, "earlier", result.ErrorMessage)
 	require.Equal(t, int64(500), result.LatencyMs)
 	require.Equal(t, start, result.StartedAt)
 	require.True(t, loader.request.Automatic)
@@ -284,27 +288,78 @@ func TestTestingRejectsProtocolOutsideProviderCapability(t *testing.T) {
 		protocol string           // requested administrator protocol spelling
 		allowed  bool             // expected request execution admission
 	}{
-		{"OpenAI API Key 可选 Chat", ProviderSnapshot{Platform: PlatformOpenAI, Type: ProviderTypeAPIKey}, APIProtocolChatCompletions, true},
-		{"OpenAI API Key 不支持 Messages", ProviderSnapshot{Platform: PlatformOpenAI, Type: ProviderTypeAPIKey}, APIProtocolAnthropic, false},
-		{"OpenAI OAuth 只有 Responses", ProviderSnapshot{Platform: PlatformOpenAI, Type: ProviderTypeOAuth}, APIProtocolChatCompletions, false},
-		{"国产平台已启用 Messages", ProviderSnapshot{Platform: PlatformZhipu, Type: ProviderTypeAPIKey, EnabledProtocols: []capability.ProtocolID{capability.ProtocolAnthropicMessages}}, APIProtocolAnthropic, true},
-		{"国产平台未启用 Responses", ProviderSnapshot{Platform: PlatformKimi, Type: ProviderTypeAPIKey, EnabledProtocols: []capability.ProtocolID{capability.ProtocolAnthropicMessages}}, APIProtocolResponses, false},
-		{"其他平台不接受显式协议", ProviderSnapshot{Platform: PlatformAnthropic, Type: ProviderTypeAPIKey}, APIProtocolAnthropic, false},
+		{"OpenAI API Key 可选 Chat", ProviderSnapshot{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}, APIProtocolChatCompletions, true},
+		{"OpenAI API Key 不支持 Messages", ProviderSnapshot{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}, APIProtocolAnthropic, false},
+		{"OpenAI OAuth 只有 Responses", ProviderSnapshot{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}, APIProtocolChatCompletions, false},
+		{"国产平台已启用 Messages", ProviderSnapshot{Platform: capability.PlatformZhipu, Type: capability.ProviderTypeAPIKey, EnabledProtocols: []protocolcore.ProtocolID{protocolcore.ProtocolAnthropicMessages}}, APIProtocolAnthropic, true},
+		{"国产平台未启用 Responses", ProviderSnapshot{Platform: capability.PlatformKimi, Type: capability.ProviderTypeAPIKey, EnabledProtocols: []protocolcore.ProtocolID{protocolcore.ProtocolAnthropicMessages}}, APIProtocolResponses, false},
+		{"其他平台不接受显式协议", ProviderSnapshot{Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}, APIProtocolAnthropic, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			executed := false
-			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: tc.snapshot}, run: func(context.Context, PreparedTestRequest, TestEventSink) error {
+			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: tc.snapshot}, run: func(ctx context.Context, _ PreparedTestRequest, sink TestEventSink) error {
 				executed = true
-				return nil
+				return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
 			}}}
-			err := NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Protocol: tc.protocol}, &testSinkStub{})
+			err := NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Model: "chosen", Protocol: tc.protocol}, &testSinkStub{})
 			require.Equal(t, tc.allowed, err == nil)
 			require.Equal(t, tc.allowed, executed)
 		})
 	}
 
 	kind := ProviderTestTypeImage
-	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: PlatformGemini, Type: ProviderTypeAPIKey}}, run: func(context.Context, PreparedTestRequest, TestEventSink) error { return nil }}}
-	require.NoError(t, NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Type: &kind, Protocol: APIProtocolResponses}, &testSinkStub{}))
+	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey}}, run: func(ctx context.Context, _ PreparedTestRequest, sink TestEventSink) error {
+		return sink.Emit(ctx, TestEvent{Type: "test_complete", Success: true})
+	}}}
+	require.NoError(t, NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Model: "chosen", Type: &kind, Protocol: APIProtocolResponses}, &testSinkStub{}))
+}
+
+// TestScheduledPlanModelRequired guards both management write paths before persistence.
+func TestScheduledPlanModelRequired(t *testing.T) {
+	svc := NewScheduledTestService(nil, nil, ScheduledTestOptions{})
+	for _, write := range []func(context.Context, *ScheduledTestPlan) (*ScheduledTestPlan, error){svc.CreatePlan, svc.UpdatePlan} {
+		_, err := write(t.Context(), &ScheduledTestPlan{ModelID: "  ", Enabled: true})
+		require.ErrorContains(t, err, "model_id")
+	}
+}
+
+// TestProbeCompletionRequired exercises the shared manual and background
+// success gate. Content is retained even when no completion can be proven.
+func TestProbeCompletionRequired(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		events  []TestEvent
+		success bool
+	}{
+		{"missing", nil, false},
+		{"unsuccessful", []TestEvent{{Type: "test_complete"}}, false},
+		{"failed before completion", []TestEvent{{Type: "error", Error: "denied"}, {Type: "test_complete", Success: true}}, false},
+		{"complete", []TestEvent{{Type: "test_complete", Success: true}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loader := &testLoaderStub{target: testTargetStub{run: func(ctx context.Context, _ PreparedTestRequest, sink TestEventSink) error {
+				if err := sink.Emit(ctx, TestEvent{Type: "content", Text: "preview"}); err != nil {
+					return err
+				}
+				for _, event := range tc.events {
+					if err := sink.Emit(ctx, event); err != nil {
+						return err
+					}
+				}
+				return nil
+			}}}
+			svc := NewTestService(loader, TestOptions{Now: time.Now})
+			sink := &testSinkStub{}
+			err := svc.Test(t.Context(), TestRequest{ProviderID: 1, Model: "chosen"}, sink)
+			require.Equal(t, tc.success, err == nil)
+			require.Len(t, sink.emitted, 2)
+			require.Equal(t, tc.success, sink.emitted[1].Success)
+			result, err := svc.RunTestBackgroundRequest(t.Context(), TestRequest{ProviderID: 1, Model: "chosen", RequestSource: "group_probe"})
+			require.NoError(t, err)
+			require.Equal(t, "preview", result.ResponseText)
+			require.Equal(t, tc.success, result.Status == "success")
+			require.Equal(t, tc.success, result.ErrorMessage == "")
+		})
+	}
 }

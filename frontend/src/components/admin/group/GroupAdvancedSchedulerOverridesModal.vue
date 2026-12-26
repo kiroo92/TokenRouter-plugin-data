@@ -30,7 +30,7 @@
             :class="[
               'flex flex-col justify-between rounded-control border p-3.5 text-left transition-colors',
               draft.preset === card.key
-                ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                ? 'choice-card-selected bg-surface text-ink dark:bg-surface-subtle'
                 : 'control-surface text-gray-700 dark:text-dark-300',
             ]"
             @click="applyPreset(card.key)"
@@ -98,7 +98,7 @@
         class="rounded-control border border-gray-200 p-4 dark:border-dark-600"
         data-test="advanced-scheduler-live-preview"
       >
-        <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center justify-between gap-3">
           <div>
             <h4 class="text-sm font-semibold text-gray-900 dark:text-white">
               {{ t('admin.groups.advancedSchedulerOverrides.previewTitle') }}

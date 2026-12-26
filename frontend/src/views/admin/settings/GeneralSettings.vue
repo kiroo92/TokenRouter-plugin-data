@@ -207,6 +207,51 @@
     </SettingsSection>
   </SettingsCard>
 
+  <!-- Site-wide thresholds apply to all enabled marketplace metrics. -->
+  <SettingsCard
+    :title="t('admin.settings.marketplaceMetrics.title')"
+    :description="t('admin.settings.marketplaceMetrics.description')"
+  >
+    <SettingsSection>
+      <SettingRow
+        id="marketplace-metrics-min-samples"
+        field
+        label-for="marketplace-metrics-min-samples"
+        :label="t('admin.settings.marketplaceMetrics.minSamples')"
+        :hint="t('admin.settings.marketplaceMetrics.minSamplesHint')"
+      >
+        <input
+          id="marketplace-metrics-min-samples"
+          v-model.number="form.marketplace_metrics_min_samples"
+          type="number"
+          min="0"
+          :max="Number.MAX_SAFE_INTEGER"
+          step="1"
+          required
+          class="input"
+        />
+      </SettingRow>
+      <SettingRow
+        id="marketplace-metrics-min-input-tokens"
+        field
+        label-for="marketplace-metrics-min-input-tokens"
+        :label="t('admin.settings.marketplaceMetrics.minInputTokens')"
+        :hint="t('admin.settings.marketplaceMetrics.minInputTokensHint')"
+      >
+        <input
+          id="marketplace-metrics-min-input-tokens"
+          v-model.number="form.marketplace_metrics_min_input_tokens"
+          type="number"
+          min="0"
+          :max="Number.MAX_SAFE_INTEGER"
+          step="1"
+          required
+          class="input"
+        />
+      </SettingRow>
+    </SettingsSection>
+  </SettingsCard>
+
   <!-- Marketplace availability windows. -->
   <SettingsCard
     :title="t('admin.settings.marketplaceAvailability.title')"
@@ -316,6 +361,20 @@
           :hint="t('admin.settings.site.logoHint')"
           :max-size="300 * 1024"
         />
+        <button
+          v-if="canGenerate"
+          type="button"
+          class="btn btn-secondary btn-sm mt-2"
+          :disabled="imagesDisabled || rendering"
+          data-testid="generate-favicon"
+          @click="generate"
+        >
+          {{ t('admin.settings.site.generateFavicon') }}
+        </button>
+        <div v-else-if="draft" class="mt-2 flex items-center gap-2" role="status">
+          <img :src="draft" alt="" class="h-6 w-6 object-contain" />
+          <span class="input-hint">{{ t('admin.settings.site.faviconPending') }}</span>
+        </div>
       </div>
     </SettingsSection>
 
@@ -804,7 +863,8 @@ import SettingsSubpanel from '@/components/common/settings/SettingsSubpanel.vue'
 import LocalizedFieldsEditor from '@/components/common/LocalizedFieldsEditor.vue'
 import LocalizedEditor from '@/components/common/LocalizedEditor.vue'
 import { originalContent } from '@/i18n/content'
-import { availableLocales, getLocale } from '@/i18n'
+import { availableLocales } from '@/i18n/catalog'
+import { getLocale } from '@/i18n'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
 import RuleListEditor from '@/components/common/RuleListEditor.vue'
@@ -865,6 +925,8 @@ const {
 // The draft alias keeps nested v-model writes on the parent-owned reactive
 // object; the parent maintains its identity throughout this page lifetime.
 const { form } = props
+// A generated preview belongs to this settings draft until the next successful save.
+const { canGenerate, rendering, generate, draft } = props.controller.favicon
 
 // marketplaceWindowMinutes exposes whole minutes while the settings API stores
 // fractional days. Both directions keep the existing draft field available to

@@ -261,9 +261,7 @@
       </section>
     </div>
 
-    <footer
-      class="flex shrink-0 items-center justify-end gap-3 rounded-b-surface border-t border-gray-200 bg-surface-subtle px-4 py-3 dark:border-dark-600 sm:rounded-b-dialog sm:px-6"
-    >
+    <footer class="flex shrink-0 items-center justify-end gap-3 px-4 py-3 sm:px-6">
       <button type="button" class="btn btn-secondary" @click="handleClose">
         {{ t('common.close') }}
       </button>
@@ -339,7 +337,8 @@ import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Select from '@/components/common/Select.vue'
 import TextArea from '@/components/common/TextArea.vue'
 import SettingsSegmented from '@/components/common/settings/SettingsSegmented.vue'
-import { Icon } from '@/components/icons'
+import Icon from '@/components/icons/Icon.vue'
+import { isCnProviderPlatform } from '@/components/provider/form/providerEndpoints'
 import { adminAPI } from '@/api/admin'
 import { platformIconClass } from '@/utils/platformColors'
 import { resolveProviderBrand } from '@/utils/providerBrand'
@@ -507,9 +506,7 @@ function updateDecisionForm(payload: SystemOneTestPayload | null, preview: Syste
  * saved provider credential configuration.
  */
 const isOpenAIProvider = computed(() => props.provider?.platform === 'openai')
-const isCNProvider = computed(() =>
-  ['kimi', 'zhipu', 'deepseek', 'minimax'].includes(props.provider?.platform ?? ''),
-)
+const isCNProvider = computed(() => isCnProviderPlatform(props.provider?.platform))
 
 /**
  * UploadedToolFile retains an optional administrator file decoded as base64 for standalone
@@ -836,7 +833,7 @@ const canTestSingle = computed(
   () =>
     !busy.value &&
     !readingToolFile.value &&
-    (!requiresModelSelection.value || !!selectedModelId.value) &&
+    (!requiresModelSelection.value || !!selectedModelId.value.trim()) &&
     !toolUploadError.value &&
     (!isDecisionProvider.value || !!decisionPayload.value),
 )
@@ -929,16 +926,13 @@ watch(testType, (nextType) => {
 
 /**
  * loadAvailableModels fetches the current provider catalog and resets batch selection after
- * settlement. Failure clears the catalog; Jev keeps its manual default model, and other
- * platforms require an administrator selection.
+ * settlement. All inference tests start with an empty manual selection.
  */
 const loadAvailableModels = async () => {
   if (!props.provider) return
 
   loadingModels.value = true
-  // Jev starts with its manual model identifier; other platforms keep selection empty until the
-  // administrator chooses or enters a model.
-  selectedModelId.value = props.provider.platform === 'jev' ? 'jev-latest' : ''
+  selectedModelId.value = ''
   try {
     const models = await adminAPI.providers.getAvailableModels(props.provider.id)
     availableModels.value = models
@@ -947,7 +941,7 @@ const loadAvailableModels = async () => {
     // Clearing failed catalog results leaves manual model entry available and prevents the
     // batch panel from offering stale catalog models.
     availableModels.value = []
-    selectedModelId.value = props.provider.platform === 'jev' ? 'jev-latest' : ''
+    selectedModelId.value = ''
   } finally {
     loadingModels.value = false
     batch.reset(availableModels.value.map((model) => model.id))

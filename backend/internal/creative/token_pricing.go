@@ -3,6 +3,10 @@ package creative
 import (
 	"math"
 	"strings"
+	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 )
 
 // token_pricing.go defines Creative Studio pricing modes, multimodal token
@@ -21,12 +25,6 @@ import (
 // the difference to be charged as text or thinking tokens.
 
 const (
-	// Creative pricing modes identify the unit used to reserve and settle a run
-	// and match the billing_mode values persisted in usage_logs.
-	CreativePricingModeImage      = "image"       // per-image or per-GIF-frame unit pricing
-	CreativePricingModePerRequest = "per_request" // fixed single-unit charge per completed run
-	CreativePricingModeToken      = "token"       // six-bucket multimodal token usage pricing
-
 	// These labels identify the origin of token counts recorded with a provider outcome.
 	CreativeUsageSourceUpstream  = "upstream"  // provider reported positive counts
 	CreativeUsageSourceEstimated = "estimated" // worker reconstructed missing counts
@@ -38,10 +36,13 @@ const (
 // CreativeModelPricingPublic exposes normalized user-effective pricing metadata
 // for one admitted group/model entry in GET /api/v1/creative/models.
 type CreativeModelPricingPublic struct {
+	ImagePricesByQuality map[string]pricing.MediaPrices `json:"image_prices_by_quality,omitempty"` // Per output image.
+	InputPricePerImage   *float64                       `json:"input_price_per_image,omitempty"`   // Per submitted source.
+
 	// TokenEstimation accompanies token prices so clients can quote aliases without
 	// knowing the private provider mapping or inferring a family from display names.
-	TokenEstimation *CreativeTokenEstimation `json:"token_estimation,omitempty"`
-	PricingMode     string                   `json:"pricing_mode"` // image, per_request, or token
+	TokenEstimation *pricing.ImageTokenEstimation `json:"token_estimation,omitempty"`
+	PricingMode     string                        `json:"pricing_mode"` // image, per_request, or token
 	// UnitPrice carries the default user-effective USD price per image or per
 	// request when PricingMode is image or per_request.
 	UnitPrice *float64 `json:"unit_price,omitempty"` // USD per unit
@@ -78,6 +79,9 @@ type CreativeTokenPricingRates struct {
 // CreativeModelPricingQuote carries the resolved unmultiplied pricing mode and
 // base rates for one group and billing model identity.
 type CreativeModelPricingQuote struct {
+	ImagePricesByQuality map[string]pricing.MediaPrices // Output amount by selected quality and resolution.
+	InputPricePerImage   *float64                       // Per submitted source.
+
 	Mode         string                     // image, per_request, or token
 	BillingModel string                     // resolved billing model identity
 	UnitPrice    float64                    // base USD unit price for image or per_request
@@ -101,24 +105,13 @@ type CreativeRunTokenUsagePublic struct {
 // image so historical rows constructed before token billing remain valid.
 func NormalizeCreativePricingMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case CreativePricingModeToken:
-		return CreativePricingModeToken
-	case CreativePricingModePerRequest:
-		return CreativePricingModePerRequest
+	case string(pricing.BillingModeToken):
+		return string(pricing.BillingModeToken)
+	case string(pricing.BillingModePerRequest):
+		return string(pricing.BillingModePerRequest)
 	default:
-		return CreativePricingModeImage
+		return string(pricing.BillingModeImage)
 	}
-}
-
-// HasPositiveTokens reports whether any of the six multimodal token buckets
-// carries a positive token count.
-func (u CreativeTokenUsage) HasPositiveTokens() bool {
-	return u.InputTokens > 0 ||
-		u.OutputTokens > 0 ||
-		u.CacheReadTokens > 0 ||
-		u.ImageInputTokens > 0 ||
-		u.ImageOutputTokens > 0 ||
-		u.ImageCacheReadTokens > 0
 }
 
 // ToPublic scales unmultiplied base rates by groupRateMultiplier (and token
@@ -132,7 +125,7 @@ func (q CreativeModelPricingQuote) ToPublic(groupRateMultiplier float64) *Creati
 	mode := NormalizeCreativePricingMode(q.Mode)
 	out := &CreativeModelPricingPublic{PricingMode: mode}
 	switch mode {
-	case CreativePricingModeToken:
+	case string(pricing.BillingModeToken):
 		if q.TokenRates == nil {
 			return out
 		}
@@ -155,12 +148,16 @@ func (q CreativeModelPricingQuote) ToPublic(groupRateMultiplier float64) *Creati
 		out.OutputPricePer1M = &outPer1M
 		out.ImageInputPricePer1M = &imgInPer1M
 		out.ImageOutputPricePer1M = &imgOutPer1M
-	case CreativePricingModePerRequest:
+	case string(pricing.BillingModePerRequest):
 		unit := q.UnitPrice * rate
 		out.UnitPrice = &unit
 	default:
 		unit := q.UnitPrice * rate
 		out.UnitPrice = &unit
+		if len(q.ImagePricesByQuality) > 0 || q.InputPricePerImage != nil {
+			prices := &pricing.CatalogModelPricing{CatalogRules: pricing.CatalogRules{ImagePricesByQuality: q.ImagePricesByQuality, InputPricePerImage: q.InputPricePerImage}}
+			out.ImagePricesByQuality, out.InputPricePerImage = pricing.ImageRateTable(prices, rate)
+		}
 		if len(q.ImagePrices) > 0 {
 			out.ImagePrices = make(map[string]float64, len(q.ImagePrices))
 			for label, base := range q.ImagePrices {
@@ -189,40 +186,40 @@ func (rates *CreativeTokenPricingRates) imageInputRate() float64 {
 // Subtract cached images before splitting ordinary input so a cache hit
 // cannot also consume a paid text or image token. The image rate applies
 // only to the remaining uncached subset, even when that rate is zero.
-func EstimateCreativeTokenBaseCostUSD(rates *CreativeTokenPricingRates, usage CreativeTokenUsage) float64 {
+func EstimateCreativeTokenBaseCostUSD(rates *CreativeTokenPricingRates, usage image.TokenUsage) float64 {
 	if rates == nil {
 		return 0
 	}
-	cachedTotal := max(0, usage.CacheReadTokens)
-	cachedImage := min(max(0, usage.ImageCacheReadTokens), cachedTotal)
-	cachedText := max(0, cachedTotal-cachedImage)
-
-	uncachedTotal := max(0, usage.InputTokens)
-	uncachedImageRaw := max(0, usage.ImageInputTokens-cachedImage)
-	uncachedImage := min(uncachedImageRaw, uncachedTotal)
-	uncachedText := max(0, uncachedTotal-uncachedImage)
-
-	imageOut := max(0, usage.ImageOutputTokens)
-	textOut := max(0, usage.OutputTokens-imageOut)
-
-	imageInRate := rates.imageInputRate()
-	imageOutRate := rates.ImageOutputPerToken
-	if imageOutRate <= 0 && !rates.ImageOutputExplicit {
-		imageOutRate = rates.OutputPerToken
+	modelPricing := &pricing.ModelPricing{
+		InputPricePerToken:          math.Max(rates.InputPerToken, 0),
+		OutputPricePerToken:         math.Max(rates.OutputPerToken, 0),
+		CacheReadPricePerToken:      math.Max(rates.CacheReadPerToken, 0),
+		ImageInputPricePerToken:     math.Max(rates.ImageInputPerToken, 0),
+		ImageInputPriceExplicit:     rates.ImageInputExplicit,
+		ImageOutputPricePerToken:    math.Max(rates.ImageOutputPerToken, 0),
+		ImageOutputPriceExplicit:    rates.ImageOutputExplicit,
+		ImageCacheReadPricePerToken: math.Max(rates.ImageCacheReadPerToken, 0),
+		ImageCacheReadPriceExplicit: rates.ImageCacheReadExplicit,
 	}
-	imageCacheRate := rates.CacheReadPerToken
-	if rates.ImageCacheReadExplicit {
-		imageCacheRate = rates.ImageCacheReadPerToken
+	tokens := pricing.UsageTokens{
+		InputTokens:          max(0, usage.InputTokens),
+		OutputTokens:         max(0, usage.OutputTokens),
+		CacheReadTokens:      max(0, usage.CacheReadTokens),
+		ImageInputTokens:     max(0, usage.ImageInputTokens),
+		ImageOutputTokens:    max(0, usage.ImageOutputTokens),
+		ImageCacheReadTokens: max(0, usage.ImageCacheReadTokens),
 	}
-
-	total := float64(uncachedText)*math.Max(rates.InputPerToken, 0) +
-		float64(uncachedImage)*math.Max(imageInRate, 0) +
-		float64(cachedText)*math.Max(rates.CacheReadPerToken, 0) +
-		float64(cachedImage)*math.Max(imageCacheRate, 0) +
-		float64(textOut)*math.Max(rates.OutputPerToken, 0) +
-		float64(imageOut)*math.Max(imageOutRate, 0)
-	if math.IsNaN(total) || math.IsInf(total, 0) || total < 0 {
+	breakdown := pricing.ComputeTokenBreakdownAtWithFamily(
+		modelPricing,
+		tokens,
+		1,
+		"",
+		false,
+		time.Time{},
+		pricing.CacheWriteFamilyOpenAI,
+	)
+	if breakdown == nil || math.IsNaN(breakdown.TotalCost) || math.IsInf(breakdown.TotalCost, 0) || breakdown.TotalCost < 0 {
 		return 0
 	}
-	return total
+	return breakdown.TotalCost
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
@@ -19,6 +20,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
@@ -139,7 +141,7 @@ type openAISnapshotCacheStub struct {
 // schedulerTestOpenAIProviderRepo supplies compatible fixture records and
 // prepares omitted selection defaults.
 type schedulerTestOpenAIProviderRepo struct {
-	gatewayprovider.ExecutionProviderStore // unused provider operations panic
+	gatewaytestkit.ProviderStore // unused provider operations panic
 
 	// providers holds the mutable compatible candidate slice.
 	providers []gatewayprovider.
@@ -783,8 +785,6 @@ func selectionOptionsForTest(cfg *config.Config) Options {
 	value := cfg.Scheduling
 	options.Scheduling = schedulercore.FlowOptions{LoadBatchEnabled: value.LoadBatch.Enabled, PreferSoonestReset: value.PreferSoonestReset, FallbackMaxWaiting: value.AlternateProviderWait.MaxWaiting, StickySessionMaxWaiting: value.StickyProviderWait.MaxWaiting, FallbackSelectionMode: value.AlternateSelectionMode, FallbackWaitTimeout: time.Duration(value.AlternateProviderWait.TimeoutSeconds) * time.Second, StickySessionWaitTimeout: time.Duration(value.StickyProviderWait.TimeoutSeconds) * time.Second}
 	ws := cfg.Scheduling.SessionAffinity
-	options.ReadLegacySticky = ws.ReadLegacyHash
-	options.WriteLegacySticky = ws.DualWriteLegacyHash
 	if ws.TTLSeconds > 0 {
 		// Startup configuration stores seconds; sticky callers consume a duration.
 		options.StickyTTL = time.Duration(ws.TTLSeconds) * time.Second
@@ -794,20 +794,6 @@ func selectionOptionsForTest(cfg *config.Config) Options {
 		options.ResponseTTL = time.Duration(ws.ResponseIDTTLSeconds) * time.Second
 	}
 	return options
-}
-
-// newGeminiSelectionForTest supplies default fixture groups and parameters when
-// omitted before constructing Gemini. Existing quota, snapshot, feedback, and
-// cache bindings remain supplied by the scenario, with startup options
-// translated from cfg.
-func newGeminiSelectionForTest(deps GeminiDependencies, cfg *config.Config) *Gemini {
-	if deps.Groups == nil {
-		deps.Groups = selectionFixtureGroups{}
-	}
-	if deps.Parameters == nil {
-		deps.Parameters = schedulercore.NewParameters(schedulercore.NewSettingsRuntime(schedulercore.Diagnostics{}), nil, diagnosticParameterDefaults(cfg))
-	}
-	return NewGemini(deps, selectionOptionsForTest(cfg))
 }
 
 // newCompatibleSelectionForTest supplies omitted fixture group, response-state,
@@ -820,7 +806,7 @@ func newCompatibleSelectionForTest(deps CompatibleDependencies, cfg *config.Conf
 	}
 	if deps.Responses == nil {
 		cache, _ := deps.Cache.(session.GatewayCache)
-		deps.Responses = session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
+		deps.Responses = session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 	}
 	if deps.Parameters == nil {
 		deps.Parameters = schedulercore.NewParameters(schedulercore.NewSettingsRuntime(schedulercore.Diagnostics{}), nil, diagnosticParameterDefaults(cfg))
@@ -951,7 +937,7 @@ func withAdvancedSchedulerTestGroup(ctx context.Context, groupID int64) context.
 	return requeststate.WithGroup(ctx, &routing.Group{
 		ID: groupID,
 
-		SchedulerType: routing.GroupSchedulerTypeAdvanced,
+		SchedulerType: accessview.GroupSchedulerTypeAdvanced,
 		Status:        billing.StatusActive,
 		Hydrated:      true,
 	})
@@ -1570,7 +1556,7 @@ func newHydrationSnapshotForTest(cache *snapshotHydrationCache, source Providers
 	if source != nil {
 		read = hydrationProviderSource{source: source}
 	}
-	return schedulercore.NewSnapshotService(cache, nil, read, nil, nil, schedulercore.SnapshotBindings{ProviderNotFound: providercore.ErrProviderNotFound, GroupNotFound: routing.ErrGroupNotFound, Diagnostics: schedulercore.Diagnostics{Logf: logging.LegacyPrintf, Event: logging.Event}})
+	return schedulercore.NewSnapshotService(cache, nil, read, nil, nil, schedulercore.SnapshotBindings{ProviderNotFound: billing.ErrProviderNotFound, GroupNotFound: routing.ErrGroupNotFound, Diagnostics: schedulercore.Diagnostics{Logf: logging.LegacyPrintf, Event: logging.Event}})
 }
 
 // GetSessionProviderID reads a hash binding and returns a cache-miss error when

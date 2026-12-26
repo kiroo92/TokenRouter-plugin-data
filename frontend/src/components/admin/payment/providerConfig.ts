@@ -1,4 +1,5 @@
 import type { LocalizedUpdate } from '@/i18n/content'
+import { PAYMENT_CURRENCY_OPTIONS } from '@/utils/payment/currency'
 
 // providerConfig.ts defines the administrator's provider fields, method choices, callback
 // paths, and EasyPay or Infini configuration conversions. Field metadata tells the dialog
@@ -35,6 +36,15 @@ export interface ConfigFieldDef {
   // options selects a choice control when supplied; its values become the configuration
   // string stored under this field key.
   options?: TypeOption[]
+}
+
+// ConfigToggleDef supplies one provider switch and its value for older configurations.
+interface ConfigToggleDef {
+  key: string /* persisted configuration key */
+  id: string /* input and label association */
+  labelKey: string /* translated label */
+  hintKey: string /* translated explanation */
+  defaultValue: boolean /* value when the saved key is absent or empty */
 }
 
 // TypeOption pairs a select value with its display label and additional option metadata.
@@ -85,21 +95,12 @@ export const PROVIDER_SUPPORTED_TYPES: Record<string, string[]> = {
   infini: ['infini'],
 }
 
-// PAYMENT_CURRENCY_OPTIONS lists the currency codes exposed by provider currency
-// selectors, using each code as its display label.
-export const PAYMENT_CURRENCY_OPTIONS: TypeOption[] = [
-  { value: 'CNY', label: 'CNY' },
-  { value: 'HKD', label: 'HKD' },
-  { value: 'USD', label: 'USD' },
-  { value: 'EUR', label: 'EUR' },
-  { value: 'GBP', label: 'GBP' },
-  { value: 'AUD', label: 'AUD' },
-  { value: 'CAD', label: 'CAD' },
-  { value: 'SGD', label: 'SGD' },
-  { value: 'JPY', label: 'JPY' },
-  { value: 'KRW', label: 'KRW' },
-  { value: 'NZD', label: 'NZD' },
-]
+// PROVIDER_CURRENCY_OPTIONS derives select options from the canonical payment currency
+// list so provider forms and checkout settings share one currency catalog.
+export const PROVIDER_CURRENCY_OPTIONS: TypeOption[] = PAYMENT_CURRENCY_OPTIONS.map((code) => ({
+  value: code,
+  label: code,
+}))
 
 // INFINI_CURRENCY_OPTIONS lists the fiat currency codes supported by Infini Acquiring v2.
 export const INFINI_CURRENCY_OPTIONS: TypeOption[] = [
@@ -156,6 +157,37 @@ export const PROVIDER_CALLBACK_PATHS: Record<string, CallbackPaths> = {
   epusdt: { notifyUrl: WEBHOOK_PATHS.epusdt },
 }
 
+// PROVIDER_CONFIG_TOGGLES defines the switches shown below the provider credentials.
+export const PROVIDER_CONFIG_TOGGLES: Record<string, ConfigToggleDef[]> = {
+  easypay: [
+    {
+      key: 'allowMerchantOrderNoAsTradeNo',
+      id: 'easypay-merchant-order-number',
+      labelKey: 'admin.settings.payment.easypayMerchantOrderNoCompatibility',
+      hintKey: 'admin.settings.payment.easypayMerchantOrderNoCompatibilityHint',
+      defaultValue: false,
+    },
+  ],
+  stripe: [
+    {
+      key: 'autoCreateInvoice',
+      id: 'stripe-auto-create-invoice',
+      labelKey: 'admin.settings.payment.stripeAutoCreateInvoice',
+      hintKey: 'admin.settings.payment.stripeAutoCreateInvoiceHint',
+      defaultValue: true,
+    },
+  ],
+  infini: [
+    {
+      key: 'acceptLatePayment',
+      id: 'infini-accept-late-payment',
+      labelKey: 'admin.settings.payment.infiniAcceptLatePayment',
+      hintKey: 'admin.settings.payment.infiniAcceptLatePaymentHint',
+      defaultValue: true,
+    },
+  ],
+}
+
 // PROVIDER_CONFIG_FIELDS drives credential inputs and validation for each provider;
 // callback URLs and custom EasyPay method rows are handled separately.
 export const PROVIDER_CONFIG_FIELDS: Record<string, ConfigFieldDef[]> = {
@@ -173,7 +205,7 @@ export const PROVIDER_CONFIG_FIELDS: Record<string, ConfigFieldDef[]> = {
       label: '',
       sensitive: false,
       defaultValue: 'CNY',
-      options: PAYMENT_CURRENCY_OPTIONS.filter(
+      options: PROVIDER_CURRENCY_OPTIONS.filter(
         (option) => option.value === 'CNY' || option.value === 'USD',
       ),
     },
@@ -209,7 +241,7 @@ export const PROVIDER_CONFIG_FIELDS: Record<string, ConfigFieldDef[]> = {
       sensitive: false,
       defaultValue: 'CNY',
       hintKey: 'admin.settings.payment.field_paymentCurrencyHint',
-      options: PAYMENT_CURRENCY_OPTIONS,
+      options: PROVIDER_CURRENCY_OPTIONS,
     },
   ],
   airwallex: [
@@ -230,7 +262,7 @@ export const PROVIDER_CONFIG_FIELDS: Record<string, ConfigFieldDef[]> = {
       sensitive: false,
       defaultValue: 'CNY',
       hintKey: 'admin.settings.payment.field_paymentCurrencyHint',
-      options: PAYMENT_CURRENCY_OPTIONS,
+      options: PROVIDER_CURRENCY_OPTIONS,
     },
     {
       key: 'accountId',

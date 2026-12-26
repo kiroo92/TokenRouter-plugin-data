@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // invoices_test.go protects invoice pricing thresholds and the separation between
@@ -33,8 +34,8 @@ type invoiceMailStore struct {
 
 // invoiceSettingsStore supplies persisted flags without exposing unsupported write operations.
 type invoiceSettingsStore struct {
-	ConfigurationSettings                   // Unsupported writes intentionally panic.
-	values                map[string]string // Stored payment availability flags.
+	settings.Repository                   // Unsupported writes intentionally panic.
+	values              map[string]string // Stored payment availability flags.
 }
 
 // GetMultiple copies fixture settings so locale resolution cannot mutate stored values.
@@ -90,7 +91,7 @@ func TestInvoiceServiceOrderRequiresInternalApplication(t *testing.T) {
 // TestInvoiceSwitchRejectsNewRequests checks persisted disablement at quote and checkout entry points.
 // Historical invoice storage is intentionally absent so bypassing either guard would panic before a payment could be created.
 func TestInvoiceSwitchRejectsNewRequests(t *testing.T) {
-	config := NewConfigService(nil, invoiceSettingsStore{values: map[string]string{SettingInvoiceEnabled: "false"}}, nil, nil, ConfigurationRuntime{})
+	config := NewConfigService(nil, settings.New(invoiceSettingsStore{values: map[string]string{SettingInvoiceEnabled: "false"}}), nil, nil, ConfigurationRuntime{})
 	runtime := &Runtime{Checkout: &Checkout{configService: config}, Invoices: NewInvoices(nil, nil)}
 	_, err := runtime.QuoteInvoice(t.Context(), 7, []int64{1})
 	require.Equal(t, "INVOICE_DISABLED", apperror.Reason(err))
@@ -105,13 +106,13 @@ func TestInvoiceSwitchRejectsNewRequests(t *testing.T) {
 // with valid billing details and a service fee that previously qualified.
 func TestInvoiceMembershipAdmission(t *testing.T) {
 	enabled := true
-	values, err := PreparePaymentConfig(UpdatePaymentConfigRequest{
+	values, err := PreparePaymentConfigWithCurrent(UpdatePaymentConfigRequest{
 		InvoiceAllowlistEnabled: &enabled,
 		InvoiceAllowedUserIDs:   []int64{7, 9, 7},
-	})
+	}, nil)
 	require.NoError(t, err)
 	require.Equal(t, "[7,9]", values[SettingInvoiceAllowedUserIDs])
-	config := NewConfigService(nil, invoiceSettingsStore{values: values}, nil, nil, ConfigurationRuntime{})
+	config := NewConfigService(nil, settings.New(invoiceSettingsStore{values: values}), nil, nil, ConfigurationRuntime{})
 	cfg, err := config.GetPaymentConfig(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, cfg.CheckInvoiceApplication(7))
@@ -137,7 +138,7 @@ func TestInvoiceMembershipAdmission(t *testing.T) {
 		values[SettingInvoiceAllowedUserIDs] = raw
 		require.Equal(t, "INVOICE_FORBIDDEN", apperror.Reason(config.ConfigParsePaymentConfig(values).InvoiceAccess(7)))
 	}
-	_, err = PreparePaymentConfig(UpdatePaymentConfigRequest{InvoiceAllowedUserIDs: []int64{7, -1}})
+	_, err = PreparePaymentConfigWithCurrent(UpdatePaymentConfigRequest{InvoiceAllowedUserIDs: []int64{7, -1}}, nil)
 	require.Equal(t, "INVALID_INVOICE_USER_ID", apperror.Reason(err))
 }
 
@@ -196,11 +197,11 @@ func (s *invoiceFulfillmentStore) Order(context.Context, int64) (*Order, error) 
 	return s.order.Clone(), nil
 }
 
-// ClaimFulfillment records the version returned by the subsequent lease read.
-func (s *invoiceFulfillmentStore) ClaimFulfillment(_ context.Context, _ int64, now, _ time.Time) (int, error) {
+// ClaimFulfillment returns the timestamp written when acquiring the fixture lease.
+func (s *invoiceFulfillmentStore) ClaimFulfillment(_ context.Context, _ int64, now, _ time.Time) (time.Time, bool, error) {
 	s.order.Status = OrderStatusRecharging
 	s.order.UpdatedAt = now
-	return 1, nil
+	return now, true, nil
 }
 
 // TransitionOrder applies the fixture's observed completion or failure lifecycle state.
@@ -210,7 +211,9 @@ func (s *invoiceFulfillmentStore) TransitionOrder(_ context.Context, change Orde
 }
 
 // HasAudit suppresses notification dispatch after the fixture's completed service payment.
-func (s *invoiceFulfillmentStore) HasAudit(context.Context, int64, string) bool { return true }
+func (s *invoiceFulfillmentStore) HasAudit(context.Context, int64, string) (bool, error) {
+	return true, nil
+}
 
 // IssueInvoice publishes the fixture document before exposing any notification claim.
 func (s *invoiceMailStore) IssueInvoice(context.Context, int64, InvoiceFile) (*Invoice, error) {

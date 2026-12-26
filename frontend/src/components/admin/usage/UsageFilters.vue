@@ -219,6 +219,18 @@
             />
           </FilterField>
 
+          <FilterField
+            v-if="mode === 'errors'"
+            :label="t('admin.ops.errorLog.upstreamEventStatus')"
+            :value-text="filters.upstream_event_status_codes"
+            icon="exclamationCircle"
+          >
+            <UpstreamEventStatusFilter
+              :model-value="filters.upstream_event_status_codes"
+              @update:model-value="applyEventCodes"
+            />
+          </FilterField>
+
           <!-- Group filter -->
           <FilterField :label="t('admin.usage.group')" icon="folder">
             <FilterOptions
@@ -290,11 +302,12 @@
 </template>
 
 <script setup lang="ts">
+import UpstreamEventStatusFilter from '@/components/ops/UpstreamEventStatusFilter.vue'
 import RequestIdFilterField from '@/components/common/RequestIdFilterField.vue'
 import { ref, onMounted, onUnmounted, toRef, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
-import type { SelectOption } from '@/components/common/Select.vue'
+import type { SelectOption, UsageExportFilterLabel } from '@/types/ui'
 import FilterDropdown from '@/components/common/FilterDropdown.vue'
 import FilterField from '@/components/common/FilterField.vue'
 import FilterOptions from '@/components/common/FilterOptions.vue'
@@ -312,10 +325,10 @@ import {
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { USAGE_ERROR_CATEGORIES } from '@/api/usage.types'
 import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
 import type { SimpleApiKey, SimpleUser, UsageCleanupFilters } from '@/api/admin/usage'
-import type { UsageExportFilterLabel } from '@/types/ui'
 
 // UsageFilters.vue edits shared administrator usage filters and provides user, API-key, and
 // provider searches. The modelValue object remains parent-owned and is mutated through its
@@ -445,8 +458,13 @@ const activeFilterCount = computed(
           (props.mode === 'errors' || props.mode === 'cleanup')
         ) &&
         !(
-          ['error_phase', 'error_category', 'status_code', 'upstream_status_code'].includes(key) &&
-          props.mode !== 'errors'
+          [
+            'error_phase',
+            'error_category',
+            'status_code',
+            'upstream_status_code',
+            'upstream_event_status_codes',
+          ].includes(key) && props.mode !== 'errors'
         ) &&
         value !== null &&
         value !== undefined &&
@@ -478,7 +496,6 @@ const requestTypeOptions = ref<SelectOption[]>(
     [
       { value: null, label: t('admin.usage.allTypes') },
       { value: 'ws_v2', label: t('usage.ws') },
-      { value: 'live', label: t('usage.live') },
       { value: 'stream', label: t('usage.stream') },
       { value: 'sync', label: t('usage.sync') },
       { value: 'cyber', label: t('usage.cyber') },
@@ -517,26 +534,16 @@ const errorPhaseOptions = computed<SelectOption[]>(() =>
   ),
 )
 
-// errorCategoryCodes lists searchable backend categories; the display-only Other bucket
-// cannot be translated into a query predicate.
-const errorCategoryCodes = [
-  'auth',
-  'rate_limit',
-  'quota',
-  'invalid_request',
-  'service_unavailable',
-  'upstream',
-  'internal',
-  'cyber',
-]
-
 // errorCategoryOptions translates searchable category codes and adds the null choice that
 // clears error category filtering.
 const errorCategoryOptions = computed<SelectOption[]>(() =>
   withOptionIcons(
     [
       { value: null, label: t('usage.errors.allCategories') },
-      ...errorCategoryCodes.map((c) => ({ value: c, label: t('usage.errors.categories.' + c) })),
+      ...USAGE_ERROR_CATEGORIES.map((c) => ({
+        value: c,
+        label: t('usage.errors.categories.' + c),
+      })),
     ],
     ERROR_CATEGORY_ICONS,
   ),
@@ -555,6 +562,7 @@ const statusCodeOptions = computed<SelectOption[]>(() => [
 const upstreamStatusCodeOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('usage.errors.allUpstreamStatuses') },
   { value: 0, label: '0' },
+  { value: 200, label: '200' },
   ...COMMON_ERROR_STATUS_CODES.map((c) => ({ value: c, label: String(c) })),
 ])
 
@@ -588,6 +596,12 @@ const compactionOptions = computed<SelectOption[]>(() =>
 
 // emitChange notifies the parent that shared filter values need reloading.
 const emitChange = () => emit('change')
+
+// Publish only applied codes so partial input never issues a dashboard query.
+function applyEventCodes(codes: string) {
+  filters.value.upstream_event_status_codes = codes || undefined
+  emitChange()
+}
 
 // clearPendingUserSearch cancels the pending user debounce and advances its response
 // revision. Already running requests continue, but their captured revisions become stale

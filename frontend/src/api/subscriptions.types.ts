@@ -7,6 +7,9 @@ import type { SubscriptionPlan } from '@/api/payment.types'
 // identities, while administrative requests grant new subscriptions or change
 // the validity of a selected existing assignment.
 
+// SubscriptionStatus identifies the lifecycle state of a user subscription assignment.
+export type SubscriptionStatus = 'active' | 'pending' | 'expired' | 'suspended' | 'revoked'
+
 // UserSubscription records an account's purchased plan and its current allowance windows.
 export interface UserSubscription {
   id: number // Record numeric identifier.
@@ -17,7 +20,7 @@ export interface UserSubscription {
   consumption_priority?: number // Stored automatic consumption rank.
   starts_at: string // Activation start timestamp.
   expires_at: string // Record expiration timestamp.
-  status: 'active' | 'pending' | 'expired' | 'suspended' | 'revoked' // Current lifecycle state.
+  status: SubscriptionStatus // Current lifecycle state.
   reset_credit_usd?: number // USD welfare balance expiring at the current week boundary.
   daily_limit_usd: number | null // Daily limit USD.
   weekly_limit_usd: number | null // Weekly limit USD.
@@ -33,6 +36,11 @@ export interface UserSubscription {
   revoked_at?: string | null // Subscription revocation timestamp.
   user?: User // Expanded account details.
   plan?: SubscriptionPlan // Expanded purchased subscription plan.
+}
+
+// SubscriptionListItem includes the owner's current revocation eligibility.
+export interface SubscriptionListItem extends UserSubscription {
+  can_self_revoke: boolean // Rechecked by the server when the owner confirms.
 }
 
 // AssignSubscriptionRequest selects the account and plan for an administrator

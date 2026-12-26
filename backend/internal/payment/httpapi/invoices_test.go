@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // invoices_test.go verifies that private invoice downloads derive account scope
@@ -29,8 +30,8 @@ type invoiceDownloadStore struct {
 
 // invoicePolicySettings supplies a small payment configuration for buyer routes.
 type invoicePolicySettings struct {
-	payment.ConfigurationSettings                   // Unsupported fixture writes.
-	values                        map[string]string // Stored invoice policy values.
+	settings.Repository                   // Unsupported fixture writes.
+	values              map[string]string // Stored invoice policy values.
 }
 
 // GetMultiple returns only requested settings so missing configuration keys
@@ -50,7 +51,7 @@ func (s invoicePolicySettings) GetMultiple(_ context.Context, keys []string) (ma
 // even if the denied buyer already knows a valid document identifier.
 func TestBuyerInvoicePolicy(t *testing.T) {
 	values := map[string]string{payment.SettingInvoiceAllowlistEnabled: "true", payment.SettingInvoiceAllowedUserIDs: "[7,11]"}
-	config := payment.NewConfigService(nil, invoicePolicySettings{values: values}, nil, nil, payment.ConfigurationRuntime{})
+	config := payment.NewConfigService(nil, settings.New(invoicePolicySettings{values: values}), nil, nil, payment.ConfigurationRuntime{})
 	handler := NewPaymentHandler(nil, config, nil)
 	userID := int64(8)
 	router := gin.New()
@@ -95,7 +96,7 @@ func TestBuyerInvoicePolicy(t *testing.T) {
 func TestInvoiceDownloadRequiresAuthenticatedOwner(t *testing.T) {
 	for _, userID := range []int64{0, 7, 8} {
 		store := &invoiceDownloadStore{owner: 7}
-		config := payment.NewConfigService(nil, invoicePolicySettings{values: map[string]string{payment.SettingInvoiceEnabled: "false"}}, nil, nil, payment.ConfigurationRuntime{})
+		config := payment.NewConfigService(nil, settings.New(invoicePolicySettings{values: map[string]string{payment.SettingInvoiceEnabled: "false"}}), nil, nil, payment.ConfigurationRuntime{})
 		handler := NewPaymentHandler(&payment.Runtime{Invoices: payment.NewInvoices(store, nil)}, config, nil)
 		router := gin.New()
 		router.GET("/invoices/:id/file", func(c *gin.Context) {

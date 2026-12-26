@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -42,7 +42,7 @@ func provideUpstreamHealth(runtime *providerHealthRuntime) *provideradapter.Upst
 // window-clear closure is called after recovery has been assigned.
 func provideProviderHealthRuntime(
 	store *providerpostgres.ProviderStore,
-	cache provider.TempUnschedCache,
+	apiKeyHealth provider.OpenAIAPIKeyHealthCache,
 	cfg *config.Config,
 	settings *provider.RuntimeSettings,
 	timeouts provider.TimeoutCounterCache,
@@ -56,10 +56,8 @@ func provideProviderHealthRuntime(
 		UnauthorizedCooldownMinutes: cfg.Provider.Cooldown.OAuth401Minutes,
 		UsageMonitorIntervalMinutes: cfg.Provider.UsageMonitor.IntervalMinutes,
 		OverloadMinutes:             cfg.Provider.Cooldown.OverloadMinutes,
+		APIKeyHealthCounter:         apiKeyHealth,
 		APIKeyHealthWarn:            provideradapter.LogAPIKeyHealthWarning,
-	}
-	if counter, ok := cache.(provider.OpenAIAPIKeyHealthCache); ok {
-		options.APIKeyHealthCounter = counter
 	}
 	if settings != nil {
 		options.APIKeyHealthSettings = settings.GetOpenAIAPIKeyHealthBreakerSettings
@@ -86,15 +84,16 @@ func provideProviderHealthRuntime(
 	options.ClearWindowRateLimit = func(ctx context.Context, id int64) error {
 		return recovery.ClearRateLimit(ctx, id)
 	}
-	health := provider.NewHealthService(store, cache, options)
+	health := provider.NewHealthService(store, options)
 	recoveryOptions := provider.RecoveryOptions{Now: time.Now, Warn: slog.Warn, ResetCounter: health.ResetForbiddenCounter}
 	if state != nil {
 		recoveryOptions.ClearSchedulingBlock = state.ClearProviderSchedulingBlock
+		recoveryOptions.ManagedUnblocker = state
 	}
 	if tokens != nil {
 		recoveryOptions.InvalidateToken = tokens.InvalidateToken
 	}
-	recovery = provider.NewRecoveryService(store, cache, recoveryOptions)
+	recovery = provider.NewRecoveryService(store, recoveryOptions)
 
 	limits := &provideradapter.RateLimitObserver{Health: health, Plans: store, NextGeminiDaily: func() *int64 {
 		// Rate-limit observation expects a Unix-second Gemini quota reset timestamp.
@@ -108,7 +107,7 @@ func provideProviderHealthRuntime(
 	}
 
 	team := provider.NewTeamLinkedHealth(store, provider.TeamLinkedOptions{Now: options.Now, Warn: options.Warn, Block: options.Block})
-	models := &provideradapter.ModelHealth{Health: health, ImageOutput: gatewayprovider.ResolvedImageOutput}
+	models := &provideradapter.ModelHealth{Health: health, ImageOutput: modelinput.ResolvedImageOutput}
 
 	return &providerHealthRuntime{
 		Health: health, Recovery: recovery, Observer: &provideradapter.UpstreamHealth{Core: health, Team: team, Limits: limits, Models: models},

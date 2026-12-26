@@ -95,14 +95,14 @@
       "name": "Images Generations",
       "endpoint": "POST /v1/images/generations",
       "upstream_only": false,
-      "platforms": ["openai", "grok"]
+      "platforms": ["openai", "grok", "gemini"]
     },
     {
       "id": "openai_images_edits",
       "name": "Images Edits",
       "endpoint": "POST /v1/images/edits",
       "upstream_only": false,
-      "platforms": ["openai", "grok"]
+      "platforms": ["openai", "grok", "gemini"]
     },
     {
       "id": "grok_videos_generations",
@@ -159,13 +159,6 @@
       "endpoint": "GET /v1/responses (WebSocket)",
       "upstream_only": false,
       "platforms": ["openai", "grok"]
-    },
-    {
-      "id": "openai_live",
-      "name": "OpenAI Live",
-      "endpoint": "POST /v1/live",
-      "upstream_only": false,
-      "platforms": ["openai"]
     },
     {
       "id": "openai_responses_compact",
@@ -288,7 +281,6 @@
       "protocols": [
         "openai_responses",
         "openai_responses_websocket",
-        "openai_live",
         "openai_responses_compact",
         "openai_alpha_search"
       ]
@@ -782,6 +774,7 @@
   ],
   "groups": [
     {
+      "default_image_model": "gpt-image-2.6-sunburst",
       "probe_protocols": [
         "anthropic_messages",
         "openai_responses",
@@ -807,7 +800,6 @@
         "grok_custom_voices",
         "grok_voice_realtime",
         "openai_responses_websocket",
-        "openai_live",
         "openai_responses_compact",
         "openai_alpha_search",
         "deepseek_search",
@@ -834,6 +826,8 @@
         "gemini_generate_content": [
           "openai_responses",
           "openai_chat_completions",
+          "openai_images_generations",
+          "openai_images_edits",
           "anthropic_messages",
           "qoder_chat"
         ],
@@ -854,9 +848,8 @@
           "qoder_chat"
         ],
         "openai_embeddings": [],
-        "openai_images_edits": ["openai_responses"],
-        "openai_images_generations": ["openai_responses"],
-        "openai_live": [],
+        "openai_images_edits": ["openai_responses", "gemini_generate_content"],
+        "openai_images_generations": ["openai_responses", "gemini_generate_content"],
         "openai_responses": [
           "openai_chat_completions",
           "anthropic_messages",
@@ -909,11 +902,6 @@
       "operation": "video status/content",
       "protocol": "grok_videos_generations",
       "authorization": "resource"
-    },
-    {
-      "operation": "Live sideband",
-      "protocol": "openai_live",
-      "authorization": "session"
     },
     {
       "operation": "custom voice read/update/delete/audio",

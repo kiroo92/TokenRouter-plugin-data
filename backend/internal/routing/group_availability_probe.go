@@ -3,6 +3,8 @@ package routing
 import (
 	"context"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // group_availability_probe.go defines active diagnostic outcomes and public
@@ -21,9 +23,9 @@ const (
 // GroupAvailabilityProbeDueGroup contains the saved configuration claimed for
 // one probe round.
 type GroupAvailabilityProbeDueGroup struct {
-	GroupID int64                        // claimed group row ID
-	Name    string                       // claimed administrative group name
-	Config  GroupAvailabilityProbeConfig // claimed availability probe settings
+	GroupID int64                                   // claimed group row ID
+	Name    string                                  // claimed administrative group name
+	Config  accessview.GroupAvailabilityProbeConfig // claimed availability probe settings
 }
 
 // GroupAvailabilityProbeResult contains one attempt outcome selected for a

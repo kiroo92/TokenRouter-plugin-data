@@ -4,9 +4,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/credentials"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -29,12 +32,12 @@ func provideOpenAIResponseHealth(observer *provideradapter.UpstreamHealth, block
 // health and session services. Nil cfg uses the default read bytes; positive
 // configured bytes replace them. Identity supplies redaction, and choices
 // supplies the response-lineage lifetime callback used during completion.
-func provideOpenAIResponseOutput(cfg *config.Config, health *provideradapter.OpenAIResponseHealth, grok *provideradapter.GrokHealth, observer *provideradapter.UpstreamHealth, headers *egress.CompiledHeaderFilter, turns *gatewayhttp.CodexTurnStateHeaders, circuit *egress.ProxyStreamCircuit, responses *session.OpenAIWSStateStore, choices *selection.Compatible, identity *gatewayadapter.ExecutionAgentIdentity) *gatewayhttp.OpenAIResponseOutput {
-	output := &gatewayhttp.OpenAIResponseOutput{
+func provideOpenAIResponseOutput(cfg *config.Config, health *provideradapter.OpenAIResponseHealth, grok *provideradapter.GrokHealth, observer *provideradapter.UpstreamHealth, headers *egress.CompiledHeaderFilter, turns *gatewayhttp.CodexTurnStateHeaders, circuit *egress.ProxyStreamCircuit, responses *session.OpenAIWSStateStore, choices *selection.Compatible, identity *credentials.ExecutionAgentIdentity) *gatewayexchange.OpenAIResponseOutput {
+	output := &gatewayexchange.OpenAIResponseOutput{
 		Redact: identity.Redact, Health: health, GrokHealth: grok, Observer: observer, Headers: headers, Turns: turns,
 		Corrector: openai.NewCodexToolCorrector(), ProxyCircuit: circuit, Responses: responses,
 		ResponseTTL: choices.OpenAIHTTPResponseStickyTTL,
-		Options:     gatewayhttp.OpenAIResponseOptions{ReadLimit: config.DefaultUpstreamResponseReadMaxBytes},
+		Options:     gatewayexchange.OpenAIResponseOptions{ImageLimits: imageLimits(cfg), ReadLimit: config.DefaultUpstreamResponseReadMaxBytes},
 	}
 	if cfg != nil {
 		v := cfg.Gateway
@@ -55,10 +58,20 @@ func provideOpenAIResponseOutput(cfg *config.Config, health *provideradapter.Ope
 	return output
 }
 
+// imageLimits projects the independent image budgets into both execution paths.
+func imageLimits(cfg *config.Config) protocol.ImageLimits {
+	var limits protocol.ImageLimits
+	if cfg != nil {
+		limits.OutputBytes = cfg.Gateway.Images.MaxOutputBytes
+		limits.ResponseBytes = cfg.Gateway.Images.ResponseMaxBytes
+	}
+	return limits.Resolved()
+}
+
 // provideOpenAIResponseState constructs shared HTTP and WS continuation state
 // from cache.
 func provideOpenAIResponseState(cache session.GatewayCache) *session.OpenAIWSStateStore {
-	return session.NewOpenAIWSStateStore(cache, gatewayadapter.LogOpenAIWSModeInfo)
+	return session.NewOpenAIWSStateStore(cache, transport.LogOpenAIWSModeInfo)
 }
 
 // provideResponseHeaderFilter compiles response-header policy or returns nil

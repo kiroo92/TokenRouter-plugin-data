@@ -478,7 +478,7 @@ func (s *OrderStore) FinishInvoiceEmail(ctx context.Context, id int64, state str
 // cannot both succeed from the same completed observation. SQLite fixtures do not
 // own the migration-managed invoice tables and retain their existing refund behavior.
 func guardInvoiceRefund(ctx context.Context, client *dbent.Client, id int64) error {
-	if PaymentAuditDialect(client) != "postgres" {
+	if client.Driver().Dialect() != "postgres" {
 		return nil
 	}
 	rows, err := client.QueryContext(ctx, "SELECT COUNT(*)"+invoiceClaimTables+"WHERE c.order_id=$1 AND "+invoiceActiveClaim, id)

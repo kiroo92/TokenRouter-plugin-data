@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 )
 
 // TestResolvedOpenAIUpstreamServiceTier combines outbound priority with absent
@@ -59,7 +59,7 @@ func TestResolvedOpenAIUpstreamServiceTier(t *testing.T) {
 	})
 
 	t.Run("local observer stays separate from outbound tier", func(t *testing.T) {
-		observer := &forwardcore.ResponseObserver{}
+		observer := &requeststate.ResponseObserver{}
 		observer.ObserveOpenAI([]byte(`{"type":"response.completed","response":{"model":"gpt-5.5","service_tier":"default"}}`), "response.completed")
 
 		got := ResolvedOpenAIUpstreamServiceTierFromObserver(observer, priority)
@@ -81,7 +81,7 @@ func TestResponseModelRetryClearsPreviousObservation(t *testing.T) {
 	c, _ := gin.CreateTestContext(nil)
 	o := BeginUpstreamResponseModelObservation(c)
 	o.ObserveOpenAI([]byte(`{"response":{"model":"failed-runtime"}}`), "response.failed")
-	resetResponseModel(c)
+	ResetResponseModel(c)
 	require.Empty(t, UpstreamResponseModelObserverFromContext(c).Model())
 	o.ObserveOpenAI([]byte(`{"response":{"model":"final-runtime"}}`), "response.completed")
 	require.Equal(t, "final-runtime", UpstreamResponseModelObserverFromContext(c).Model())

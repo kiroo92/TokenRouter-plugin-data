@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // TestUsageExportCSVWriterUserColumnsAndFormulaNeutralization streams user-scope
@@ -97,9 +98,9 @@ func TestUsageExportCSVWriterUserColumnsAndFormulaNeutralization(t *testing.T) {
 // Hidden and unresolved groups leave a blank rate for users while visible
 // zero rates, charges and administrator rates survive serialization.
 func TestExportRateVisibility(t *testing.T) {
-	hidden := &GroupView{ID: 42}
+	hidden := &accessview.GroupConfig{ID: 42}
 	hidden.RoutingPolicy.FeaturesConfig = map[string]any{"hide_marketplace_rate_multiplier": true}
-	visible := &GroupView{ID: 43}
+	visible := &accessview.GroupConfig{ID: 43}
 	rows := []UsageLog{
 		{GroupID: &visible.ID, Group: visible, RateMultiplier: 1.25},
 		{GroupID: &hidden.ID, Group: hidden, RateMultiplier: 2.5, ActualCost: 5},
@@ -159,11 +160,17 @@ func TestUsageExportCSVWriterAdminColumnsAndDetailedTiming(t *testing.T) {
 		Complete:      true,
 		UsageComplete: true,
 		Values: map[string]int64{
-			"upstream_started_ms":        50,
-			"upstream_first_event_ms":    150,
-			"upstream_last_output_ms":    550,
-			"attempt_number":             1,
-			"upstream_connection_reused": 1,
+			"upstream_started_ms":                 50,
+			"upstream_first_event_ms":             150,
+			"upstream_last_output_ms":             550,
+			"attempt_number":                      1,
+			"upstream_request_original_bytes":     2000,
+			"upstream_request_bytes":              700,
+			"upstream_request_zstd_level":         3,
+			"upstream_request_compression_status": 7,
+			"upstream_request_compressed":         1,
+			"upstream_request_compression_ms":     0,
+			"upstream_connection_reused":          1,
 		},
 	}
 
@@ -173,7 +180,7 @@ func TestUsageExportCSVWriterAdminColumnsAndDetailedTiming(t *testing.T) {
 			User:                     &UserView{Email: "+admin@example.com"},
 			APIKey:                   &KeyView{Name: "Prod Key"},
 			Provider:                 &ProviderView{Name: "Anthropic Primary"},
-			Group:                    &GroupView{Name: "Enterprise"},
+			Group:                    &accessview.GroupConfig{Name: "Enterprise"},
 			Model:                    "claude-opus",
 			RequestedModel:           "claude-opus-alias",
 			UpstreamModel:            &upstreamModel,
@@ -233,6 +240,12 @@ func TestUsageExportCSVWriterAdminColumnsAndDetailedTiming(t *testing.T) {
 	require.Contains(t, first[31], "upstream_stream=true; upstream_complete=true; usage_complete=true")
 	require.Contains(t, first[31], "upstream_started_ms=50ms")
 	require.Contains(t, first[31], "attempt_number=1")
+	require.Contains(t, first[31], "upstream_request_original_bytes=2000")
+	require.Contains(t, first[31], "upstream_request_bytes=700")
+	require.Contains(t, first[31], "upstream_request_zstd_level=3")
+	require.Contains(t, first[31], "upstream_request_compressed=1")
+	require.Contains(t, first[31], "upstream_request_compression_status=compressed")
+	require.Contains(t, first[31], "upstream_request_compression_ms=0ms")
 	require.Contains(t, first[31], "upstream_connection_reused=true")
 	require.Equal(t, "'@malicious-agent", first[36])
 

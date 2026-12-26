@@ -711,6 +711,36 @@ describe('BulkEditProviderModal', () => {
     })
   })
 
+  // A threshold-only edit must not toggle compression or reset the preset.
+  it('only applies selected Responses compression fields', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-zstd-bytes-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-zstd-bytes-body input').setValue('640000')
+    await wrapper.get('#bulk-edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.providers.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { openai_responses_zstd_min_bytes: 640000 },
+    })
+  })
+
+  it('rejects a fractional zstd byte threshold before submitting a batch', async () => {
+    const wrapper = mountModal({ selectedPlatforms: ['openai'], selectedTypes: ['apikey'] })
+    await wrapper.get('#bulk-edit-zstd-bytes-enabled').setValue(true)
+    await wrapper.get('#bulk-edit-zstd-bytes-body input').setValue('1.5')
+    await wrapper.get('#bulk-edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.providers.bulkUpdate).not.toHaveBeenCalled()
+  })
+
+  // Mixed credentials cannot share OpenAI API-key compression controls.
+  it('hides Responses compression for mixed provider types', () => {
+    const wrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['oauth', 'apikey'],
+    })
+    expect(wrapper.find('#bulk-edit-zstd-enabled').exists()).toBe(false)
+  })
+
   // OpenAI API Key providers opt into HTTP continuation through separate apply
   // and value controls. Submission includes the enabled flag, and the value
   // control retains its switch role.
@@ -1025,10 +1055,14 @@ describe('BulkEditProviderModal', () => {
   // OpenAI and Anthropic token accounts share a TLS fingerprint update.
   // Submission includes the enabled profile configuration without writing an
   // OpenAI-only router field across the mixed selection.
-  it('OpenAI OAuth 和 Anthropic OAuth 混选时可批量启用 TLS 指纹伪装', async () => {
+  it('OpenAI OAuth 和 Anthropic setup-token 混选时可批量启用 TLS 指纹伪装', async () => {
     const wrapper = mountModal({
       selectedPlatforms: ['openai', 'anthropic'],
       selectedTypes: ['oauth', 'setup-token'],
+      selectedProviders: [
+        { id: 1, platform: 'openai', type: 'oauth' },
+        { id: 2, platform: 'anthropic', type: 'setup-token' },
+      ],
     })
     await flushPromises()
 
@@ -1046,6 +1080,40 @@ describe('BulkEditProviderModal', () => {
         tls_fingerprint_profile_id: -1,
       },
     })
+  })
+
+  // Concrete provider pairs prevent Cartesian-product false positives and false negatives:
+  // OpenAI setup-token mixed with Anthropic OAuth is rejected, while Qoder COSY mixed with
+  // OpenAI OAuth is accepted. Without concrete rows, ambiguous summaries stay conservative.
+  it('evaluates TLS fingerprint capability per selected provider instead of set product', async () => {
+    const unsupportedMix = mountModal({
+      selectedPlatforms: ['openai', 'anthropic'],
+      selectedTypes: ['setup-token', 'oauth'],
+      selectedProviders: [
+        { id: 1, platform: 'openai', type: 'setup-token' },
+        { id: 2, platform: 'anthropic', type: 'oauth' },
+      ],
+    })
+    await flushPromises()
+    expect(unsupportedMix.find('#bulk-edit-tls-fingerprint-enabled').exists()).toBe(false)
+
+    const supportedQoderMix = mountModal({
+      selectedPlatforms: ['qoder', 'openai'],
+      selectedTypes: ['cosy', 'oauth'],
+      selectedProviders: [
+        { id: 1, platform: 'qoder', type: 'cosy' },
+        { id: 2, platform: 'openai', type: 'oauth' },
+      ],
+    })
+    await flushPromises()
+    expect(supportedQoderMix.find('#bulk-edit-tls-fingerprint-enabled').exists()).toBe(true)
+
+    const summaryOnlyAmbiguous = mountModal({
+      selectedPlatforms: ['openai', 'anthropic'],
+      selectedTypes: ['oauth', 'setup-token'],
+    })
+    await flushPromises()
+    expect(summaryOnlyAmbiguous.find('#bulk-edit-tls-fingerprint-enabled').exists()).toBe(false)
   })
 
   // Qoder COSY targets enable TLS fingerprinting with the random profile
@@ -1597,6 +1665,32 @@ describe('BulkEditProviderModal', () => {
     await flushPromises()
     expect(openAIWrapper.find('#bulk-edit-claude-code-restriction-enabled').exists()).toBe(false)
     openAIWrapper.unmount()
+  })
+
+  // All Gemini credential types share the control. The apply checkbox keeps
+  // unrelated bulk edits from turning search back on for a restricted relay.
+  it('only applies Gemini mixed tools to explicitly selected Gemini targets', async () => {
+    const apply = '[data-testid="bulk-edit-gemini-mixed-tools-apply"]'
+    const mixed = mountModal({ selectedPlatforms: ['gemini', 'openai'], selectedTypes: ['apikey'] })
+    await flushPromises()
+    expect(mixed.find(apply).exists()).toBe(false)
+    mixed.unmount()
+
+    const wrapper = mountModal({
+      selectedPlatforms: ['gemini'],
+      selectedTypes: ['apikey', 'oauth'],
+    })
+    await flushPromises()
+    await wrapper.get('[data-settings-tab-button="request"]').trigger('click')
+    expect(wrapper.get<HTMLInputElement>(apply).element.checked).toBe(false)
+    await wrapper.get(apply).setValue(true)
+    await wrapper.get('[data-testid="bulk-edit-gemini-mixed-tools-toggle"]').trigger('click')
+    await wrapper.get('#bulk-edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.providers.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: { gemini_mixed_tools_enabled: false },
+    })
+    wrapper.unmount()
   })
 
   // Bulk editing DeepSeek API Key providers exposes the default-on user_id isolation control

@@ -294,33 +294,6 @@ func (_u *GroupUpdate) ClearFallbackGroupID() *GroupUpdate {
 	return _u
 }
 
-// SetFallbackGroupIDOnInvalidRequest sets the "fallback_group_id_on_invalid_request" field.
-func (_u *GroupUpdate) SetFallbackGroupIDOnInvalidRequest(v int64) *GroupUpdate {
-	_u.mutation.ResetFallbackGroupIDOnInvalidRequest()
-	_u.mutation.SetFallbackGroupIDOnInvalidRequest(v)
-	return _u
-}
-
-// SetNillableFallbackGroupIDOnInvalidRequest sets the "fallback_group_id_on_invalid_request" field if the given value is not nil.
-func (_u *GroupUpdate) SetNillableFallbackGroupIDOnInvalidRequest(v *int64) *GroupUpdate {
-	if v != nil {
-		_u.SetFallbackGroupIDOnInvalidRequest(*v)
-	}
-	return _u
-}
-
-// AddFallbackGroupIDOnInvalidRequest adds value to the "fallback_group_id_on_invalid_request" field.
-func (_u *GroupUpdate) AddFallbackGroupIDOnInvalidRequest(v int64) *GroupUpdate {
-	_u.mutation.AddFallbackGroupIDOnInvalidRequest(v)
-	return _u
-}
-
-// ClearFallbackGroupIDOnInvalidRequest clears the value of the "fallback_group_id_on_invalid_request" field.
-func (_u *GroupUpdate) ClearFallbackGroupIDOnInvalidRequest() *GroupUpdate {
-	_u.mutation.ClearFallbackGroupIDOnInvalidRequest()
-	return _u
-}
-
 // SetUnavailableFallbackGroupID sets the "unavailable_fallback_group_id" field.
 func (_u *GroupUpdate) SetUnavailableFallbackGroupID(v int64) *GroupUpdate {
 	_u.mutation.ResetUnavailableFallbackGroupID()
@@ -467,16 +440,16 @@ func (_u *GroupUpdate) SetNillableResponsesImagePolicy(v *string) *GroupUpdate {
 	return _u
 }
 
-// SetAllowLive sets the "allow_live" field.
-func (_u *GroupUpdate) SetAllowLive(v bool) *GroupUpdate {
-	_u.mutation.SetAllowLive(v)
+// SetDefaultImageModel sets the "default_image_model" field.
+func (_u *GroupUpdate) SetDefaultImageModel(v string) *GroupUpdate {
+	_u.mutation.SetDefaultImageModel(v)
 	return _u
 }
 
-// SetNillableAllowLive sets the "allow_live" field if the given value is not nil.
-func (_u *GroupUpdate) SetNillableAllowLive(v *bool) *GroupUpdate {
+// SetNillableDefaultImageModel sets the "default_image_model" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableDefaultImageModel(v *string) *GroupUpdate {
 	if v != nil {
-		_u.SetAllowLive(*v)
+		_u.SetDefaultImageModel(*v)
 	}
 	return _u
 }
@@ -1191,15 +1164,6 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if _u.mutation.FallbackGroupIDCleared() {
 		_spec.ClearField(group.FieldFallbackGroupID, field.TypeInt64)
 	}
-	if value, ok := _u.mutation.FallbackGroupIDOnInvalidRequest(); ok {
-		_spec.SetField(group.FieldFallbackGroupIDOnInvalidRequest, field.TypeInt64, value)
-	}
-	if value, ok := _u.mutation.AddedFallbackGroupIDOnInvalidRequest(); ok {
-		_spec.AddField(group.FieldFallbackGroupIDOnInvalidRequest, field.TypeInt64, value)
-	}
-	if _u.mutation.FallbackGroupIDOnInvalidRequestCleared() {
-		_spec.ClearField(group.FieldFallbackGroupIDOnInvalidRequest, field.TypeInt64)
-	}
 	if value, ok := _u.mutation.UnavailableFallbackGroupID(); ok {
 		_spec.SetField(group.FieldUnavailableFallbackGroupID, field.TypeInt64, value)
 	}
@@ -1252,8 +1216,8 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.ResponsesImagePolicy(); ok {
 		_spec.SetField(group.FieldResponsesImagePolicy, field.TypeString, value)
 	}
-	if value, ok := _u.mutation.AllowLive(); ok {
-		_spec.SetField(group.FieldAllowLive, field.TypeBool, value)
+	if value, ok := _u.mutation.DefaultImageModel(); ok {
+		_spec.SetField(group.FieldDefaultImageModel, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.OpenaiFastPolicy(); ok {
 		_spec.SetField(group.FieldOpenaiFastPolicy, field.TypeString, value)
@@ -1910,33 +1874,6 @@ func (_u *GroupUpdateOne) ClearFallbackGroupID() *GroupUpdateOne {
 	return _u
 }
 
-// SetFallbackGroupIDOnInvalidRequest sets the "fallback_group_id_on_invalid_request" field.
-func (_u *GroupUpdateOne) SetFallbackGroupIDOnInvalidRequest(v int64) *GroupUpdateOne {
-	_u.mutation.ResetFallbackGroupIDOnInvalidRequest()
-	_u.mutation.SetFallbackGroupIDOnInvalidRequest(v)
-	return _u
-}
-
-// SetNillableFallbackGroupIDOnInvalidRequest sets the "fallback_group_id_on_invalid_request" field if the given value is not nil.
-func (_u *GroupUpdateOne) SetNillableFallbackGroupIDOnInvalidRequest(v *int64) *GroupUpdateOne {
-	if v != nil {
-		_u.SetFallbackGroupIDOnInvalidRequest(*v)
-	}
-	return _u
-}
-
-// AddFallbackGroupIDOnInvalidRequest adds value to the "fallback_group_id_on_invalid_request" field.
-func (_u *GroupUpdateOne) AddFallbackGroupIDOnInvalidRequest(v int64) *GroupUpdateOne {
-	_u.mutation.AddFallbackGroupIDOnInvalidRequest(v)
-	return _u
-}
-
-// ClearFallbackGroupIDOnInvalidRequest clears the value of the "fallback_group_id_on_invalid_request" field.
-func (_u *GroupUpdateOne) ClearFallbackGroupIDOnInvalidRequest() *GroupUpdateOne {
-	_u.mutation.ClearFallbackGroupIDOnInvalidRequest()
-	return _u
-}
-
 // SetUnavailableFallbackGroupID sets the "unavailable_fallback_group_id" field.
 func (_u *GroupUpdateOne) SetUnavailableFallbackGroupID(v int64) *GroupUpdateOne {
 	_u.mutation.ResetUnavailableFallbackGroupID()
@@ -2083,16 +2020,16 @@ func (_u *GroupUpdateOne) SetNillableResponsesImagePolicy(v *string) *GroupUpdat
 	return _u
 }
 
-// SetAllowLive sets the "allow_live" field.
-func (_u *GroupUpdateOne) SetAllowLive(v bool) *GroupUpdateOne {
-	_u.mutation.SetAllowLive(v)
+// SetDefaultImageModel sets the "default_image_model" field.
+func (_u *GroupUpdateOne) SetDefaultImageModel(v string) *GroupUpdateOne {
+	_u.mutation.SetDefaultImageModel(v)
 	return _u
 }
 
-// SetNillableAllowLive sets the "allow_live" field if the given value is not nil.
-func (_u *GroupUpdateOne) SetNillableAllowLive(v *bool) *GroupUpdateOne {
+// SetNillableDefaultImageModel sets the "default_image_model" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableDefaultImageModel(v *string) *GroupUpdateOne {
 	if v != nil {
-		_u.SetAllowLive(*v)
+		_u.SetDefaultImageModel(*v)
 	}
 	return _u
 }
@@ -2837,15 +2774,6 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	if _u.mutation.FallbackGroupIDCleared() {
 		_spec.ClearField(group.FieldFallbackGroupID, field.TypeInt64)
 	}
-	if value, ok := _u.mutation.FallbackGroupIDOnInvalidRequest(); ok {
-		_spec.SetField(group.FieldFallbackGroupIDOnInvalidRequest, field.TypeInt64, value)
-	}
-	if value, ok := _u.mutation.AddedFallbackGroupIDOnInvalidRequest(); ok {
-		_spec.AddField(group.FieldFallbackGroupIDOnInvalidRequest, field.TypeInt64, value)
-	}
-	if _u.mutation.FallbackGroupIDOnInvalidRequestCleared() {
-		_spec.ClearField(group.FieldFallbackGroupIDOnInvalidRequest, field.TypeInt64)
-	}
 	if value, ok := _u.mutation.UnavailableFallbackGroupID(); ok {
 		_spec.SetField(group.FieldUnavailableFallbackGroupID, field.TypeInt64, value)
 	}
@@ -2898,8 +2826,8 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	if value, ok := _u.mutation.ResponsesImagePolicy(); ok {
 		_spec.SetField(group.FieldResponsesImagePolicy, field.TypeString, value)
 	}
-	if value, ok := _u.mutation.AllowLive(); ok {
-		_spec.SetField(group.FieldAllowLive, field.TypeBool, value)
+	if value, ok := _u.mutation.DefaultImageModel(); ok {
+		_spec.SetField(group.FieldDefaultImageModel, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.OpenaiFastPolicy(); ok {
 		_spec.SetField(group.FieldOpenaiFastPolicy, field.TypeString, value)

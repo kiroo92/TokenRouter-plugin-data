@@ -19,12 +19,16 @@ type updateServiceCacheStub struct {
 
 // updateServiceGitHubClientStub supplies selected release responses for maintenance eligibility tests.
 type updateServiceGitHubClientStub struct {
-	release *ops.GitHubRelease // latest fixture release metadata
+	release   *ops.GitHubRelease // latest fixture release metadata
+	latestErr error              // independent of cached metadata
 	// recentReleases and recentErr are returned together for candidate enumeration.
 	// Tests configure them before query calls to choose eligible release data or an enumeration failure.
 	recentReleases []*ops.GitHubRelease // recent fixture release records
 	recentErr      error                // injected candidate enumeration failure
 }
+
+// nilReleaseInfoQueryStub returns an UpdateInfo claiming an update with nil ReleaseInfo.
+type nilReleaseInfoQueryStub struct{}
 
 // GetUpdateInfo returns fixture update JSON or a cache-miss error for empty data.
 // The release query consumes that miss by fetching its configured client response;
@@ -46,7 +50,7 @@ func (s *updateServiceCacheStub) SetUpdateInfo(_ context.Context, data string, _
 
 // FetchLatestRelease returns the configured latest release without remote network access.
 func (s *updateServiceGitHubClientStub) FetchLatestRelease(context.Context, string) (*ops.GitHubRelease, error) {
-	return s.release, nil
+	return s.release, s.latestErr
 }
 
 // FetchRecentReleases returns the supplied candidate fixture records and enumeration error.
@@ -85,6 +89,33 @@ func TestUpdateServicePerformUpdateNoUpdateReturnsSentinel(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, errors.Is(err, ErrNoUpdateAvailable))
 	require.ErrorIs(t, err, ErrNoUpdateAvailable)
+}
+
+// Display fallback must not turn an unavailable remote into an update decision.
+func TestUpdateRequiresFreshRelease(t *testing.T) {
+	for _, cached := range []string{"", "v1.0.0", "v1.1.0"} {
+		t.Run("cache="+cached, func(t *testing.T) {
+			client := &updateServiceGitHubClientStub{release: &ops.GitHubRelease{TagName: cached}}
+			svc := newMaintenanceUpdateForTest(&updateServiceCacheStub{}, client, "1.0.0", "release")
+			if cached != "" {
+				_, err := svc.CheckUpdate(t.Context(), true)
+				require.NoError(t, err)
+			}
+			client.latestErr = errors.New("upstream unavailable")
+			display, err := svc.CheckUpdate(t.Context(), true)
+			require.NoError(t, err)
+			require.NotEmpty(t, display.Warning)
+			require.Equal(t, cached != "", display.Cached)
+			err = svc.PerformUpdate(t.Context())
+			require.ErrorIs(t, err, ErrReleaseInfoUnavailable)
+			require.ErrorIs(t, err, client.latestErr)
+		})
+	}
+}
+
+func TestUpdateServicePerformUpdateNilReleaseInfoReturnsError(t *testing.T) {
+	svc := NewUpdateService(nilReleaseInfoQueryStub{}, nil)
+	require.ErrorIs(t, svc.PerformUpdate(context.Background()), ErrReleaseInfoUnavailable)
 }
 
 // newRollbackTestService builds a release-query fixture using the selected current
@@ -151,4 +182,20 @@ func TestUpdateServiceRollbackToVersionAcceptsVPrefix(t *testing.T) {
 // build kind so tests exercise their eligibility decisions before any forbidden download callback.
 func newMaintenanceUpdateForTest(cache ops.UpdateCache, client *updateServiceGitHubClientStub, version, buildType string) *UpdateService {
 	return NewUpdateService(ops.NewReleaseQuery(cache, client, version, buildType), opsadapter.NewBinaryInstaller(client, nil))
+}
+
+func (nilReleaseInfoQueryStub) FetchLatestRelease(context.Context) (*ops.UpdateInfo, error) {
+	return &ops.UpdateInfo{HasUpdate: true}, nil
+}
+
+func (nilReleaseInfoQueryStub) CheckUpdate(context.Context, bool) (*ops.UpdateInfo, error) {
+	return &ops.UpdateInfo{HasUpdate: true, ReleaseInfo: nil}, nil
+}
+
+func (nilReleaseInfoQueryStub) ListRollbackVersions(context.Context) ([]ops.RollbackVersion, error) {
+	return nil, nil
+}
+
+func (nilReleaseInfoQueryStub) FetchRollbackCandidates(context.Context) ([]*ops.GitHubRelease, error) {
+	return nil, nil
 }

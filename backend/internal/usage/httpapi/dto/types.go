@@ -5,8 +5,10 @@ import (
 
 	keydto "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
+	billingdto "github.com/TokenFlux/TokenRouter/internal/billing/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	identitydto "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	routingdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -19,20 +21,6 @@ import (
 // performance observations read from the same persisted usage row. Export-task
 // responses expose validated half-open time bounds, explicit IANA timezone,
 // progress counters, and committed download metadata without leaking local disk keys.
-
-type (
-	// User names the account response used for loaded usage display relations.
-	User = identitydto.User[APIKey]
-	// APIKey names the key response containing routing-group display data for
-	// usage.
-	APIKey = keydto.APIKey[Group]
-	// Group names the routing-group response used in nested usage detail
-	// display.
-	Group = routingdto.Group
-	// UserSubscription names the billing grant response used in nested usage
-	// details.
-	UserSubscription = billinghttp.UserSubscription
-)
 
 // UsageLog carries regular-user request details and charged usage values for
 // HTTP encoding.
@@ -125,10 +113,10 @@ type UsageLog struct {
 
 	CreatedAt time.Time `json:"created_at"` // usage row creation instant
 
-	User         *User             `json:"user,omitempty"`         // loaded actor account response
-	APIKey       *APIKey           `json:"api_key,omitempty"`      // loaded key display response
-	Group        *Group            `json:"group,omitempty"`        // loaded group display response
-	Subscription *UserSubscription `json:"subscription,omitempty"` // loaded funding grant response
+	User         *identitydto.User[keydto.APIKey[routingdto.Group]] `json:"user,omitempty"`         // loaded actor account response
+	APIKey       *keydto.APIKey[routingdto.Group]                   `json:"api_key,omitempty"`      // loaded key display response
+	Group        *routingdto.Group                                  `json:"group,omitempty"`        // loaded group display response
+	Subscription *billingdto.UserSubscription                       `json:"subscription,omitempty"` // loaded funding grant response
 }
 
 // AdminUsageLog carries usage details with administrator model, provider-cost
@@ -149,14 +137,14 @@ type AdminUsageLog struct {
 	// UpstreamResponseModel and UpstreamModelMismatch retain raw response
 	// declaration and comparison observations. Missing historical or upstream
 	// declarations leave these pointers nil and their JSON fields omitted.
-	UpstreamResponseModel *string                    `json:"upstream_response_model,omitempty"` // optional upstream response model
-	UpstreamModelMismatch *bool                      `json:"upstream_model_mismatch,omitempty"` // optional response model difference flag
-	CacheWriteAnomaly     *billing.CacheWriteAnomaly `json:"cache_write_anomaly,omitempty"`     // optional cache-write discrepancy diagnostics
-	ProtocolConversion    *usage.ProtocolConversion  `json:"protocol_conversion,omitempty"`     // optional protocol conversion diagnostics
-	PricingConfigID       *int64                     `json:"pricing_config_id,omitempty"`       // optional selected pricing configuration
-	ModelMappingChain     *string                    `json:"model_mapping_chain,omitempty"`     // optional recorded model mapping chain
-	UpstreamRequestID     *string                    `json:"upstream_request_id,omitempty"`     // optional immediate upstream request identifier
-	BillingTier           *string                    `json:"billing_tier,omitempty"`            // optional selected price tier
+	UpstreamResponseModel *string                       `json:"upstream_response_model,omitempty"` // optional upstream response model
+	UpstreamModelMismatch *bool                         `json:"upstream_model_mismatch,omitempty"` // optional response model difference flag
+	CacheWriteAnomaly     *pricing.CacheWriteAnomaly    `json:"cache_write_anomaly,omitempty"`     // optional cache-write discrepancy diagnostics
+	ProtocolConversion    *telemetry.ProtocolConversion `json:"protocol_conversion,omitempty"`     // optional protocol conversion diagnostics
+	PricingConfigID       *int64                        `json:"pricing_config_id,omitempty"`       // optional selected pricing configuration
+	ModelMappingChain     *string                       `json:"model_mapping_chain,omitempty"`     // optional recorded model mapping chain
+	UpstreamRequestID     *string                       `json:"upstream_request_id,omitempty"`     // optional immediate upstream request identifier
+	BillingTier           *string                       `json:"billing_tier,omitempty"`            // optional selected price tier
 
 	// ProviderRateMultiplier carries the recorded provider multiplier and
 	// remains JSON null when absent. Cost readers use one for absent historical
@@ -189,11 +177,16 @@ type UsageLogTiming struct {
 	// RequestContentLength, RequestRawBytes, RequestDecodedBytes, RequestCompressed,
 	// and UpstreamRequestBytes record wire and normalized payload sizes alongside
 	// compression state. Unrecorded observations remain nil, while zero is retained.
-	RequestContentLength *int64 `json:"request_content_length,omitempty"` // declared ingress bytes
-	RequestRawBytes      *int64 `json:"request_raw_bytes,omitempty"`      // wire ingress bytes read
-	RequestDecodedBytes  *int64 `json:"request_decoded_bytes,omitempty"`  // normalized JSON bytes
-	RequestCompressed    *int64 `json:"request_compressed,omitempty"`     // transport compression flag
-	UpstreamRequestBytes *int64 `json:"upstream_request_bytes,omitempty"` // serialized upstream request bytes
+	RequestContentLength             *int64 `json:"request_content_length,omitempty"`              // declared ingress bytes
+	RequestRawBytes                  *int64 `json:"request_raw_bytes,omitempty"`                   // wire ingress bytes read
+	RequestDecodedBytes              *int64 `json:"request_decoded_bytes,omitempty"`               // normalized JSON bytes
+	RequestCompressed                *int64 `json:"request_compressed,omitempty"`                  // transport compression flag
+	UpstreamRequestBytes             *int64 `json:"upstream_request_bytes,omitempty"`              // serialized upstream request bytes
+	UpstreamRequestOriginalBytes     *int64 `json:"upstream_request_original_bytes,omitempty"`     // JSON bytes before upstream compression
+	UpstreamRequestCompressed        *int64 `json:"upstream_request_compressed,omitempty"`         // one when zstd was sent, zero for identity
+	UpstreamRequestCompressionStatus *int64 `json:"upstream_request_compression_status,omitempty"` // persisted compression decision code
+	UpstreamRequestZstdLevel         *int64 `json:"upstream_request_zstd_level,omitempty"`         // encoder preset when attempted
+	UpstreamRequestCompressionMs     *int64 `json:"upstream_request_compression_ms,omitempty"`     // elapsed encoder time, including discarded attempts
 	// TimingStream and TimingAdmitted use zero or one for known streaming and
 	// initial admission state. Their nil values preserve unknown historical metadata.
 	TimingStream   *int64 `json:"timing_stream,omitempty"`   // client streaming flag

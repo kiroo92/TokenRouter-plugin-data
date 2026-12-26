@@ -10,10 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 )
 
@@ -34,7 +33,7 @@ type passthroughReplayUpstreamConn struct {
 // so unit tests isolate dedicated WebSocket continuity-carrier preparation.
 type passthroughReplayTestPort struct {
 	RequestUsageDecoder                                // shared request effort and service-tier extractors
-	dialect             convert.Dialect                // target dialect returned by ResolveNativeReplayDialect
+	dialect             ir.Dialect                     // target dialect returned by ResolveNativeReplayDialect
 	prepareDialBodies   [][]byte                       // pre-replay bodies observed by PrepareDial
 	upstream            *passthroughReplayUpstreamConn // dedicated upstream frame recorder
 	relayReadPayloads   [][]byte                       // post-filter later-turn payloads read by RunRelay
@@ -89,7 +88,7 @@ func (u *passthroughReplayUpstreamConn) WriteFrame(_ context.Context, _ int, dat
 func (*passthroughReplayUpstreamConn) Close() error { return nil }
 
 // ResolveNativeReplayDialect returns the configured convert.Dialect for native replay tests.
-func (p *passthroughReplayTestPort) ResolveNativeReplayDialect(context.Context, string, []byte) (convert.Dialect, error) {
+func (p *passthroughReplayTestPort) ResolveNativeReplayDialect(context.Context, string, []byte) (ir.Dialect, error) {
 	return p.dialect, nil
 }
 
@@ -242,7 +241,9 @@ func (*passthroughReplayTestPort) NormalizeTerminal(event string) string {
 func (*passthroughReplayTestPort) NormalizeTier(tier string) string { return tier }
 
 // Warning returns nil because no upstream error frames are emitted in this suite.
-func (*passthroughReplayTestPort) Warning(string, []byte) *forwardcore.UpstreamWarning { return nil }
+func (*passthroughReplayTestPort) Warning(string, []byte) *gatewayexecution.UpstreamWarning {
+	return nil
+}
 
 // BeforeWrite permits every downstream text frame without triggering provider failover.
 func (*passthroughReplayTestPort) BeforeWrite(context.Context, string, []byte, bool, map[string][]string) error {
@@ -252,16 +253,6 @@ func (*passthroughReplayTestPort) BeforeWrite(context.Context, string, []byte, b
 // RelayClose declines custom close mapping on clean client EOF exits.
 func (*passthroughReplayTestPort) RelayClose(RelayExit, int) (int, string, bool) {
 	return 0, "", false
-}
-
-// CloseError returns the non-nil underlying err when supplied by policy checks.
-// Nil causes fall back to a fresh error constructed from reason so close
-// rejections always return a non-nil error.
-func (*passthroughReplayTestPort) CloseError(_ int, reason string, err error) error {
-	if err != nil {
-		return err
-	}
-	return errors.New(reason)
 }
 
 // FirstOutputFailure returns a descriptive timeout error if armed deadlines expire.
@@ -311,7 +302,7 @@ func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 	runSession := func(providerID int64, first []byte, rest ...[]byte) (*passthroughReplayTestPort, error) {
 		up := &passthroughReplayUpstreamConn{}
 		port := &passthroughReplayTestPort{
-			dialect:  convert.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: providerID},
+			dialect:  ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: providerID},
 			upstream: up,
 		}
 		sess := PassthroughSession{
@@ -362,7 +353,7 @@ func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 	var capturedTurns []TurnCapture
 	upHooked := &passthroughReplayUpstreamConn{}
 	portHooked := &passthroughReplayTestPort{
-		dialect:  convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 42},
+		dialect:  ir.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 42},
 		upstream: upHooked,
 	}
 	sessHooked := PassthroughSession{
@@ -402,3 +393,6 @@ func TestPassthroughSession_PrepareNativeReplay(t *testing.T) {
 	require.Equal(t, map[string]int{string(ir.LossReplayTokenDropped): 1}, turn2Conv.LossCounts)
 	require.Equal(t, turn2Conv, capturedTurns[1].Result.ProtocolConversion)
 }
+
+// ClientFailure preserves the original event in replay tests.
+func (*passthroughReplayTestPort) ClientFailure(body []byte) []byte { return body }

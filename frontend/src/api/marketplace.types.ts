@@ -112,6 +112,8 @@ export interface MarketplaceModelPricing {
   // Request-time token price modifiers; the unit prices above represent the unmodified 1x
   // amounts.
   time_pricing?: MarketplaceTimePricing // Time-based token pricing.
+  image_prices_by_quality?: Record<string, Record<string, number>> // Output rate by quality and size.
+  input_price_per_image?: number // USD per submitted source image.
   image_price_1k?: number // Image price 1k.
   image_price_2k?: number // Image price 2k.
   image_price_4k?: number // Image price 4k.
@@ -126,6 +128,7 @@ export interface MarketplaceModel {
   // Protocol attributes reuse those resolved routes for each client protocol.
   protocol_attributes?: Partial<Record<ProtocolID, ModelAttributePresentation>> // Capabilities by client protocol.
   id: string // Record string identifier.
+  author?: string // Optional verified canonical model author identifier.
   display_name: string // Human-readable display name.
   pricing: MarketplaceModelPricing // Public model prices.
   // input_modalities and output_modalities come from pricing metadata. When either
@@ -230,6 +233,7 @@ export interface MarketplaceModelRuntimeMetricsParams {
 // MarketplaceModelRuntimeMetricsSummary carries period-wide weighted averages
 // for metrics enabled on the queried group.
 export interface MarketplaceModelRuntimeMetricsSummary {
+  low_sample_metrics?: MarketplaceRuntimeMetricKey[] // Visible measurements with limited data.
   avg_ttft_ms?: number | null // Weighted TTFT average in ms.
   avg_tps?: number | null // Weighted TPS average.
   avg_cache_hit_rate?: number | null // Token-weighted cache hit percentage.
@@ -238,12 +242,8 @@ export interface MarketplaceModelRuntimeMetricsSummary {
 
 // MarketplaceModelRuntimeMetricsPoint carries one local-timezone bucket's
 // weighted runtime averages.
-export interface MarketplaceModelRuntimeMetricsPoint {
+export interface MarketplaceModelRuntimeMetricsPoint extends MarketplaceModelRuntimeMetricsSummary {
   bucket: string // Formatted local bucket label (YYYY-MM-DD HH:00 or YYYY-MM-DD).
-  avg_ttft_ms?: number | null // Bucket TTFT average in ms.
-  avg_tps?: number | null // Bucket TPS average.
-  avg_cache_hit_rate?: number | null // Bucket cache hit percentage.
-  avg_duration_ms?: number | null // Bucket total duration in ms.
 }
 
 // MarketplaceModelRuntimeMetrics carries masked on-demand runtime metric trends
@@ -256,7 +256,7 @@ export interface MarketplaceModelRuntimeMetrics {
   granularity: 'hour' | 'day' // Applied bucket precision.
   timezone: string // Applied IANA timezone name.
   enabled_metrics: MarketplaceRuntimeMetricKey[] // Enabled metrics for this group.
-  low_sample: boolean // True when non-empty window has fewer than 10 samples.
+  low_sample: boolean // Nonempty window below the site request minimum.
   summary: MarketplaceModelRuntimeMetricsSummary // Weighted averages across the full range.
   points: MarketplaceModelRuntimeMetricsPoint[] // Ordered observed bucket points.
 }

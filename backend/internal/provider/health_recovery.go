@@ -11,15 +11,16 @@ import (
 // Provider recovery clears error status, global windows, platform scopes, model
 // limits and temporary pauses through ordered store calls. A later primary
 // failure can leave earlier successful production writes in place, while error
-// cleanup retains the manual scheduling switch. Generic ID-based recovery and
-// conditional managed refresh have separate entry points.
+// cleanup requires error status and retains the manual scheduling switch. Both
+// generic ID-based recovery and conditional Antigravity missing-project refresh
+// recovery live on RecoveryService.
 //
-// Auxiliary cache deletion, invalidation and runtime cleanup can fail or run
-// after primary state already changed. Full recovery can reset a counter twice,
-// requiring idempotent callbacks. Status display first accepts a future cached
-// pause, then reads the column and its mixed structured/plain reason. A JSON
-// reason can replace the initial column deadline; only its zero deadline
-// inherits the column value, and omitted fields retain Go zero values.
+// Auxiliary invalidation and runtime cleanup can fail or run after primary
+// state already changed. Full recovery resets failure counters and runtime
+// blocks at most once per call. Status display reads the database column
+// directly and decodes its mixed structured/plain reason. A JSON reason can
+// replace the initial column deadline; only its zero deadline inherits the
+// column value, and omitted fields retain Go zero values.
 
 // RecoveryStore supplies usable provider reads and separate primary
 // health-cleanup calls for recovery commands.
@@ -62,14 +63,17 @@ type RecoveryOptions struct {
 	// InvalidateToken optionally runs after requested error recovery. Its failure
 	// is logged and leaves the earlier primary clear in place.
 	InvalidateToken func(context.Context, *Record) error
-	// ResetCounter can run twice when RecoverProviderState reaches full limit
-	// cleanup. Supply an idempotent callback; absent callbacks skip this auxiliary
-	// operation.
+	// ResetCounter runs at most once per recovery command after primary cleanup
+	// succeeds. Absent callbacks skip this auxiliary operation.
 	ResetCounter func(context.Context, int64)
 	// ClearSchedulingBlock optionally removes runtime state after the selected
 	// primary clear succeeds; temporary-only recovery can reach it after logged
-	// model/cache failures.
+	// model failures.
 	ClearSchedulingBlock func(int64)
+	// ManagedUnblocker optionally provides fenced runtime-block cleanup for
+	// ClearManagedRefreshError. When nil, managed recovery skips runtime fence
+	// checks unless an Admin caller rejects an incompatible RuntimeBlocker.
+	ManagedUnblocker ManagedRecoveryUnblocker
 }
 
 // RecoveryService retains primary and auxiliary dependencies for health cleanup
@@ -78,34 +82,57 @@ type RecoveryService struct {
 	// providerRepo is borrowed during synchronous recovery calls; its successful
 	// reads supply usable records, and the application owns its resource lifetime.
 	providerRepo RecoveryStore
-	// tempUnschedCache is optional and separate from persistent health. Its read
-	// failures propagate, while deletion and repopulation failures are logged by
-	// their commands.
-	tempUnschedCache TempUnschedCache
-	options          RecoveryOptions // normalized recovery callbacks
+	options      RecoveryOptions // normalized recovery callbacks
 }
 
-// ProviderRecoveryOptions selects auxiliary work after a primary provider error
-// clear.
+// TestRecovery holds the observed Grok OAuth window across a synchronous test.
+// The owner decides whether a successful test is authorized to clear it.
+// No credentials or response data cross the test boundary.
+type TestRecovery struct {
+	grokID                            int64
+	limitedAt, resetAt, overloadUntil *time.Time
+	exhausted                         bool
+}
+
+// ProviderRecoveryOptions selects auxiliary work after a provider error
+// clear. Administrative resets have no test observation.
 type ProviderRecoveryOptions struct {
 	// InvalidateToken requests the configured invalidator only when error cleanup
 	// succeeds; RecoverProviderState imposes no provider-type filter on this
 	// requested operation.
 	InvalidateToken bool
+	test            *TestRecovery
 }
 
-// NewRecoveryService retains the store and optional cache, replacing missing
-// clock and logger callbacks with defaults. Construction performs no cleanup;
-// supply a usable primary store and keep dependencies available while
-// synchronous recovery runs.
-func NewRecoveryService(store RecoveryStore, cache TempUnschedCache, options RecoveryOptions) *RecoveryService {
+// NewRecoveryService retains the store and replaces missing clock and logger
+// callbacks with defaults.
+func NewRecoveryService(store RecoveryStore, options RecoveryOptions) *RecoveryService {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
 	if options.Warn == nil {
 		options.Warn = func(string, ...any) {}
 	}
-	return &RecoveryService{providerRepo: store, tempUnschedCache: cache, options: options}
+	return &RecoveryService{providerRepo: store, options: options}
+}
+
+// ObserveGrok freezes the window before credentials or quota observations can
+// change it. A nil receiver means the caller did not request recovery evidence.
+func (r *TestRecovery) ObserveGrok(value *Record) {
+	if r != nil && value.IsGrokOAuth() {
+		*r = TestRecovery{
+			grokID: value.ID, limitedAt: clonePointer(value.RateLimitedAt),
+			resetAt: clonePointer(value.RateLimitResetAt), overloadUntil: clonePointer(value.OverloadUntil),
+		}
+	}
+}
+
+// KeepGrokLimit prevents a 2xx reply reporting exhausted quota from clearing
+// even an unchanged window when the deadline extension was a no-op.
+func (r *TestRecovery) KeepGrokLimit() {
+	if r != nil {
+		r.exhausted = true
+	}
 }
 
 // resetCounter invokes optional counter cleanup for the selected provider.
@@ -131,11 +158,10 @@ func (s *RecoveryService) clearSchedulingBlock(id int64) {
 // stops subsequent calls after earlier successful production writes may already
 // be applied.
 //
-// After primary cleanup, cache deletion is best effort, then counter and
-// runtime callbacks run. Nil confirms completed primary calls even when cache
-// deletion failed. The core compares no credential identity and opens no
-// encompassing transaction; the supplied store determines any wider transaction
-// participation across these ID-based calls.
+// After primary cleanup, counter and runtime callbacks run. The core compares
+// no credential identity and opens no encompassing transaction; the supplied
+// store determines any wider transaction participation across these ID-based
+// calls.
 func (s *RecoveryService) ClearRateLimit(ctx context.Context, providerID int64) error {
 	// Complete primary calls in their fixed order before auxiliary cleanup. A
 	// later failure stops the sequence while earlier successful production writes
@@ -143,6 +169,12 @@ func (s *RecoveryService) ClearRateLimit(ctx context.Context, providerID int64) 
 	if err := s.providerRepo.ClearRateLimit(ctx, providerID); err != nil {
 		return err
 	}
+	return s.clearScopedLimits(ctx, providerID)
+}
+
+// clearScopedLimits runs only after the global window was cleared. A failed
+// comparison must leave newer scheduling blocks and counters in place.
+func (s *RecoveryService) clearScopedLimits(ctx context.Context, providerID int64) error {
 	if err := s.providerRepo.ClearAntigravityQuotaScopes(ctx, providerID); err != nil {
 		return err
 	}
@@ -151,14 +183,6 @@ func (s *RecoveryService) ClearRateLimit(ctx context.Context, providerID int64) 
 	}
 	if err := s.providerRepo.ClearTempUnschedulable(ctx, providerID); err != nil {
 		return err
-	}
-	// Cache deletion follows primary cleanup and has its own failure outcome. Log
-	// incomplete shared-cache removal and continue this command's remaining
-	// auxiliary operations.
-	if s.tempUnschedCache != nil {
-		if err := s.tempUnschedCache.DeleteTempUnsched(ctx, providerID); err != nil {
-			s.options.Warn("temp_unsched_cache_delete_failed", "provider_id", providerID, "error", err)
-		}
 	}
 	s.resetCounter(ctx, providerID)
 	s.clearSchedulingBlock(providerID)
@@ -171,11 +195,12 @@ func (s *RecoveryService) ClearRateLimit(ctx context.Context, providerID int64) 
 // select full limit cleanup.
 //
 // A later primary failure returns nil and error after earlier successful
-// production writes can remain applied. Invalidation and cache failures are
-// logged and can leave auxiliary cleanup incomplete despite primary success
-// flags. Combined recovery can reset counters twice, while cleared flags select
-// runtime cleanup. The manual scheduling switch remains stored unchanged, and
-// these calls impose no observed-identity condition.
+// production writes can remain applied. Invalidation failures are logged and
+// can leave auxiliary cleanup incomplete despite primary success flags.
+// Counter and runtime cleanup run once when either error or limit state is
+// cleared. The manual scheduling switch remains stored unchanged, non-error
+// statuses (including disabled) never call ClearError. Grok OAuth tests
+// additionally require a matching pre-test window before clearing limits.
 func (s *RecoveryService) RecoverProviderState(ctx context.Context, providerID int64, options ProviderRecoveryOptions) (*SuccessfulTestRecovery, error) {
 	provider, err := s.providerRepo.GetByID(ctx, providerID)
 	if err != nil {
@@ -183,6 +208,10 @@ func (s *RecoveryService) RecoverProviderState(ctx context.Context, providerID i
 	}
 
 	result := &SuccessfulTestRecovery{}
+	test := options.test
+	if test != nil && !test.matches(provider) {
+		return result, nil
+	}
 	// Clear the observed error before optional invalidation and later windows. A
 	// later nil recovery result with an error does not roll this earlier
 	// successful production call back.
@@ -201,53 +230,89 @@ func (s *RecoveryService) RecoverProviderState(ctx context.Context, providerID i
 	}
 
 	if hasRecoverableRuntimeState(provider) {
-		if err := s.ClearRateLimit(ctx, providerID); err != nil {
+		if test != nil && provider.IsGrokOAuth() {
+			applied, err := s.clearGrokTestLimits(ctx, provider, *test, result.ClearedError)
+			if err != nil {
+				return nil, err
+			}
+			if !applied {
+				return result, nil
+			}
+		} else if err := s.ClearRateLimit(ctx, providerID); err != nil {
 			return nil, err
 		}
 		result.ClearedRateLimit = true
 	}
-	// Full window cleanup has already reset counter/runtime state. This completion
-	// phase can repeat counter cleanup, while error-only recovery still needs its
-	// runtime block removed.
-	if result.ClearedError || result.ClearedRateLimit {
+	// ClearRateLimit already resets counters and runtime state when it runs;
+	// error-only recovery runs those auxiliary callbacks once here instead.
+	if result.ClearedError && !result.ClearedRateLimit {
 		s.resetCounter(ctx, providerID)
-		if result.ClearedError && !result.ClearedRateLimit {
-			s.clearSchedulingBlock(providerID)
-		}
+		s.clearSchedulingBlock(providerID)
 	}
 
 	return result, nil
 }
 
-// RecoverProviderAfterSuccessfulTest delegates recovery with token invalidation
-// unrequested. Call after accepting a successful probe; this wrapper does not
-// inspect that probe and returns the core's primary cleanup flags or failure.
-func (s *RecoveryService) RecoverProviderAfterSuccessfulTest(ctx context.Context, providerID int64) (*SuccessfulTestRecovery, error) {
-	return s.RecoverProviderState(ctx, providerID, ProviderRecoveryOptions{})
+// matches blocks recovery after the target changed to or from Grok OAuth,
+// or if the response itself reported an exhausted window.
+func (r TestRecovery) matches(value *Record) bool {
+	if !value.IsGrokOAuth() {
+		return r.grokID == 0
+	}
+	return r.grokID > 0 && r.grokID == value.ID && !r.exhausted
 }
 
-// ClearTempUnschedulable clears the primary pause before cache/model cleanup
-// and runtime removal. Supply a usable service/store. A primary pause error
-// returns immediately after that unsuccessful call.
+// clearGrokTestLimits combines the fresh row version (quota writes advance it)
+// with the pre-test windows. A newer limit or overload blocks all further
+// cleanup, including runtime scheduling changes. Never fall back to an ID clear.
+func (s *RecoveryService) clearGrokTestLimits(ctx context.Context, value *Record, observed TestRecovery, clearedError bool) (bool, error) {
+	writer, ok := s.providerRepo.(ManagedRecoveryWriter)
+	if !ok {
+		return false, ErrManagedRecoveryUnavailable
+	}
+	expected := ManagedRecoveryVersion{
+		UsageObservationVersion: UsageObservationVersion{
+			CredentialVersion: ObserveCredentialVersion(value),
+			RateLimitedAt:     observed.limitedAt,
+			RateLimitResetAt:  observed.resetAt,
+			OverloadUntil:     observed.overloadUntil,
+		},
+		ErrorMessage: value.ErrorMessage,
+	}
+	if clearedError {
+		expected.Advance(ManagedRecoveryError)
+	}
+	applied, err := writer.ApplyManagedRecoveryStep(ctx, ManagedRecoveryRateLimit, expected)
+	if err != nil || !applied {
+		return false, err
+	}
+	return true, s.clearScopedLimits(ctx, value.ID)
+}
+
+// RecoverProviderAfterSuccessfulTest uses the observation from an authorized,
+// successfully delivered probe. Cancellation stops a delayed recovery.
+// @project-doc docs/operations/provider_maintenance.md#provider_test_recovery
+func (s *RecoveryService) RecoverProviderAfterSuccessfulTest(ctx context.Context, providerID int64, observed TestRecovery) (*SuccessfulTestRecovery, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.RecoverProviderState(ctx, providerID, ProviderRecoveryOptions{test: &observed})
+}
+
+// ClearTempUnschedulable clears the primary pause before model cleanup and
+// runtime removal. Supply a usable service/store. A primary pause error returns
+// immediately after that unsuccessful call.
 //
-// Cache deletion and model cleanup errors are logged and leave this method's
-// result nil, so runtime cleanup still runs after those failures. Earlier
-// successful primary storage retains its own outcome. This command skips
-// counter reset; full rate-limit recovery owns its separate counter phase.
-// Store implementation determines transaction participation across the calls.
+// Model cleanup errors are logged and leave this method's result nil, so
+// runtime cleanup still runs after those failures. Earlier successful primary
+// storage retains its own outcome. This command skips counter reset; full
+// rate-limit recovery owns its separate counter phase. Store implementation
+// determines transaction participation across the calls.
 func (s *RecoveryService) ClearTempUnschedulable(ctx context.Context, providerID int64) error {
 	// Clear the persistent pause before auxiliary work, so a primary failure keeps
-	// cache, model and runtime cleanup from running on this command.
+	// model and runtime cleanup from running on this command.
 	if err := s.providerRepo.ClearTempUnschedulable(ctx, providerID); err != nil {
 		return err
-	}
-	// Cache deletion follows primary cleanup and has its own failure outcome. Log
-	// incomplete shared-cache removal and continue this command's remaining
-	// auxiliary operations.
-	if s.tempUnschedCache != nil {
-		if err := s.tempUnschedCache.DeleteTempUnsched(ctx, providerID); err != nil {
-			s.options.Warn("temp_unsched_cache_delete_failed", "provider_id", providerID, "error", err)
-		}
 	}
 	// The primary temporary pause has already cleared here. Model cleanup is
 	// auxiliary on this command, so log its failure and still reach runtime-block
@@ -301,35 +366,21 @@ func hasNonEmptyMapValue(extra map[string]any, key string) bool {
 	}
 }
 
-// GetTempUnschedStatus returns a future cached pause or reconstructs display
-// state from a future database column. Cache read errors return before database
-// fallback. Supply a usable service/store; comparisons use Unix-second
+// GetTempUnschedStatus reconstructs display state directly from a future
+// database column. Supply a usable service/store; comparisons use Unix-second
 // precision.
 //
 // A JSON reason replaces the initial state, retaining any nonzero encoded
 // deadline even when it differs from the column. Zero inherits the checked
 // column deadline, and omitted fields retain Go zero values. Unparseable
-// reasons become diagnostic text. A cache hit returns its pointer directly with
-// cache-defined ownership; database reconstruction allocates state. Optional
-// recaching failure is logged and leaves the reconstructed response available.
+// reasons become diagnostic text.
 func (s *RecoveryService) GetTempUnschedStatus(ctx context.Context, providerID int64) (*TempUnschedState, error) {
-	// Compare cache and column deadlines at Unix-second precision; a database
-	// deadline within this current second is therefore considered elapsed for
-	// status display.
+	// Compare the column deadline at Unix-second precision; a deadline within
+	// this current second is therefore considered elapsed for status display.
 	now := s.options.Now().Unix()
-	if s.tempUnschedCache != nil {
-		state, err := s.tempUnschedCache.GetTempUnsched(ctx, providerID)
-		if err != nil {
-			return nil, err
-		}
-		if state != nil && state.UntilUnix > now {
-			return state, nil
-		}
-	}
 
-	// Missing or expired shared state permits a persistent fallback. Check the
-	// column deadline before decoding its reason so retained diagnostics alone
-	// cannot reconstruct an elapsed pause.
+	// Check the column deadline before decoding its reason so retained
+	// diagnostics alone cannot reconstruct an elapsed pause.
 	provider, err := s.providerRepo.GetByID(ctx, providerID)
 	if err != nil {
 		return nil, err
@@ -359,15 +410,6 @@ func (s *RecoveryService) GetTempUnschedStatus(ctx context.Context, providerID i
 			// Retain unparseable stored text with the column deadline so older plain
 			// reasons remain displayable through the structured status response.
 			state.ErrorMessage = provider.TempUnschedulableReason
-		}
-	}
-
-	// Repopulate cache after constructing display state. Cache failure is logged
-	// separately and leaves the reconstructed response available independently of
-	// whether shared storage accepted it.
-	if s.tempUnschedCache != nil {
-		if err := s.tempUnschedCache.SetTempUnsched(ctx, providerID, state); err != nil {
-			s.options.Warn("temp_unsched_cache_set_failed", "provider_id", providerID, "error", err)
 		}
 	}
 

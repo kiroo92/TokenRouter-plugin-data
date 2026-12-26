@@ -11,10 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
@@ -39,11 +38,13 @@ type streamReplayNoopCollector struct{}
 // streamReplayTestPort stubs StreamPort and nativeReplayDialectResolver so
 // RelayTurn unit tests verify outbound carrier preparation and digest lineage.
 type streamReplayTestPort struct {
-	dialect         convert.Dialect // target dialect returned by ResolveNativeReplayDialect
-	observedDigests [][]byte        // payloads inspected by EncryptedDigests on invalid_encrypted_content
-	markedDigests   []string        // digests passed to MarkEncrypted
-	clientWrites    [][]byte        // downstream frames delivered to WriteClient
+	dialect         ir.Dialect // target dialect returned by ResolveNativeReplayDialect
+	observedDigests [][]byte   // payloads inspected by EncryptedDigests on invalid_encrypted_content
+	markedDigests   []string   // digests passed to MarkEncrypted
+	clientWrites    [][]byte   // downstream frames delivered to WriteClient
 }
+
+type partialUsagePort struct{ *streamReplayTestPort }
 
 // ConnID returns a stable pooled connection identifier for diagnostic formatting.
 func (*streamReplayTestLease) ConnID() string { return "pool_conn_1" }
@@ -119,7 +120,7 @@ func (streamReplayNoopCollector) AddEvent(string, []byte) {}
 func (streamReplayNoopCollector) Items() []json.RawMessage { return nil }
 
 // ResolveNativeReplayDialect returns the configured convert.Dialect for pooled WS replay tests.
-func (p *streamReplayTestPort) ResolveNativeReplayDialect(context.Context, string, []byte) (convert.Dialect, error) {
+func (p *streamReplayTestPort) ResolveNativeReplayDialect(context.Context, string, []byte) (ir.Dialect, error) {
 	return p.dialect, nil
 }
 
@@ -184,9 +185,10 @@ func (*streamReplayTestPort) ShouldParseUsage(event string) bool {
 // ParseUsage writes fixed positive input and output token counts into u when
 // RelayTurn observes a terminal usage frame. Callers pass a non-nil ForwardUsage
 // pointer owned by the active turn.
-func (*streamReplayTestPort) ParseUsage(_ []byte, u *wire.ForwardUsage) {
+func (*streamReplayTestPort) ParseUsage(_ []byte, u *wire.ForwardUsage) protocol.UsageState {
 	u.InputTokens = 5
 	u.OutputTokens = 2
+	return protocol.UsageValid
 }
 
 // MarkCyber performs no risk updates in unit tests.
@@ -278,7 +280,7 @@ func (*streamReplayTestPort) Failure(_ int, _ map[string][]string, _ []byte, msg
 }
 
 // Warning returns nil because upstream risk warnings are inactive in these unit tests.
-func (*streamReplayTestPort) Warning(string, []byte) *forwardcore.UpstreamWarning { return nil }
+func (*streamReplayTestPort) Warning(string, []byte) *gatewayexecution.UpstreamWarning { return nil }
 
 // IsToken reports false because scripted responses emit terminal events directly.
 func (*streamReplayTestPort) IsToken(string) bool { return false }
@@ -383,7 +385,7 @@ func TestRelayTurn_PrepareNativeReplay(t *testing.T) {
 
 	// 1. Literal user "trc1:" without token-path carriers remains byte-for-byte identical.
 	leaseLit := &streamReplayTestLease{events: [][]byte{completedFrame}}
-	portLit := &streamReplayTestPort{dialect: convert.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42}}
+	portLit := &streamReplayTestPort{dialect: ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42}}
 	_, err = RelayTurn(context.Background(), portLit, leaseLit, ClientPayload{
 		PayloadRaw:    literalPayload,
 		PayloadBytes:  len(literalPayload),
@@ -395,7 +397,7 @@ func TestRelayTurn_PrepareNativeReplay(t *testing.T) {
 
 	// 2. Same account (ID=42) unpacks carrierAcct42, drops empty foreign item, and passes unpacked outboundPayload to EncryptedDigests on invalid_encrypted_content.
 	leaseSame := &streamReplayTestLease{events: [][]byte{invalidEncFrame}}
-	portSame := &streamReplayTestPort{dialect: convert.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42}}
+	portSame := &streamReplayTestPort{dialect: ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42}}
 	inSame := ClientPayload{
 		PayloadRaw:    append([]byte(nil), carrierPayload...),
 		PayloadBytes:  len(carrierPayload),
@@ -415,7 +417,7 @@ func TestRelayTurn_PrepareNativeReplay(t *testing.T) {
 	// records native_replay on the turn scope, and replaces rather than double-counting on local turn retry.
 	turnCtx := telemetry.WithProtocolConversionScope(context.Background())
 	leaseCross := &streamReplayTestLease{events: [][]byte{completedFrame}}
-	portCross := &streamReplayTestPort{dialect: convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 99}}
+	portCross := &streamReplayTestPort{dialect: ir.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 99}}
 	resCross, err := RelayTurn(turnCtx, portCross, leaseCross, ClientPayload{
 		PayloadRaw:    carrierPayload,
 		PayloadBytes:  len(carrierPayload),
@@ -480,7 +482,7 @@ func TestRelayTurn_LocalRetryClosesFailedFirstAttemptWithReplaySnapshot(t *testi
 	turnCtx := attempt.context(root, 1)
 	reqID := telemetry.RequestIDValue(turnCtx)
 
-	port := &streamReplayTestPort{dialect: convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 99}}
+	port := &streamReplayTestPort{dialect: ir.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 99}}
 	payload := ClientPayload{
 		PayloadRaw:    carrierPayload,
 		PayloadBytes:  len(carrierPayload),
@@ -537,7 +539,7 @@ func TestRelayTurn_LocalRetryClosesFailedFirstAttemptWithReplaySnapshot(t *testi
 // non-retryable, preventing duplicate turn execution when upstream already got
 // response.create. Later turns with an idle gap remain retryable on pre-event EOF.
 func TestRelayTurn_FreshConnectionReadFailureNotRetried(t *testing.T) {
-	port := &streamReplayTestPort{dialect: convert.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 99}}
+	port := &streamReplayTestPort{dialect: ir.Dialect{Name: "openai", ReplayScheme: ir.SchemeOpenAI, ProviderID: 99}}
 	payload := ClientPayload{
 		PayloadRaw:    []byte(`{"type":"response.create","model":"gpt-5.4"}`),
 		PayloadBytes:  len(`{"type":"response.create","model":"gpt-5.4"}`),
@@ -563,4 +565,30 @@ func TestRelayTurn_FreshConnectionReadFailureNotRetried(t *testing.T) {
 	}, nil)
 	require.Error(t, turnTwoErr)
 	require.True(t, IsIngressTurnRetryable(turnTwoErr))
+}
+
+// TestRelayTurnUsageBeforeEOF verifies that a lost upstream connection
+// preserves measured work without synthesizing a completed terminal.
+func TestRelayTurnUsageBeforeEOF(t *testing.T) {
+	port := &partialUsagePort{streamReplayTestPort: &streamReplayTestPort{dialect: ir.Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 42}}}
+	lease := &streamReplayTestLease{events: [][]byte{
+		[]byte(`{"type":"response.output_text.delta","delta":"visible"}`),
+		[]byte(`{"type":"response.in_progress","response":{"id":"resp_usage","usage":{"input_tokens":5,"output_tokens":2}}}`),
+	}}
+	body := []byte(`{"type":"response.create","model":"gpt-5.4","input":"hello"}`)
+	result, err := RelayTurn(t.Context(), port, lease, ClientPayload{PayloadRaw: body, PayloadBytes: len(body), OriginalModel: "gpt-5.4", RoutingModel: "gpt-5.4"}, 1, StreamOptions{ProviderID: 42, ReadTimeout: time.Second, WriteTimeout: time.Second}, nil)
+	require.ErrorIs(t, err, io.EOF)
+	require.NotNil(t, result)
+	require.Equal(t, protocol.UsageValid, result.UsageState)
+	require.EqualValues(t, 5, result.Usage.InputTokens)
+	require.EqualValues(t, 2, result.Usage.OutputTokens)
+	require.Empty(t, result.UpstreamTerminalEvent)
+}
+
+func (*partialUsagePort) ShouldParseUsage(event string) bool {
+	return wire.WSEventShouldParseUsage(event)
+}
+
+func (*partialUsagePort) ParseUsage(data []byte, usage *wire.ForwardUsage) protocol.UsageState {
+	return wire.ObserveWSUsage(data, usage)
 }

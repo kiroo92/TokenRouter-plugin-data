@@ -11,9 +11,12 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	gatewayexchange "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/exchange"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -22,7 +25,6 @@ import (
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
-	openaiws "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws"
 )
 
 // openai_ws_forwarder.go resolves WebSocket turn models, transport budgets,
@@ -39,17 +41,8 @@ import (
 // the response ID's first group so follow-up HTTP or WebSocket requests can
 // verify same-user ownership and group isolation.
 
-// Handshake state and diagnostic limits identify retained turn metadata and bound
-// payload summaries; idle and store mode values name session transport policies.
-const (
-	openAIWSTurnStateHeader               = "x-codex-turn-state" // opaque continuation state header
-	openAIWSPayloadKeySizeTopN            = 6                    // largest payload fields reported
-	openAIWSPassthroughIdleTimeoutDefault = time.Hour            // fallback relay idle duration
-
-	openAIWSStoreDisabledConnModeStrict   = "strict"   // require saved connection affinity
-	openAIWSStoreDisabledConnModeAdaptive = "adaptive" // adapt after selected transport failures
-	openAIWSStoreDisabledConnModeOff      = "off"      // disable forced connection replacement
-)
+// openAIWSPassthroughIdleTimeoutDefault configures relay lifecycle fallback.
+const openAIWSPassthroughIdleTimeoutDefault = time.Hour // fallback relay idle duration
 
 // openAIWSIngressPreflightPingIdle delays pooled health probes after a clean turn
 // so immediately following requests reuse the connection without another ping.
@@ -62,8 +55,7 @@ func openAIWSFastModePolicyContext(ctx context.Context, hooks *gatewayws.OpenAII
 	if hooks == nil || hooks.ResolveFastModePolicy == nil {
 		return ctx
 	}
-	return gatewayprovider.
-		WithAPIKeyFastModePolicy(ctx, hooks.ResolveFastModePolicy(turn))
+	return modelinput.WithAPIKeyFastModePolicy(ctx, hooks.ResolveFastModePolicy(turn))
 }
 
 // resolveOpenAIWSTurnModels returns routing and provider-normalized upstream
@@ -86,8 +78,8 @@ func resolveOpenAIWSTurnModels(provider *gatewayprovider.ExecutionProvider, hook
 		routingModel = strings.TrimSpace(resolved)
 	}
 	if routingModel == "" {
-		return "", "", gatewayhttp.NewOpenAIWSClientCloseError(
-			coderws.StatusPolicyViolation,
+		return "", "", gatewayws.NewClientCloseError(
+			int(coderws.StatusPolicyViolation),
 			"model is required in response.create payload",
 			nil,
 		)
@@ -103,17 +95,6 @@ func resolveOpenAIWSTurnModels(provider *gatewayprovider.ExecutionProvider, hook
 		upstreamModel = routingModel
 	}
 	return routingModel, upstreamModel, nil
-}
-
-// SnapshotOpenAIWSPoolMetrics returns current counters from the shared
-// connection pool. An unavailable pool returns a zero snapshot; this accessor
-// asks Connections for the pool and may trigger its lazy creation.
-func (s *OpenAIWebSocketExecutor) SnapshotOpenAIWSPoolMetrics() openaiws.WSPoolMetricsSnapshot {
-	pool := s.Connections.Pool()
-	if pool == nil {
-		return openaiws.WSPoolMetricsSnapshot{}
-	}
-	return pool.SnapshotMetrics()
 }
 
 // OpenAIHTTPResponseStickyTTL returns response-ID affinity lifetime for the
@@ -229,8 +210,8 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseIdentity(ctx context.Conte
 	// Synthetic local warmup IDs have no server-stored upstream state; omit
 	// provider affinity so a reconnected movable turn strips the local ID cleanly.
 	if s.State != nil && provider != nil && provider.Record.ID > 0 && !strings.HasPrefix(responseID, "resp_ws_warmup_") {
-		groupID := gatewayhttp.OpenAIResponseGroupID(c)
-		gatewayprovider.LogOpenAIWSBindResponseProviderWarn(
+		groupID := gatewayexchange.OpenAIResponseGroupID(c)
+		transport.LogOpenAIWSBindResponseProviderWarn(
 			groupID,
 			provider.Record.ID,
 			responseID,
@@ -272,7 +253,7 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.C
 		return
 	}
 	if s.State != nil && apiKey.ID > 0 {
-		groupID := gatewayhttp.OpenAIResponseGroupID(c)
+		groupID := gatewayexchange.OpenAIResponseGroupID(c)
 		// Record user/Key ownership independently of group-isolation persistence so
 		// follow-up HTTP and WebSocket continuations can authorize the same user.
 		if err := s.State.BindHTTPResponseOwner(persistCtx, groupID, responseID, userID, apiKey.ID, s.OpenAIHTTPResponseStickyTTL()); err != nil {
@@ -281,12 +262,12 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.C
 				zap.Int64("group_id", groupID),
 				zap.Int64("user_id", userID),
 				zap.Int64("api_key_id", apiKey.ID),
-				zap.String("response_id", gatewayprovider.TruncateOpenAIWSLogValue(responseID, gatewayprovider.OpenAIWSIDValueMaxLen)),
+				zap.String("response_id", transport.TruncateOpenAIWSLogValue(responseID, transport.OpenAIWSIDValueMaxLen)),
 				zap.Error(err),
 			)
 		}
 	}
-	responseHash, _ := scheduler.DeriveSessionHashes(responseID)
+	responseHash := scheduler.DeriveSessionHash(responseID)
 	if responseHash == "" {
 		return
 	}
@@ -299,7 +280,7 @@ func (s *OpenAIWebSocketExecutor) bindOpenAIWSResponseSessionOwner(ctx context.C
 // incomplete events with nonempty bytes. Other events return nil. The body is
 // copied; standalone errors derive their HTTP status while failed and
 // incomplete observations use 502.
-func buildOpenAIWSUpstreamWarning(eventType string, message []byte) *forwardcore.UpstreamWarning {
+func buildOpenAIWSUpstreamWarning(eventType string, message []byte) *gatewayexecution.UpstreamWarning {
 	if !openAIWSEventMayCarryUpstreamWarning(eventType) || len(message) == 0 {
 		return nil
 	}
@@ -307,7 +288,7 @@ func buildOpenAIWSUpstreamWarning(eventType string, message []byte) *forwardcore
 	if strings.TrimSpace(eventType) == "error" {
 		statusCode = openai.WSErrorHTTPStatus(message)
 	}
-	return &forwardcore.UpstreamWarning{
+	return &gatewayexecution.UpstreamWarning{
 		StatusCode:   statusCode,
 		ResponseBody: append([]byte(nil), message...),
 		Message:      extractOpenAIWSUpstreamWarningMessage(message),

@@ -5,6 +5,7 @@ import (
 	"context"
 	"image"
 	"image/png"
+	"io"
 	"testing"
 	"time"
 
@@ -18,12 +19,16 @@ import (
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	creativeprovider "github.com/TokenFlux/TokenRouter/internal/creative/provider"
 	creativeredis "github.com/TokenFlux/TokenRouter/internal/creative/rediscache"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	catalogtestkit "github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Generated output is delivered through production Redis queue and transient
@@ -188,6 +193,13 @@ func (r *smokeFakeRunRepo) TransitionCreativeRunStatus(ctx context.Context, runI
 		return creative.ErrCreativeInvalidTransition
 	}
 	run.Status = toStatus
+	if toStatus == creative.CreativeRunStatusReleasePending {
+		run.DispatchPending = false
+		run.NextReconcileAt = nil
+		if opts.CountAttempt {
+			run.AttemptCount++
+		}
+	}
 	if opts.ReleaseTargetStatus != "" {
 		run.ReleaseTargetStatus = opts.ReleaseTargetStatus
 	}
@@ -314,16 +326,19 @@ func (r *smokeFakeRunRepo) ListCreativeRunsDueForTransientCleanup(ctx context.Co
 	return nil, nil
 }
 
-// IncrementCreativeRunAttempt increases and returns the execution attempt count
-// for a stored run. An absent run reports ErrCreativeRunNotFound; this memory
-// update participates only in the sequential smoke attempt.
-func (r *smokeFakeRunRepo) IncrementCreativeRunAttempt(ctx context.Context, runID string) (int, error) {
-	run, ok := r.runs[runID]
-	if !ok {
-		return 0, creative.ErrCreativeRunNotFound
+// ScheduleCreativeRunRetry commits an execution retry for the current attempt.
+func (r *smokeFakeRunRepo) ScheduleCreativeRunRetry(ctx context.Context, id string, attempt int, dispatched bool, due time.Time) error {
+	run := r.runs[id]
+	if run == nil {
+		return creative.ErrCreativeRunNotFound
+	}
+	if run.DispatchPending != dispatched || run.AttemptCount != attempt {
+		return creative.ErrCreativeInvalidTransition
 	}
 	run.AttemptCount++
-	return run.AttemptCount, nil
+	run.DispatchPending = false
+	run.NextReconcileAt = &due
+	return nil
 }
 
 // IncrementCreativeRunSettlementAttempt increases and returns the stored
@@ -374,6 +389,7 @@ func (r *smokeFakeRunRepo) MarkCreativeRunProviderSucceeded(ctx context.Context,
 	if providerID > 0 {
 		run.ProviderID = &providerID
 	}
+	run.DispatchPending = false
 	run.ProviderResultRecordedAt = &now
 	if run.Status == creative.CreativeRunStatusRunning {
 		run.Status = creative.CreativeRunStatusProviderSucceeded
@@ -414,7 +430,7 @@ func (r *smokeFakeBillingRepo) Reserve(ctx context.Context, cmd *billingcore.Tas
 // because this fixture does not store billing idempotency records.
 func (r *smokeFakeBillingRepo) Capture(ctx context.Context, cmd *billingcore.TaskFundsCommand) (*billingcore.TaskFundsResult, error) {
 	r.captureN++
-	return &billingcore.TaskFundsResult{Applied: true, ActualAmountUSD: cmd.ActualBaseAmountUSD}, nil
+	return &billingcore.TaskFundsResult{Applied: true, BaseAmountUSD: cmd.ActualBaseAmountUSD, BalanceAmountUSD: cmd.ActualBaseAmountUSD, BillingAllocations: []billingcore.BillingAllocation{{Type: billingcore.BillingAllocationTypeBalance, AmountUSD: cmd.ActualBaseAmountUSD}}, ActualAmountUSD: cmd.ActualBaseAmountUSD}, nil
 }
 
 // Release counts each invocation and reports a successful applied release. The
@@ -428,10 +444,10 @@ func (r *smokeFakeBillingRepo) Release(ctx context.Context, cmd *billingcore.Tas
 // Prepare supplies provider 55, Gemini platform and the run's model for the
 // fixed executor. Its release callback is empty because this fixture acquires
 // no scheduler capacity or provider resource.
-func (e *smokeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRun) (*creative.CreativeExecution, error) {
+func (e *smokeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRun, _ gatewayimage.TaskPayload) (*creative.CreativeExecution, error) {
 	return &creative.CreativeExecution{
 		ProviderID:    55,
-		Platform:      creative.PlatformGemini,
+		Platform:      capability.PlatformGemini,
 		Target:        e,
 		UpstreamModel: run.Model,
 		ReleaseFunc:   func() {},
@@ -441,9 +457,9 @@ func (e *smokeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRu
 // Execute returns one nonempty output labelled image/png with provider 55. The
 // bytes are an opaque transport fixture; the smoke assertion compares their
 // content and MIME instead of decoding a generated image.
-func (e *smokeFakeExecutor) Execute(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
-	return &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("smoke-image-bytes"), Mime: "image/png"}},
+func (e *smokeFakeExecutor) Execute(ctx context.Context, run creative.CreativeRun, payload gatewayimage.TaskPayload) (*gatewayimage.ExecuteResult, error) {
+	return &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("smoke-image-bytes"), Mime: "image/png"}},
 		ProviderID: 55,
 	}, nil
 }
@@ -458,7 +474,7 @@ func (r *smokeFakeManagedKeyRepo) GetManagedKeyByUserAndGroup(ctx context.Contex
 	if r.key != nil {
 		return r.key, nil
 	}
-	return nil, apikey.ErrAPIKeyNotFound
+	return nil, billingcore.ErrAPIKeyNotFound
 }
 
 // CreateManagedKey assigns fixture ID 900 to the supplied nonnil key and
@@ -481,7 +497,7 @@ func (r *smokeFakeUserRepo) GetByID(ctx context.Context, id int64) (creative.Use
 // identifier and unit rate. Generate and edit are allowed for Gemini, while the
 // fixture accepts every group lookup.
 func (r *smokeFakeGroupRepo) GetByIDLite(ctx context.Context, id int64) (*creative.GroupView, error) {
-	return &creative.GroupView{ID: id, Name: "Smoke Group", Active: true, AllowImageGeneration: true, RateMultiplier: 1, Operations: map[string][]string{creative.PlatformGemini: {creative.CreativeOperationGenerate, creative.CreativeOperationEdit}}}, nil
+	return &creative.GroupView{ID: id, Name: "Smoke Group", Active: true, AllowsProtocol: func(protocol.ProtocolID) bool { return true }, RateMultiplier: 1, Operations: map[string][]string{capability.PlatformGemini: {gatewayimage.OperationGenerate, gatewayimage.OperationEdit}}}, nil
 }
 
 // ListActive returns no catalog groups for the direct-request smoke fixture.
@@ -492,8 +508,8 @@ func (r *smokeFakeGroupRepo) ListActive(context.Context) ([]creative.GroupView, 
 // ListSchedulableByGroupIDAndPlatform returns one active Gemini provider whose
 // model maps to itself. The supplied filters are ignored, keeping this fixture
 // focused on the scenario's single configured route.
-func (r *smokeFakeProviderRepo) ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]creative.CatalogProvider, error) {
-	return []creative.CatalogProvider{creativeprovider.CatalogProvider(&provider.Record{ID: 55, Platform: "gemini", Type: "apikey", Status: billingcore.StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{"gemini-3.1-flash-image": "gemini-3.1-flash-image"}}})}, nil
+func (r *smokeFakeProviderRepo) ListSchedulableByGroupIDAndPlatform(context.Context, int64, string) ([]gatewayimage.CatalogProvider, error) {
+	return []gatewayimage.CatalogProvider{catalogue.CreativeCatalogProvider(&provider.Record{ID: 55, Platform: "gemini", Type: "apikey", Status: billingcore.StatusActive, Schedulable: true, Credentials: map[string]any{"model_mapping": map[string]any{"gemini-3.1-flash-image": "gemini-3.1-flash-image"}}})}, nil
 }
 
 // GetByUserAndGroup returns no user-group rate override and no error for any
@@ -514,7 +530,7 @@ func (smokeCreativeSettingReader) GetCreativeModelSettings(context.Context) []cr
 	return []creative.CreativeModelSetting{{
 		GroupID:    12,
 		Model:      "gemini-3.1-flash-image",
-		Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit},
+		Operations: []string{gatewayimage.OperationGenerate, gatewayimage.OperationEdit},
 	}}
 }
 
@@ -570,10 +586,10 @@ func TestCreativeFullChainSmoke(t *testing.T) {
 	managed := apikey.ManagedKeys{Store: &smokeFakeManagedKeyRepo{}, Prefix: cfg.APIKey.Prefix, ManagedBy: creative.CreativeManagedBy, NamePrefix: "creative-studio"}
 	// Use a fixed image price to exercise nonzero funding capture.
 	price := 0.02
-	prices := billingtestkit.SharedPriceResolver(billingtestkit.Calculator(nil, nil), 12, pricing.DefaultBillingSettings(), []routing.ModelPricingEntry{{Models: []string{"*"}, BillingMode: routing.BillingModeImage, PerRequestPrice: &price}})
+	prices := billingtestkit.SharedPriceResolver(billingtestkit.Calculator(nil, nil), 12, pricing.DefaultBillingSettings(), []pricing.ModelPricingEntry{{Models: []string{"*"}, BillingMode: pricing.BillingModeImage, PerRequestPrice: &price}})
 	svc := &creative.Public{
 		Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}},
-		Repo:       repo, UserRepo: &smokeFakeUserRepo{}, ProviderRepo: &smokeFakeProviderRepo{}, GroupRepo: &smokeFakeGroupRepo{}, UserGroupRateRepo: &smokeFakeRateRepo{}, Queue: queue, TransientStore: store, Results: results, Settings: smokeCreativeSettingReader{}, UserNotFound: identity.ErrUserNotFound,
+		Repo:       repo, UserRepo: &smokeFakeUserRepo{}, ProviderRepo: &smokeFakeProviderRepo{}, GroupRepo: &smokeFakeGroupRepo{}, UserGroupRateRepo: &smokeFakeRateRepo{}, Queue: queue, TransientStore: store, Results: results, Settings: smokeCreativeSettingReader{}, UserNotFound: billingcore.ErrUserNotFound,
 		Options: creative.PublicOptions{Enabled: cfg.Creative.Enabled, MaxAssetBytes: cfg.Creative.MaxAssetBytes, MaxTotalInputBytes: cfg.Creative.MaxTotalInputBytes, MaxPromptChars: cfg.Creative.MaxPromptChars, DefaultImageSize: cfg.Creative.DefaultImageSize},
 		EnsureKey: func(ctx context.Context, u, g int64) (int64, error) {
 			key, err := managed.Ensure(ctx, u, g)
@@ -602,15 +618,15 @@ func TestCreativeFullChainSmoke(t *testing.T) {
 	created, err := svc.CreateRun(ctx, scope, creative.CreateCreativeRunParamsPublic{
 		GroupID:      12,
 		Model:        "gemini-3.1-flash-image",
-		Operation:    creative.CreativeOperationGenerate,
+		Operation:    gatewayimage.OperationGenerate,
 		Prompt:       "smoke prompt",
-		SourceImages: []creative.CreativeInputImage{{Bytes: png, Mime: "image/png"}},
+		SourceImages: []gatewayimage.InputImage{{Bytes: png, Mime: "image/png"}},
 		ImageSize:    "1K",
 	}, "smoke-idem-key")
 	require.NoError(t, err)
 	require.Equal(t, creative.CreativeRunStatusQueued, created.Status)
 	runID := created.ID
-	require.Equal(t, creative.PlatformGemini, repo.runs[runID].Platform)
+	require.Equal(t, capability.PlatformGemini, repo.runs[runID].Platform)
 
 	// RunOnce reserves the queued task and joins its heartbeat before
 	// returning; the following shared-memory assertions therefore observe
@@ -623,7 +639,9 @@ func TestCreativeFullChainSmoke(t *testing.T) {
 	// Retrieve the generated output bytes.
 	content, err := svc.GetOutputContent(ctx, scope, runID, 0)
 	require.NoError(t, err)
-	require.Equal(t, []byte("smoke-image-bytes"), content.Content)
+	outputBytes, err := io.ReadAll(content.Content)
+	require.NoError(t, err)
+	require.Equal(t, []byte("smoke-image-bytes"), outputBytes)
 	require.Equal(t, "image/png", content.ContentType)
 
 	// Check acknowledgment metadata before reading Redis directly so the
@@ -631,7 +649,7 @@ func TestCreativeFullChainSmoke(t *testing.T) {
 	// temporary output bytes.
 	require.NoError(t, svc.AckOutput(ctx, scope, runID, 0))
 	require.Equal(t, creative.CreativeRunOutputStatusAcked, repo.outputs[runID][0].Status)
-	_, err = store.LoadOutput(ctx, runID, 0)
+	_, err = store.OpenOutput(ctx, runID, 0)
 	require.Error(t, err, "ack 后临时输出必须已删除")
 
 	// The reread reports expiry because the output is acknowledged,
@@ -705,6 +723,11 @@ func (r *smokeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id string,
 // result_lost when delivery is lost. Invalid completion returns first, while
 // the lost flag directly replaces the completed memory status for this fixture.
 func (r *smokeFakeRunRepo) CompleteProviderOutcome(ctx context.Context, id string, cost float64, lost bool, now time.Time) error {
+	if run := r.runs[id]; run != nil && run.Status == creative.CreativeRunStatusCancelled && run.ProviderResultRecordedAt != nil {
+		run.ActualCost = &cost
+		run.CompletedAt = &now
+		return nil
+	}
 	if err := r.MarkCreativeRunSucceeded(ctx, id, cost, now); err != nil {
 		return err
 	}
@@ -714,5 +737,17 @@ func (r *smokeFakeRunRepo) CompleteProviderOutcome(ctx context.Context, id strin
 	if lost {
 		r.runs[id].Status = creative.CreativeRunStatusResultLost
 	}
+	return nil
+}
+
+func (r *smokeFakeRunRepo) SetDispatchPending(ctx context.Context, id string, pending bool) error {
+	run := r.runs[id]
+	if run == nil {
+		return creative.ErrCreativeRunNotFound
+	}
+	if run.DispatchPending == pending {
+		return creative.ErrCreativeInvalidTransition
+	}
+	run.DispatchPending = pending
 	return nil
 }

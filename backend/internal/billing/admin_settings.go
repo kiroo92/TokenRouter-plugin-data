@@ -23,14 +23,9 @@ import (
 // rates and reminder switches stored by the administrator settings
 // participant.
 const (
-	SettingKeyBalanceIconSVG                  = "balance_icon_svg"
-	SettingKeyBalanceUnitName                 = "balance_unit_name"
-	SettingKeyBalanceUnitSymbol               = "balance_unit_symbol"
 	SettingKeyDefaultBalance                  = "default_balance"
 	SettingKeyDefaultSubscriptions            = "default_subscriptions"
-	SettingKeyReasoningPointRMBUnitPrice      = "reasoning_point_rmb_unit_price"
 	SettingKeySubscriptionExpiryNotifyEnabled = "subscription_expiry_notify_enabled"
-	SettingKeyUSDExchangeRate                 = "usd_exchange_rate"
 )
 
 // AdminSettings contains balance display, default entitlement, and notification settings.
@@ -49,13 +44,13 @@ type AdminSettings struct {
 	ReasoningPointRMBUnitPrice      float64                      `json:"reasoning_point_rmb_unit_price"`     // RMB per reasoning point
 	SubscriptionExpiryNotifyEnabled bool                         `json:"subscription_expiry_notify_enabled"` // subscription expiry reminder switch
 	USDExchangeRate                 float64                      `json:"usd_exchange_rate"`                  // RMB per USD
-	// ChatCostGuardEnabled, ChatCostGuardMaxRequestCost,
-	// ChatCostGuardOverdraftTolerance, and ChatCostGuardEstimateMultiplier configure
-	// pre-flight chat cost estimation and concurrent in-flight holds.
-	ChatCostGuardEnabled            bool    `json:"chat_cost_guard_enabled"`             // enables chat cost precheck and holds
-	ChatCostGuardMaxRequestCost     float64 `json:"chat_cost_guard_max_request_cost"`    // global single-request cap, 0 disables
-	ChatCostGuardOverdraftTolerance float64 `json:"chat_cost_guard_overdraft_tolerance"` // allowed overdraft buffer for positive accounts
-	ChatCostGuardEstimateMultiplier float64 `json:"chat_cost_guard_estimate_multiplier"` // safety multiplier applied to base estimate
+	// APICostGuardEnabled, APICostGuardMaxRequestCost,
+	// APICostGuardOverdraftTolerance, and APICostGuardEstimateMultiplier configure
+	// pre-flight API cost estimation and concurrent in-flight holds.
+	APICostGuardEnabled            bool    `json:"api_cost_guard_enabled"`             // enables API cost precheck and holds
+	APICostGuardMaxRequestCost     float64 `json:"api_cost_guard_max_request_cost"`    // global single-request cap, 0 disables
+	APICostGuardOverdraftTolerance float64 `json:"api_cost_guard_overdraft_tolerance"` // allowed overdraft buffer for positive accounts
+	APICostGuardEstimateMultiplier float64 `json:"api_cost_guard_estimate_multiplier"` // safety multiplier applied to base estimate
 }
 
 // PrepareAdminSettings normalizes the supplied non-nil settings in place and
@@ -66,12 +61,9 @@ type AdminSettings struct {
 // retained as supplied.
 func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	updates := map[string]string{}
-	settings.BalanceUnitName = strings.TrimSpace(settings.BalanceUnitName)
+	settings.BalanceUnitName = NormalizeBalanceUnitName(settings.BalanceUnitName)
 	settings.BalanceUnitSymbol = strings.TrimSpace(settings.BalanceUnitSymbol)
 	settings.BalanceIconSVG = strings.TrimSpace(settings.BalanceIconSVG)
-	if settings.BalanceUnitName == "" {
-		settings.BalanceUnitName = "USD"
-	}
 	if settings.BalanceUnitSymbol == "" {
 		settings.BalanceUnitSymbol = "$"
 	}
@@ -81,16 +73,16 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	if settings.USDExchangeRate < 0 {
 		settings.USDExchangeRate = 0
 	}
-	if settings.ChatCostGuardEstimateMultiplier == 0 {
-		settings.ChatCostGuardEstimateMultiplier = DefaultChatCostGuardEstimateMultiplier
+	if settings.APICostGuardEstimateMultiplier == 0 {
+		settings.APICostGuardEstimateMultiplier = DefaultAPICostGuardEstimateMultiplier
 	}
-	costGuard := ChatCostGuardSettings{
-		Enabled:            settings.ChatCostGuardEnabled,
-		MaxRequestCost:     settings.ChatCostGuardMaxRequestCost,
-		OverdraftTolerance: settings.ChatCostGuardOverdraftTolerance,
-		EstimateMultiplier: settings.ChatCostGuardEstimateMultiplier,
+	costGuard := APICostGuardSettings{
+		Enabled:            settings.APICostGuardEnabled,
+		MaxRequestCost:     settings.APICostGuardMaxRequestCost,
+		OverdraftTolerance: settings.APICostGuardOverdraftTolerance,
+		EstimateMultiplier: settings.APICostGuardEstimateMultiplier,
 	}
-	if err := ValidateChatCostGuardSettings(costGuard); err != nil {
+	if err := ValidateAPICostGuardSettings(costGuard); err != nil {
 		return nil, err
 	}
 	// Eight decimal places match the persisted settings amount format and keep
@@ -101,19 +93,19 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 		return nil, fmt.Errorf("marshal default subscriptions: %w", err)
 	}
 	updates[SettingKeyDefaultSubscriptions] = string(defaultSubsJSON)
-	updates[SettingKeyBalanceUnitName] = settings.BalanceUnitName
-	updates[SettingKeyBalanceUnitSymbol] = settings.BalanceUnitSymbol
-	updates[SettingKeyBalanceIconSVG] = settings.BalanceIconSVG
-	updates[SettingKeyReasoningPointRMBUnitPrice] = strconv.FormatFloat(settings.ReasoningPointRMBUnitPrice, 'f', 8, 64)
-	updates[SettingKeyUSDExchangeRate] = strconv.FormatFloat(settings.USDExchangeRate, 'f', 8, 64)
-	updates[SettingKeyBalanceLowNotifyEnabled] = strconv.FormatBool(settings.BalanceLowNotifyEnabled)
-	updates[SettingKeyBalanceLowNotifyThreshold] = strconv.FormatFloat(settings.BalanceLowNotifyThreshold, 'f', 8, 64)
-	updates[SettingKeyBalanceLowNotifyRechargeURL] = settings.BalanceLowNotifyRechargeURL
+	updates[settingvalues.SettingKeyBalanceUnitName] = settings.BalanceUnitName
+	updates[settingvalues.SettingKeyBalanceUnitSymbol] = settings.BalanceUnitSymbol
+	updates[settingvalues.SettingKeyBalanceIconSVG] = settings.BalanceIconSVG
+	updates[settingvalues.SettingKeyReasoningPointRMBUnitPrice] = strconv.FormatFloat(settings.ReasoningPointRMBUnitPrice, 'f', 8, 64)
+	updates[settingvalues.SettingKeyUSDExchangeRate] = strconv.FormatFloat(settings.USDExchangeRate, 'f', 8, 64)
+	updates[settingvalues.SettingKeyBalanceLowNotifyEnabled] = strconv.FormatBool(settings.BalanceLowNotifyEnabled)
+	updates[settingvalues.SettingKeyBalanceLowNotifyThreshold] = strconv.FormatFloat(settings.BalanceLowNotifyThreshold, 'f', 8, 64)
+	updates[settingvalues.SettingKeyBalanceLowNotifyRechargeURL] = settings.BalanceLowNotifyRechargeURL
 	updates[SettingKeySubscriptionExpiryNotifyEnabled] = strconv.FormatBool(settings.SubscriptionExpiryNotifyEnabled)
-	updates[SettingKeyChatCostGuardEnabled] = strconv.FormatBool(costGuard.Enabled)
-	updates[SettingKeyChatCostGuardMaxRequestCost] = strconv.FormatFloat(costGuard.MaxRequestCost, 'f', 8, 64)
-	updates[SettingKeyChatCostGuardOverdraftTolerance] = strconv.FormatFloat(costGuard.OverdraftTolerance, 'f', 8, 64)
-	updates[SettingKeyChatCostGuardEstimateMultiplier] = strconv.FormatFloat(costGuard.EstimateMultiplier, 'f', 4, 64)
+	updates[SettingKeyAPICostGuardEnabled] = strconv.FormatBool(costGuard.Enabled)
+	updates[SettingKeyAPICostGuardMaxRequestCost] = strconv.FormatFloat(costGuard.MaxRequestCost, 'f', 8, 64)
+	updates[SettingKeyAPICostGuardOverdraftTolerance] = strconv.FormatFloat(costGuard.OverdraftTolerance, 'f', 8, 64)
+	updates[SettingKeyAPICostGuardEstimateMultiplier] = strconv.FormatFloat(costGuard.EstimateMultiplier, 'f', 4, 64)
 	return updates, nil
 }
 
@@ -123,18 +115,14 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 // remain zero, and expiry reminders stay enabled unless the switch is
 // recognized as false.
 func ReadAdminSettings(settings map[string]string, defaultBalance func() float64) *AdminSettings {
-	balanceUnitName := strings.TrimSpace(settings[SettingKeyBalanceUnitName])
-	if balanceUnitName == "" {
-		balanceUnitName = "USD"
-	}
-	balanceUnitSymbol := strings.TrimSpace(settings[SettingKeyBalanceUnitSymbol])
+	balanceUnitSymbol := strings.TrimSpace(settings[settingvalues.SettingKeyBalanceUnitSymbol])
 	if balanceUnitSymbol == "" {
 		balanceUnitSymbol = "$"
 	}
 	result := &AdminSettings{}
-	result.BalanceUnitName = balanceUnitName
+	result.BalanceUnitName = NormalizeBalanceUnitName(settings[settingvalues.SettingKeyBalanceUnitName])
 	result.BalanceUnitSymbol = balanceUnitSymbol
-	result.BalanceIconSVG = strings.TrimSpace(settings[SettingKeyBalanceIconSVG])
+	result.BalanceIconSVG = strings.TrimSpace(settings[settingvalues.SettingKeyBalanceIconSVG])
 	if balance, err := strconv.ParseFloat(settings[SettingKeyDefaultBalance], 64); err == nil {
 		result.DefaultBalance = balance
 	} else {
@@ -145,26 +133,26 @@ func ReadAdminSettings(settings map[string]string, defaultBalance func() float64
 	// Malformed or negative conversion settings leave both numeric fields at
 	// zero; administrator reads expose these values for correction before their
 	// marketplace use.
-	if price, err := strconv.ParseFloat(settings[SettingKeyReasoningPointRMBUnitPrice], 64); err == nil && price >= 0 {
+	if price, err := strconv.ParseFloat(settings[settingvalues.SettingKeyReasoningPointRMBUnitPrice], 64); err == nil && price >= 0 {
 		result.ReasoningPointRMBUnitPrice = price
 	}
-	if rate, err := strconv.ParseFloat(settings[SettingKeyUSDExchangeRate], 64); err == nil && rate >= 0 {
+	if rate, err := strconv.ParseFloat(settings[settingvalues.SettingKeyUSDExchangeRate], 64); err == nil && rate >= 0 {
 		result.USDExchangeRate = rate
 	}
 	result.DefaultSubscriptions = ParseDefaultSubscriptions(settings[SettingKeyDefaultSubscriptions])
-	result.BalanceLowNotifyEnabled = settings[SettingKeyBalanceLowNotifyEnabled] == "true"
+	result.BalanceLowNotifyEnabled = settings[settingvalues.SettingKeyBalanceLowNotifyEnabled] == "true"
 	// An invalid or negative saved alert threshold leaves the zero value, which
 	// the notification service treats as a disabled threshold.
-	if v, err := strconv.ParseFloat(settings[SettingKeyBalanceLowNotifyThreshold], 64); err == nil && v >= 0 {
+	if v, err := strconv.ParseFloat(settings[settingvalues.SettingKeyBalanceLowNotifyThreshold], 64); err == nil && v >= 0 {
 		result.BalanceLowNotifyThreshold = v
 	}
-	result.BalanceLowNotifyRechargeURL = settings[SettingKeyBalanceLowNotifyRechargeURL]
+	result.BalanceLowNotifyRechargeURL = settings[settingvalues.SettingKeyBalanceLowNotifyRechargeURL]
 	result.SubscriptionExpiryNotifyEnabled = !settingvalues.IsExplicitFalse(settings[SettingKeySubscriptionExpiryNotifyEnabled])
-	costGuard := ParseChatCostGuardSettings(settings)
-	result.ChatCostGuardEnabled = costGuard.Enabled
-	result.ChatCostGuardMaxRequestCost = costGuard.MaxRequestCost
-	result.ChatCostGuardOverdraftTolerance = costGuard.OverdraftTolerance
-	result.ChatCostGuardEstimateMultiplier = costGuard.EstimateMultiplier
+	costGuard := ParseAPICostGuardSettings(settings)
+	result.APICostGuardEnabled = costGuard.Enabled
+	result.APICostGuardMaxRequestCost = costGuard.MaxRequestCost
+	result.APICostGuardOverdraftTolerance = costGuard.OverdraftTolerance
+	result.APICostGuardEstimateMultiplier = costGuard.EstimateMultiplier
 	return result
 }
 
@@ -179,7 +167,11 @@ func ReadBalanceUnitName(ctx context.Context, store interface {
 	GetValue(context.Context, string) (string, error)
 },
 ) string {
-	value := locale.ReadSettingText(ctx, store, SettingKeyBalanceUnitName, "USD")
+	return NormalizeBalanceUnitName(locale.ReadSettingText(ctx, store, settingvalues.SettingKeyBalanceUnitName, ""))
+}
+
+// NormalizeBalanceUnitName supplies the site default for an unset display unit.
+func NormalizeBalanceUnitName(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		// Whitespace-only labels become empty after trimming; use the administrator

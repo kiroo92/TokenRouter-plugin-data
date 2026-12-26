@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -100,7 +100,7 @@ type nativeReplayDialectResolver interface {
 	// ResolveNativeReplayDialect builds the target convert.Dialect for model and
 	// body on the selected WebSocket provider attempt. Catalog lookup failures
 	// return an error before the frame is admitted or forwarded upstream.
-	ResolveNativeReplayDialect(ctx context.Context, model string, body []byte) (convert.Dialect, error)
+	ResolveNativeReplayDialect(ctx context.Context, model string, body []byte) (ir.Dialect, error)
 }
 
 // PassthroughPort provides selected-provider protocol and transport operations
@@ -204,6 +204,8 @@ type PassthroughPort interface {
 	// MayContainModel identifies response labels eligible for client model
 	// metadata restoration.
 	MayContainModel(string) bool
+	// ClientFailure projects an accepted upstream error into the client protocol.
+	ClientFailure([]byte) []byte
 	// ReplaceModel restores supported model metadata from the provider identifier
 	// to the client identifier.
 	ReplaceModel([]byte, string, string) []byte
@@ -219,7 +221,7 @@ type PassthroughPort interface {
 	// Warning extracts optional upstream risk evidence from an event label and
 	// body. Nil suppresses the warning callback; recognized evidence reaches the
 	// turn hook before client model and tool restoration.
-	Warning(string, []byte) *forwardcore.UpstreamWarning
+	Warning(string, []byte) *gatewayexecution.UpstreamWarning
 	// BeforeWrite applies selected provider failure handling before a downstream
 	// text frame is delivered. The routing model and wroteDownstream state select
 	// pre-output failover versus current-session client presentation using
@@ -230,9 +232,6 @@ type PassthroughPort interface {
 	// session path; passthrough attempts a selected instruction before internal
 	// relay cancellation.
 	RelayClose(RelayExit, int) (int, string, bool)
-	// CloseError constructs the selected client-close instruction with its
-	// retained underlying cause.
-	CloseError(int, string, error) error
 	// FirstOutputFailure records provider timeout feedback and constructs a
 	// failover error for an expired first-output budget. Passthrough calls it for
 	// every such expiry before choosing client presentation. Later turns or
@@ -308,7 +307,7 @@ func prepareOutboundNativeReplay(ctx context.Context, port any, providerID int64
 		telemetry.ReplaceProtocolConversion(ctx, nil)
 		return body, nil
 	}
-	dialect := convert.Dialect{
+	dialect := ir.Dialect{
 		ReplayScheme: ir.SchemeOpenAI,
 		ProviderID:   providerID,
 	}

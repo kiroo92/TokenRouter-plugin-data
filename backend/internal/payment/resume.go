@@ -118,8 +118,10 @@ type ResumeTokenClaims struct {
 // WeChatPaymentResumeClaims carries signed payer identity and purchase inputs
 // for checkout continuation.
 type WeChatPaymentResumeClaims struct {
-	DiscountPayPercent float64 `json:"dp,omitempty"` // signed expected payable percentage
-	DiscountCode       string  `json:"dc,omitempty"` // signed subscription pricing code
+	DiscountPayPercent float64  `json:"dp,omitempty"`                  // signed expected payable percentage
+	DiscountCode       string   `json:"dc,omitempty"`                  // signed subscription pricing code
+	ExpectedPayAmount  *float64 `json:"expected_pay_amount,omitempty"` // confirmed fee-inclusive total
+	ExpectedCurrency   string   `json:"expected_currency,omitempty"`   // confirmed settlement currency
 	// TokenType is overwritten with the WeChat continuation discriminator on
 	// creation. Parsing requires that literal before treating the payload as
 	// payer/purchase context.
@@ -321,20 +323,6 @@ func VisibleMethodProviderKeyForSource(method, source string) (string, bool) {
 		return TypeEasyPay, NormalizeVisibleMethod(method) == TypeWxpay
 	default:
 		return "", false
-	}
-}
-
-// ResumeVisibleMethodEnabledSettingKey returns the Alipay/WeChat exposure
-// setting key for a normalized method. Other labels return empty, so settings
-// callers apply exposure rules only to the two supported visible method keys.
-func ResumeVisibleMethodEnabledSettingKey(method string) string {
-	switch NormalizeVisibleMethod(method) {
-	case TypeAlipay:
-		return SettingPaymentVisibleMethodAlipayEnabled
-	case TypeWxpay:
-		return SettingPaymentVisibleMethodWxpayEnabled
-	default:
-		return ""
 	}
 }
 

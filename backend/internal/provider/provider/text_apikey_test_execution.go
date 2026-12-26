@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -17,18 +18,9 @@ import (
 )
 
 // text_apikey_test_execution.go constructs and executes fixed-protocol Kimi,
-// Zhipu, and DeepSeek API-key probes with a mapped test model. Kimi, Zhipu, and
-// DeepSeek API-key probes derive a platform default model when the supplied
-// name is blank, then apply one provider mapping. The selected group route or
-// record protocol selects Messages, Responses, or Chat request construction and
-// matching stream parsing, with allowed header overrides applied after
-// authentication.
+// Zhipu, DeepSeek and MiniMax probes using the final model chosen by the caller.
 
-// Execute runs a fixed native-protocol probe for an API-key record. The
-// platform target supplies defaultModel for a blank request model; one
-// provider mapping follows that selection. Missing keys or models fail before
-// an upstream request.
-//
+// Execute sends one fixed-protocol request. The caller already resolved aliases.
 // The selected operation resolves its own endpoint and sampling attributes.
 // Messages, Responses, and Chat use their existing payloads and stream
 // readers, while platform continuation policy controls Responses storage
@@ -39,7 +31,6 @@ func (s *NativeProtocolTest) Execute(
 	value *providercore.Record,
 	modelID string,
 	prompt string,
-	defaultModel string,
 ) error {
 	if value == nil || value.Type != capability.ProviderTypeAPIKey {
 		return (TestStreamOutput{}).Error(c, "Text protocol tests require an API Key provider")
@@ -50,15 +41,11 @@ func (s *NativeProtocolTest) Execute(
 	}
 	testModelID := strings.TrimSpace(modelID)
 	if testModelID == "" {
-		testModelID = defaultModel
-	}
-	testModelID = mappedTestModel(value, testModelID)
-	if testModelID == "" {
 		return (TestStreamOutput{}).Error(c, "No test model available")
 	}
 
 	ctx := c.Context
-	protocol := (providercore.ProtocolTarget{Record: value, Protocol: c.ProtocolRoute.UpstreamProtocol}).GetAPIProtocol()
+	apiProtocol := (providercore.ProtocolTarget{Record: value, Protocol: c.ProtocolRoute.UpstreamProtocol}).GetAPIProtocol()
 	if c.ProtocolRoute.ClientProtocol != "" {
 		if _, err := resolveProbeType(ctx, s.Attributes, value, c.GroupID, testModelID, string(c.ProtocolRoute.UpstreamProtocol), providercore.ProviderTestTypeText); err != nil {
 			return (TestStreamOutput{}).Error(c, err.Error())
@@ -67,8 +54,9 @@ func (s *NativeProtocolTest) Execute(
 	var (
 		apiURL  string
 		payload any
+		wire    protocol.ProtocolID
 	)
-	switch protocol {
+	switch apiProtocol {
 	case providercore.APIProtocolAnthropic:
 		baseURL, err := s.ValidateURL((providercore.ProtocolTarget{Record: value}).GetAnthropicProtocolBaseURL())
 		if err != nil {
@@ -78,6 +66,7 @@ func (s *NativeProtocolTest) Execute(
 			return (TestStreamOutput{}).Error(c, hint)
 		}
 		apiURL = httpclient.BuildOpenAIEndpointURL(baseURL, "/v1/messages")
+		wire = protocol.ProtocolAnthropicMessages
 		payload, err = claude.TestPayloadWithPrompt(testModelID, prompt)
 		if err != nil {
 			return (TestStreamOutput{}).Error(c, "Failed to create test payload")
@@ -93,6 +82,7 @@ func (s *NativeProtocolTest) Execute(
 		// Disable response storage in the outgoing native payload before it
 		// reaches the platform endpoint.
 		responsesPayload["store"] = false
+		wire = protocol.ProtocolOpenAIResponses
 		payload = responsesPayload
 	default:
 		baseURL, err := s.ValidateURL((providercore.ProtocolTarget{Record: value, Protocol: c.ProtocolRoute.UpstreamProtocol}).GetOpenAIBaseURL())
@@ -100,6 +90,7 @@ func (s *NativeProtocolTest) Execute(
 			return (TestStreamOutput{}).Error(c, fmt.Sprintf("Invalid base URL: %s", err.Error()))
 		}
 		apiURL = httpclient.BuildOpenAIEndpointURL(baseURL, "/v1/chat/completions")
+		wire = protocol.ProtocolOpenAIChatCompletions
 		payload = openai.TestChatCompletionsPayload(testModelID, prompt)
 	}
 	if object, ok := payload.(map[string]any); ok {
@@ -122,7 +113,7 @@ func (s *NativeProtocolTest) Execute(
 	req = req.WithContext(upstream.WithHTTPUpstreamProfile(req.Context(), upstream.HTTPUpstreamProfileOpenAI))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
-	if protocol == providercore.APIProtocolAnthropic {
+	if apiProtocol == providercore.APIProtocolAnthropic {
 		req.Header.Set("anthropic-version", "2023-06-01")
 		claude.SetAPIKeyAuthHeader(req.Header, value.GetAnthropicAPIKeyAuthScheme() == providercore.AnthropicAPIKeyAuthSchemeAuthorizationBearer, apiKey)
 	} else {
@@ -140,7 +131,7 @@ func (s *NativeProtocolTest) Execute(
 		// fails. The selected endpoint's status remains the reported failure.
 		body, _ := io.ReadAll(resp.Body)
 		errMsg := fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body))
-		if (protocol == providercore.APIProtocolAnthropic && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden)) && s.Store != nil {
+		if (apiProtocol == providercore.APIProtocolAnthropic && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden)) && s.Store != nil {
 			// Record native Messages authentication rejection when storage is
 			// configured. A failed state write does not replace the upstream failure
 			// already being returned by the probe.
@@ -148,28 +139,7 @@ func (s *NativeProtocolTest) Execute(
 		}
 		return (TestStreamOutput{}).Error(c, errMsg)
 	}
-	switch protocol {
-	case providercore.APIProtocolAnthropic:
-		return (TestStreamOutput{}).Anthropic(c, resp.Body)
-	case providercore.APIProtocolResponses:
-		return (TestStreamOutput{}).Responses(c, resp.Body)
-	default:
-		return (TestStreamOutput{}).ChatCompletions(c, resp.Body)
-	}
-}
-
-// executeChat delegates adaptive Chat coverage to the fixed Execute path. That
-// path supplies model defaults, authentication, allowed header overrides,
-// proxy, and TLS options; adaptive callers suppress its intermediate completion
-// event.
-func (s *NativeProtocolTest) executeChat(
-	c *TestRun,
-	value *providercore.Record,
-	modelID string,
-	prompt string,
-	defaultModel string,
-) error {
-	return s.Execute(c, value, modelID, prompt, defaultModel)
+	return (TestStreamOutput{}).Preview(c, resp.Body, wire)
 }
 
 // responsesProbeURL returns the platform-specific Responses endpoint under the

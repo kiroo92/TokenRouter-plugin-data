@@ -7,11 +7,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	wireprotocol "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // routes_guards.go enforces selected-group protocol permissions and resolves
@@ -38,9 +37,6 @@ const (
 	GroupClientProtocolErrorOpenAI    GroupClientProtocolErrorFormat = "openai"    // OpenAI client error envelope
 	GroupClientProtocolErrorGoogle    GroupClientProtocolErrorFormat = "google"    // Google client error envelope
 )
-
-// GatewayErrorWriter writes an error in a client protocol's format.
-type GatewayErrorWriter func(c *gin.Context, status int, message string)
 
 // RouteAccess holds authenticated request data used by route admission.
 type RouteAccess struct {
@@ -115,7 +111,7 @@ func GoogleErrorWriter(c *gin.Context, status int, message string) {
 		"error": gin.H{
 			"code":    status,
 			"message": message,
-			"status":  HTTPStatusToGoogleStatus(status),
+			"status":  httpx.HTTPStatusToGoogleStatus(status),
 		},
 	})
 }
@@ -175,8 +171,8 @@ func (g *RouteGuards) EnforceGroupClientProtocol(c *gin.Context, protocol wirepr
 			if !ok {
 				key, _ = keyhttp.GetAPIKeyFromContext(c)
 			}
-			if _, err := resolveClientGroupForRequest(c, g, key, protocol); err != nil {
-				writeClientGroupFallbackError(c, err, func(c *gin.Context, status int, code, message string) {
+			if _, err := ResolveClientGroupForRequest(c, g.options.ClientGroupFallback, key, protocol); err != nil {
+				WriteClientGroupFallbackError(c, err, func(c *gin.Context, status int, code, message string) {
 					switch format {
 					case GroupClientProtocolErrorGoogle:
 						WriteGoogleError(c, status, message)
@@ -250,13 +246,12 @@ func groupClientProtocolDeniedMessage(protocol wireprotocol.ProtocolID) string {
 // action validation; this middleware extracts the final colon or slash
 // component.
 func (g *RouteGuards) RequireGeminiGenerateContentProtocol(c *gin.Context) {
-	rest := strings.TrimSpace(strings.TrimPrefix(c.Param("modelAction"), "/"))
-	separator := strings.LastIndexAny(rest, ":/")
-	if separator <= 0 || separator == len(rest)-1 {
+	_, action, err := ParseGeminiModelAction(strings.TrimPrefix(c.Param("modelAction"), "/"))
+	if err != nil {
 		c.Next()
 		return
 	}
-	switch rest[separator+1:] {
+	switch action {
 	case "generateContent", "streamGenerateContent", "countTokens":
 		g.RequireGroupClientProtocol(wireprotocol.ProtocolGeminiGenerateContent, GroupClientProtocolErrorGoogle)(c)
 	default:
@@ -283,12 +278,7 @@ func ExtendedRouteProtocol(method, path string) wireprotocol.ProtocolID {
 // spelling otherwise stays as supplied; dedicated protocol handlers handle
 // routes without extended metadata.
 func RouteProtocol(method, path string) wireprotocol.ProtocolID {
-	for _, prefix := range []string{"/backend-api/codex", "/v1"} {
-		if strings.HasPrefix(path, prefix+"/") {
-			path = strings.TrimPrefix(path, prefix)
-		}
-	}
-	protocol, _ := ProtocolForRoute(method, path)
+	protocol, _ := ProtocolForRoute(method, stripGatewayRoutePrefix(path, false))
 	return protocol
 }
 
@@ -301,15 +291,4 @@ func (g *RouteGuards) RequireExtendedProtocol(c *gin.Context) {
 	if protocol == "" || g.EnforceGroupClientProtocol(c, protocol, GroupClientProtocolErrorOpenAI) {
 		c.Next()
 	}
-}
-
-// ResolveClientGroup delegates fallback authorization using the bound resolver
-// and supplied context. An absent resolver returns ErrClaudeCodeOnly with no
-// replacement key or subscription, so callers handle unresolved client
-// restriction through their protocol error path.
-func (g *RouteGuards) ResolveClientGroup(ctx context.Context, key *apikey.APIKey, source wireprotocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
-	if g.options.ClientGroupFallback == nil {
-		return nil, nil, routing.ErrClaudeCodeOnly
-	}
-	return g.options.ClientGroupFallback(ctx, key, source)
 }

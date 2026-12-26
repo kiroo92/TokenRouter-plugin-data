@@ -80,7 +80,7 @@
         <template #cell-group="{ row }">
           <span
             v-if="row.group_name"
-            class="inline-flex items-center rounded-compact px-2 py-0.5 text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
+            class="group-tag px-2 font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
             >{{ row.group_name }}</span
           >
           <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
@@ -159,11 +159,11 @@ import { formatDateTime } from '@/utils/format'
 import {
   mapErrorSortKey,
   showsLegacyStreamStatus,
-  numericRequestTypeKind,
   requestTypeBadgeClass,
   requestTypeLabelKey,
   statusCodeBadgeClass,
 } from '@/utils/errorBadges'
+import { resolveNumericRequestType } from '@/utils/usageRequestType'
 import type { UserErrorRequest } from '@/api/usage.types'
 import type { Column } from '@/components/common/table/types'
 
@@ -239,7 +239,7 @@ function requestTypeBadge(row: UserErrorRequest): {
   label: string // translated request type text
   className: string // request type badge classes
 } | null {
-  const kind = numericRequestTypeKind(row.request_type, row.stream)
+  const kind = resolveNumericRequestType(row.request_type, row.stream)
   if (!kind) return null
   return { label: t(requestTypeLabelKey(kind)), className: requestTypeBadgeClass(kind) }
 }

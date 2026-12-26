@@ -20,16 +20,16 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativepostgres "github.com/TokenFlux/TokenRouter/internal/creative/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/infra/lease"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 	notificationcore "github.com/TokenFlux/TokenRouter/internal/notification"
 	paymentpostgres "github.com/TokenFlux/TokenRouter/internal/payment/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
-	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	routingpostgres "github.com/TokenFlux/TokenRouter/internal/routing/postgres"
 	schedulerpostgres "github.com/TokenFlux/TokenRouter/internal/scheduler/postgres"
@@ -51,9 +51,9 @@ func billingEligibilityOptions(c *config.Config, calendar timezone.Calendar) bil
 }
 
 // provideKeyUsageStore constructs PostgreSQL API-key quota and spending-window
-// storage over the shared Ent client and SQL pool.
-func provideKeyUsageStore(client *dbent.Client, db *sql.DB) *billingpostgres.KeyUsageStore {
-	return billingpostgres.NewKeyUsageStore(client, db)
+// storage over the shared SQL pool.
+func provideKeyUsageStore(db *sql.DB) *billingpostgres.KeyUsageStore {
+	return billingpostgres.NewKeyUsageStore(db)
 }
 
 // provideBillingEligibility constructs admission using shared balance and Key
@@ -85,8 +85,8 @@ func provideSettlementStore(db *sql.DB, calendar timezone.Calendar) *billingpost
 
 // provideBillingFunds exposes funding commands backed by the shared settlement
 // store.
-func provideBillingFunds(store *billingpostgres.SettlementStore) *billing.Funds {
-	return billing.NewFunds(store)
+func provideBillingFunds(store *billingpostgres.SettlementStore, holds *billing.CostHoldManager, subs *billing.SubscriptionService) *billing.Funds {
+	return billing.NewCoordinatedFunds(store, holds, subs)
 }
 
 // provideBillingRedeem assembles redemption, entitlement writers, paid-order
@@ -130,9 +130,10 @@ func provideBillingPlans(client *dbent.Client, orders *paymentpostgres.InstanceS
 // settings and singleton leases. The generated owner identifies this instance;
 // the lease helper receives Redis and database acquisition capabilities, and
 // lifecycle startup begins the reminder loop.
-func provideSubscriptionExpiry(repo billing.UserSubscriptionRepository, settings settingscore.Repository, notification *notificationcore.NotificationEmailService, lock provider.LeaderLocker, db *sql.DB) *billing.SubscriptionExpiryService {
+func provideSubscriptionExpiry(repo billing.UserSubscriptionRepository, settings settingscore.Repository, notification *notificationcore.NotificationEmailService, lock lease.LeaderLocker, db *sql.DB) *billing.SubscriptionExpiryService {
+	leaseOpts := singletonLeaseOptions(lock, db)
 	return billing.NewSubscriptionExpiryService(repo, billing.ExpiryOptions{Interval: time.Minute, Owner: uuid.NewString(), Now: time.Now, Observe: func(format string, args ...any) { logging.LegacyPrintf("service.subscription_expiry", format, args...) }, Settings: settings, Notifier: expiryNotifications{Service: notification}, Lease: func(ctx context.Context, key, owner string, ttl time.Duration) (func(), bool) {
-		return provider.AcquireSingletonLease(ctx, lock, databaseAdvisoryLease(db), key, owner, ttl)
+		return lease.AcquireSingletonLease(ctx, key, owner, ttl, leaseOpts)
 	}})
 }
 
@@ -154,10 +155,10 @@ func provideBillingCalculator(catalog *catalogprovider.Service, calendar timezon
 func provideBillingPriceResolver(modelConfigs *routing.PricingConfigService, calculator *billing.Calculator) *billing.PriceResolver {
 	return billing.NewPriceResolver(modelConfigs, calculator, modelidentity.Identity, func(model string, err error) {
 		slog.DebugContext(context.Background(), "model catalog pricing unavailable", "model", model, "error", err)
-	}, gatewayprovider.ProviderStatsSource{Service: modelConfigs})
+	}, capture.ProviderStatsSource{Service: modelConfigs})
 }
 
-// provideCostHoldStore creates the Redis-backed store for per-request chat cost holds.
+// provideCostHoldStore creates the Redis-backed store for per-request API cost holds.
 func provideCostHoldStore(rdb *redis.Client) billing.CostHoldStore {
 	return billingredis.NewCostHoldStore(rdb)
 }
@@ -168,7 +169,7 @@ func provideCostHoldManager(store billing.CostHoldStore, eligibility *billing.El
 	return billing.NewCostHoldManager(store, eligibility, 0, logging.LegacyPrintf)
 }
 
-// provideCostGuardSettingsRuntime caches global chat cost guard settings from
+// provideCostGuardSettingsRuntime caches global API cost guard settings from
 // the shared settings store with generation-guarded publication.
 func provideCostGuardSettingsRuntime(store *settingscore.Store) *billing.CostGuardSettingsRuntime {
 	return billing.NewCostGuardSettingsRuntime(store, func(msg string, args ...any) {
@@ -176,8 +177,10 @@ func provideCostGuardSettingsRuntime(store *settingscore.Store) *billing.CostGua
 	})
 }
 
-// provideChatCostGuard assembles the gateway pre-flight chat cost estimator and
+// provideAPICostGuard assembles the gateway pre-flight API cost estimator and
 // concurrent soft-hold guard.
-func provideChatCostGuard(holds *billing.CostHoldManager, settings *billing.CostGuardSettingsRuntime) *admission.ChatCostGuard {
-	return admission.NewChatCostGuard(holds, settings)
+func provideAPICostGuard(holds *billing.CostHoldManager, settings *billing.CostGuardSettingsRuntime, rates *gatewayBillingRates) *admission.APICostGuard {
+	guard := admission.NewAPICostGuard(holds, settings)
+	guard.WalletRates = rates.Forward
+	return guard
 }

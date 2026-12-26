@@ -160,10 +160,11 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
-import { formatCompactTokenRange } from '@/utils/formatters'
+import { formatCompactTokenRange } from '@/utils/format'
 import {
   defaultNumberLocale,
   formatPriceNumber,
+  imagePricingEntries,
   pricingKind,
   requestPricingEntries,
   requestUnitRowLabel,
@@ -456,26 +457,34 @@ function videoPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
 // Negative, missing, and nonfinite values are omitted. Rows keep the fixed
 // resolution order and per-image unit without time or reasoning multipliers.
 function imagePricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
-  const values = [
-    { key: '1k', label: '1K', price: pricing.image_price_1k },
-    { key: '2k', label: '2K', price: pricing.image_price_2k },
-    { key: '4k', label: '4K', price: pricing.image_price_4k },
-    { key: '8k', label: '8K', price: pricing.image_price_8k },
-  ]
-
-  return values.flatMap((item) => {
-    if (typeof item.price !== 'number' || !Number.isFinite(item.price) || item.price < 0) {
-      return []
+  const rows: PricingRow[] = []
+  if (pricing.input_price_per_image !== undefined)
+    rows.push({
+      key: 'input_image',
+      label: t('marketplace.sourceImage'),
+      value: formatPerImage(pricing.input_price_per_image),
+    })
+  if (pricing.image_prices_by_quality) {
+    for (const [quality, prices] of Object.entries(pricing.image_prices_by_quality)) {
+      for (const [size, price] of Object.entries(prices).sort(
+        ([a], [b]) => parseFloat(a) - parseFloat(b),
+      )) {
+        rows.push({
+          key: quality + size,
+          label: size + ' · ' + quality,
+          value: formatPerImage(price),
+        })
+      }
     }
-
-    return [
-      {
-        key: item.key,
-        label: item.label,
-        value: formatPerImage(item.price),
-      },
-    ]
-  })
+    return rows
+  }
+  return rows.concat(
+    imagePricingEntries(pricing).map((item) => ({
+      key: item.key,
+      label: item.label,
+      value: formatPerImage(item.price),
+    })),
+  )
 }
 
 // Quote availability gates the whole disclosure; interval indexes refer to the

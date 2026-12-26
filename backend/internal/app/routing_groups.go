@@ -12,7 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	apikeypostgres "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	postgresinfra "github.com/TokenFlux/TokenRouter/internal/infra/postgres"
@@ -60,7 +60,7 @@ func (r routingGroupProviders) GetByIDs(ctx context.Context, ids []int64) ([]rou
 // catalogue providers.
 func (r routingGroupProviders) ListSchedulableByGroupID(ctx context.Context, id int64) ([]routing.CatalogueProvider, error) {
 	values, err := r.Store.ListSchedulableByGroupID(ctx, id)
-	return gatewayprovider.CatalogueProviders(values), err
+	return catalogue.CatalogueProviders(values), err
 }
 
 // project selects provider identity, platform, and type from a nonnil record.
@@ -113,7 +113,7 @@ func provideRoutingGroupAdmin(catalog *catalogprovider.Service, store *routingpo
 // and selection. Valid configured timezone replaces time.Local; absent or
 // invalid configuration retains the process location, and the runner gets a
 // generated instance identity for coordination.
-func provideGroupProbeRunner(repo routing.GroupAvailabilityProbeRepository, tests *provider.TestService, gateway *selection.Generic, openai *selection.Compatible, gemini *selection.Gemini, cfg *config.Config, attributes *routing.ModelAttributeService) *routing.GroupAvailabilityProbeRunnerService {
+func provideGroupProbeRunner(repo routing.GroupAvailabilityProbeRepository, tests *provider.TestService, gateway *selection.Generic, openai *selection.Compatible, cfg *config.Config, attributes *routing.ModelAttributeService) *routing.GroupAvailabilityProbeRunnerService {
 	location := time.Local
 	if cfg != nil {
 		// A failed configured-zone lookup retains the initialized process location.
@@ -122,7 +122,7 @@ func provideGroupProbeRunner(repo routing.GroupAvailabilityProbeRepository, test
 			location = parsed
 		}
 	}
-	executor := selection.NewProbe(tests, gateway, openai, gemini)
+	executor := selection.NewProbe(tests, gateway, openai)
 	executor.Attributes = attributes
 	return routing.NewGroupAvailabilityProbeRunnerService(repo, executor, routing.GroupProbeOptions{InstanceID: uuid.NewString(), Now: time.Now, Schedule: routingadapter.NewGroupProbeSchedule(location), Observe: func(format string, args ...any) {
 		logging.LegacyPrintf("service.group_availability_probe", format, args...)

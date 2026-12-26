@@ -1,8 +1,8 @@
 import { useI18n } from 'vue-i18n'
-import { useAppStore } from '@/stores'
+import { useAppStore } from '@/stores/app'
 import { sanitizeProviderSchedulingThresholdsMap } from './settingsFormHelpers'
 import type { SettingsForm } from './settingsState'
-import type { UpdateSettingsRequest } from '@/api/admin/settings'
+import type { UpdateSettingsRequest } from '@/api/admin/settings.types'
 import type { useGatewaySettings } from './useGatewaySettings'
 
 /**
@@ -20,7 +20,7 @@ import type { useGatewaySettings } from './useGatewaySettings'
  */
 
 /**
- * createGatewaySettingsValidation binds quota-threshold and chat cost-guard validation to one page draft.
+ * createGatewaySettingsValidation binds quota-threshold and API cost guard validation to one page draft.
  * Create it during setup to capture translated feedback, then invoke its
  * returned checks from the ordered bulk payload builder when saving.
  */
@@ -28,9 +28,9 @@ export function createGatewaySettingsValidation(
   form: Pick<
     SettingsForm,
     | 'openai_provider_quota_auto_pause'
-    | 'chat_cost_guard_max_request_cost'
-    | 'chat_cost_guard_overdraft_tolerance'
-    | 'chat_cost_guard_estimate_multiplier'
+    | 'api_cost_guard_max_request_cost'
+    | 'api_cost_guard_overdraft_tolerance'
+    | 'api_cost_guard_estimate_multiplier'
   >,
 ) {
   // Validation reports through the current setup translation and toast services so the
@@ -57,31 +57,31 @@ export function createGatewaySettingsValidation(
   }
 
   /**
-   * validateChatCostGuard reports whether the global request cost cap, overdraft
+   * validateAPICostGuard reports whether the global request cost cap, overdraft
    * tolerance, and estimate multiplier are finite numbers within server bounds.
    * Out-of-range input reports the first failing field error through the toast
    * service and returns false, leaving the draft editable for correction.
    */
-  function validateChatCostGuard(): boolean {
-    const maxCost = Number(form.chat_cost_guard_max_request_cost)
+  function validateAPICostGuard(): boolean {
+    const maxCost = Number(form.api_cost_guard_max_request_cost)
     if (!Number.isFinite(maxCost) || maxCost < 0 || maxCost >= 1e12) {
-      appStore.showError(t('admin.settings.chatCostGuard.maxRequestCostError'))
+      appStore.showError(t('admin.settings.apiCostGuard.maxRequestCostError'))
       return false
     }
-    const tolerance = Number(form.chat_cost_guard_overdraft_tolerance)
+    const tolerance = Number(form.api_cost_guard_overdraft_tolerance)
     if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance >= 1e12) {
-      appStore.showError(t('admin.settings.chatCostGuard.overdraftToleranceError'))
+      appStore.showError(t('admin.settings.apiCostGuard.overdraftToleranceError'))
       return false
     }
-    const multiplier = Number(form.chat_cost_guard_estimate_multiplier)
+    const multiplier = Number(form.api_cost_guard_estimate_multiplier)
     if (!Number.isFinite(multiplier) || multiplier < 0.1 || multiplier > 5) {
-      appStore.showError(t('admin.settings.chatCostGuard.estimateMultiplierError'))
+      appStore.showError(t('admin.settings.apiCostGuard.estimateMultiplierError'))
       return false
     }
     return true
   }
 
-  return { validateQuotaThresholds, validateChatCostGuard }
+  return { validateQuotaThresholds, validateAPICostGuard }
 }
 
 /**
@@ -95,11 +95,6 @@ export function createGatewaySettingsValidation(
 export function buildGatewaySettingsPayload(
   form: Pick<
     SettingsForm,
-    | 'enable_model_fallback'
-    | 'fallback_model_anthropic'
-    | 'fallback_model_openai'
-    | 'fallback_model_gemini'
-    | 'fallback_model_antigravity'
     | 'grok_default_text_model'
     | 'grok_default_base_url_mode'
     | 'enable_identity_patch'
@@ -136,10 +131,10 @@ export function buildGatewaySettingsPayload(
     | 'advanced_scheduler_weight_session_sticky'
     | 'openai_provider_quota_auto_pause'
     | 'allow_user_view_error_requests'
-    | 'chat_cost_guard_enabled'
-    | 'chat_cost_guard_max_request_cost'
-    | 'chat_cost_guard_overdraft_tolerance'
-    | 'chat_cost_guard_estimate_multiplier'
+    | 'api_cost_guard_enabled'
+    | 'api_cost_guard_max_request_cost'
+    | 'api_cost_guard_overdraft_tolerance'
+    | 'api_cost_guard_estimate_multiplier'
     | 'provider_scheduling_thresholds'
   >,
   actions: Pick<
@@ -148,11 +143,6 @@ export function buildGatewaySettingsPayload(
   >,
 ): Pick<
   UpdateSettingsRequest,
-  | 'enable_model_fallback'
-  | 'fallback_model_anthropic'
-  | 'fallback_model_openai'
-  | 'fallback_model_gemini'
-  | 'fallback_model_antigravity'
   | 'grok_default_text_model'
   | 'grok_default_base_url_mode'
   | 'enable_identity_patch'
@@ -190,20 +180,14 @@ export function buildGatewaySettingsPayload(
   | 'advanced_scheduler_weight_session_sticky'
   | 'openai_provider_quota_auto_pause'
   | 'allow_user_view_error_requests'
-  | 'chat_cost_guard_enabled'
-  | 'chat_cost_guard_max_request_cost'
-  | 'chat_cost_guard_overdraft_tolerance'
-  | 'chat_cost_guard_estimate_multiplier'
+  | 'api_cost_guard_enabled'
+  | 'api_cost_guard_max_request_cost'
+  | 'api_cost_guard_overdraft_tolerance'
+  | 'api_cost_guard_estimate_multiplier'
   | 'provider_scheduling_thresholds'
 > {
   const { normalizeUserPromptReplacementConfigForSave } = actions
   return {
-    enable_model_fallback: form.enable_model_fallback,
-    fallback_model_anthropic: form.fallback_model_anthropic,
-    fallback_model_openai: form.fallback_model_openai,
-    fallback_model_gemini: form.fallback_model_gemini,
-    fallback_model_antigravity: form.fallback_model_antigravity,
-
     // An empty model input supplies the built-in Grok model to the settings endpoint,
     // giving requests that permit omitted model names a concrete default to select.
     grok_default_text_model: form.grok_default_text_model.trim() || 'grok-4.5',
@@ -252,10 +236,10 @@ export function buildGatewaySettingsPayload(
       default_threshold_7d: form.openai_provider_quota_auto_pause.default_threshold_7d,
     },
     allow_user_view_error_requests: form.allow_user_view_error_requests,
-    chat_cost_guard_enabled: form.chat_cost_guard_enabled,
-    chat_cost_guard_max_request_cost: Number(form.chat_cost_guard_max_request_cost) || 0,
-    chat_cost_guard_overdraft_tolerance: Number(form.chat_cost_guard_overdraft_tolerance) || 0,
-    chat_cost_guard_estimate_multiplier: Number(form.chat_cost_guard_estimate_multiplier),
+    api_cost_guard_enabled: form.api_cost_guard_enabled,
+    api_cost_guard_max_request_cost: Number(form.api_cost_guard_max_request_cost) || 0,
+    api_cost_guard_overdraft_tolerance: Number(form.api_cost_guard_overdraft_tolerance) || 0,
+    api_cost_guard_estimate_multiplier: Number(form.api_cost_guard_estimate_multiplier),
     provider_scheduling_thresholds: sanitizeProviderSchedulingThresholdsMap(
       form.provider_scheduling_thresholds,
     ),

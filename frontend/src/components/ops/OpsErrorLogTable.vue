@@ -28,6 +28,12 @@
 
         <template #cell-request_id="{ row }">
           <RequestIdLink :value="row.request_id || row.client_request_id" />
+          <span
+            v-if="row.attempt_number > 0"
+            class="ml-1 text-xs tabular-nums text-gray-500 dark:text-dark-400"
+            :title="t('admin.ops.errorLog.attemptNumber')"
+            >#{{ row.attempt_number }}</span
+          >
         </template>
 
         <template #cell-type="{ row }">
@@ -80,7 +86,7 @@
         <template #cell-group="{ row }">
           <span
             v-if="row.group_id"
-            class="inline-flex items-center rounded-compact px-2 py-0.5 text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
+            class="group-tag px-2 font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
             :title="t('admin.ops.errorLog.id') + ' ' + row.group_id"
           >
             {{ row.group_name || '#' + row.group_id }}
@@ -159,7 +165,7 @@
               >{{ row.severity }}</span
             >
             <span
-              v-if="row.request_type != null && row.request_type > 0"
+              v-if="formatRequestType(row.request_type)"
               class="inline-flex items-center rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-200"
               >{{ formatRequestType(row.request_type) }}</span
             >
@@ -175,6 +181,16 @@
             {{ row.upstream_status_code }}
           </span>
           <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
+        </template>
+
+        <template #cell-upstream_event_status="{ row }">
+          <span
+            v-if="row.upstream_event_status_code != null"
+            class="inline-flex items-center rounded-compact px-2 py-0.5 text-xs font-medium"
+            :class="getStatusClass(row.upstream_event_status_code)"
+            >{{ row.upstream_event_status_code }}</span
+          >
+          <span v-else class="text-sm text-gray-400 dark:text-gray-500">—</span>
         </template>
 
         <template #cell-message="{ row }">
@@ -247,11 +263,12 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import IpGeoBatchToolbar from '@/components/common/IpGeoBatchToolbar.vue'
-import type { OpsErrorLog } from '@/api/admin/ops'
+import type { OpsErrorLog } from '@/api/admin/ops.types'
 import type { Column } from '@/components/common/table/types'
 import { getSeverityClass, formatDateTime } from './opsErrorFormatting'
 import { mapErrorCategory } from '@/utils/errorCategory'
 import { mapErrorSortKey, showsLegacyStreamStatus, statusCodeBadgeClass } from '@/utils/errorBadges'
+import { fromNumericRequestType } from '@/utils/usageRequestType'
 
 // OpsErrorLogTable.vue renders error rows with request identities, routing
 // context, separate client and upstream HTTP statuses, and diagnostic messages.
@@ -279,6 +296,7 @@ const allColumns = computed<Column[]>(() => [
   { key: 'category', label: t('usage.errors.category') },
   { key: 'status', label: t('admin.ops.errorLog.status'), sortable: true },
   { key: 'upstream_status', label: t('admin.ops.errorLog.upstreamStatus'), sortable: true },
+  { key: 'upstream_event_status', label: t('admin.ops.errorLog.upstreamEventStatus') },
   { key: 'message', label: t('admin.ops.errorLog.message') },
   { key: 'created_at', label: t('admin.ops.errorLog.time'), sortable: true },
   { key: 'request_id', label: t('requests.id') },
@@ -322,19 +340,21 @@ function displayModel(log: OpsErrorLog): string {
   return String(log.model || '').trim()
 }
 
-// formatRequestType translates the supported synchronous, streaming, WebSocket,
-// and cyber request codes. Missing or unknown codes return an empty label
-// because this table has no matching request-type classification.
+// formatRequestType translates the canonical numeric request type via
+// usageRequestType. Missing or unknown codes return an empty label so the
+// table omits the badge instead of rendering an empty pill.
 function formatRequestType(type: number | null | undefined): string {
-  switch (type) {
-    case 1:
+  switch (fromNumericRequestType(type)) {
+    case 'sync':
       return t('admin.ops.errorLog.requestTypeSync')
-    case 2:
+    case 'stream':
       return t('admin.ops.errorLog.requestTypeStream')
-    case 3:
+    case 'ws_v2':
       return t('admin.ops.errorLog.requestTypeWs')
-    case 4:
+    case 'cyber':
       return t('admin.ops.errorLog.requestTypeCyber')
+    case 'live':
+      return t('admin.ops.errorLog.requestTypeLive')
     default:
       return ''
   }

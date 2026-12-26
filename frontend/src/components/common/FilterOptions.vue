@@ -1,5 +1,11 @@
 <template>
   <div class="filter-options">
+    <!-- Share one static icon across the entire list, including long searchable catalogs. -->
+    <svg class="absolute size-0" aria-hidden="true" focusable="false">
+      <defs>
+        <Icon :id="fallbackIconId" :name="fallbackIcon" size="sm" :animate-on-hover="false" />
+      </defs>
+    </svg>
     <div v-if="showSearch" class="pb-1">
       <FilterTextInput
         ref="searchRef"
@@ -20,31 +26,41 @@
       :class="showSearch && 'filter-options-scroll'"
       @keydown="moveFocus"
     >
-      <button
-        v-for="(row, index) in visibleRows"
-        :key="row.key"
-        type="button"
-        role="option"
-        class="filter-option"
-        :class="row.selected && 'filter-option-selected'"
-        :aria-selected="row.selected"
-        :data-value="String(row.value)"
-        :tabindex="index === tabStopIndex ? 0 : -1"
-        :disabled="row.disabled"
-        @click="toggleRow(row)"
-        @focus="focusedIndex = index"
-      >
-        <span class="check-mark" :data-checked="row.selected" aria-hidden="true"></span>
-        <span v-if="showMarkerColumn" class="filter-option-icon" aria-hidden="true">
-          <slot name="icon" :value="row.value" :option="row.option">
-            <Icon v-if="row.icon" :name="row.icon" size="sm" :animate-on-hover="false" />
-            <span v-else-if="row.dot" class="filter-option-dot" :class="DOT_CLASSES[row.dot]" />
+      <template v-for="(row, index) in visibleRows" :key="row.key">
+        <div
+          v-if="row.section && row.section !== visibleRows[index - 1]?.section"
+          class="px-2.5 py-1.5 text-xs font-medium text-ink-secondary"
+          role="presentation"
+          >{{ row.section }}</div
+        >
+        <button
+          type="button"
+          role="option"
+          class="filter-option"
+          :class="row.selected && 'filter-option-selected'"
+          :aria-selected="row.selected"
+          :data-value="String(row.value)"
+          :tabindex="index === tabStopIndex ? 0 : -1"
+          :disabled="row.disabled"
+          @click="toggleRow(row)"
+          @focus="focusedIndex = index"
+        >
+          <span class="check-mark" :data-checked="row.selected" aria-hidden="true"></span>
+          <span class="filter-option-icon" aria-hidden="true">
+            <slot name="icon" :value="row.value" :option="row.option">
+              <Icon v-if="row.icon" :name="row.icon" size="sm" :animate-on-hover="false" />
+              <span v-else-if="row.dot" class="filter-option-dot" :class="DOT_CLASSES[row.dot]" />
+            </slot>
+            <!-- A slotted brand component can render only a comment when artwork is missing. -->
+            <svg class="hidden size-4 text-ink-secondary only:block" focusable="false">
+              <use :href="`#${fallbackIconId}`" />
+            </svg>
+          </span>
+          <slot name="option" :option="row.option" :label="row.label" :selected="row.selected">
+            <span class="min-w-0 flex-1 truncate" :title="row.label">{{ row.label }}</span>
           </slot>
-        </span>
-        <slot name="option" :option="row.option" :label="row.label" :selected="row.selected">
-          <span class="min-w-0 flex-1 truncate" :title="row.label">{{ row.label }}</span>
-        </slot>
-      </button>
+        </button>
+      </template>
     </div>
     <p v-else-if="showNoMatches" class="filter-options-empty">
       {{ t('common.noOptionsFound') }}
@@ -69,12 +85,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, useSlots, watch } from 'vue'
+import { computed, inject, ref, useId, useSlots, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import type { IconName } from '@/components/icons/registry'
 import FilterTextInput from './FilterTextInput.vue'
-import type { SelectOption } from './Select.vue'
+import type { SelectOption } from '@/types/ui'
 import {
   FILTER_FIELD_KEY,
   type FilterDotColor,
@@ -102,13 +118,11 @@ import {
 // without selecting, since every selection reloads the filtered data; Enter, Space, or a
 // click selects.
 //
-// Each row can show a marker between the check and the label. Options may carry a line
+// Each row shows a marker between the check and the label. Options may carry a line
 // icon or a status dot color, and the icon slot replaces both with caller artwork such
 // as a brand, platform, or model mark; the slot receives each row's value and option
-// record. When the slot is supplied or any option carries a marker, every row reserves
-// the marker column, including rows without one, which keeps all labels aligned. The
-// pinned and created rows pass a null option, so callers that derive the mark from the
-// value still mark them.
+// record. Pinned and created rows pass a null option, so callers can derive their mark
+// from the value instead.
 
 // OptionValue is the stored value type shared with Select options.
 type OptionValue = SelectOption['value']
@@ -116,6 +130,7 @@ type OptionValue = SelectOption['value']
 // FilterOptionRow describes one rendered row and the option it selects.
 interface FilterOptionRow {
   key: string // Stable row render key.
+  section?: string // Noninteractive heading above the first matching row in a group.
   value: OptionValue // Value emitted when the row is chosen.
   label: string // Visible row text.
   // Supplied option record; null for the pinned selection and the created search row,
@@ -244,18 +259,22 @@ function toRow(option: FilterOption): FilterOptionRow {
   }
 }
 
-// catalogRows lists the supplied options without the unfiltered entry. An explicit
-// non-blank reset value, such as a default time range, keeps every option visible
-// because that value is itself a real choice.
-const catalogRows = computed(() =>
-  props.options
-    .filter((option) => {
-      const unfiltered =
-        isUnfilteredValue(option.value) && isSameFilterValue(option.value, emptyValue.value)
-      return !unfiltered
-    })
-    .map(toRow),
-)
+// Keep Select group headings out of the option count and keyboard order.
+// Attaching the heading to its rows also hides empty groups during search.
+const catalogRows = computed(() => {
+  const rows: FilterOptionRow[] = []
+  let section: string | undefined
+  for (const option of props.options) {
+    if (option.kind === 'group') {
+      section = option.label
+      continue
+    }
+    if (isUnfilteredValue(option.value) && isSameFilterValue(option.value, emptyValue.value))
+      continue
+    rows.push({ ...toRow(option), section })
+  }
+  return rows
+})
 
 // rows combines the pinned selection, the created search row, and the catalog rows that
 // match the local search. Remote lists skip local matching because the parent already
@@ -305,11 +324,15 @@ const rows = computed<FilterOptionRow[]>(() => {
   return [...pinned, ...created, ...matched]
 })
 
-// slots exposes whether the caller supplied the icon slot; showMarkerColumn reserves the
-// marker column when that slot exists or any option carries an icon or dot.
+// @project-doc docs/architecture/frontend_ui_conventions.md#filter_panel
+// Plain lists repeat the field icon. Check the whole catalog so searching for a row
+// without artwork never changes its fallback when its siblings disappear.
+const fallbackIconId = useId()
 const slots = useSlots()
-const showMarkerColumn = computed(
-  () => !!slots.icon || catalogRows.value.some((row) => row.icon || row.dot),
+const fallbackIcon = computed(() =>
+  slots.icon || catalogRows.value.some((row) => row.icon || row.dot)
+    ? 'questionCircle'
+    : (field?.icon() ?? 'questionCircle'),
 )
 
 // collapsible reports whether a static list is long enough for the More toggle, and

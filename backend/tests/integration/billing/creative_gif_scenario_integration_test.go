@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"image/gif"
+	"io"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativepg "github.com/TokenFlux/TokenRouter/internal/creative/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/creative/rediscache"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -93,11 +95,11 @@ func TestCreativeGIFActualFramesSettlement(t *testing.T) {
 		{name: "above_request_frame_limit", requested: 3, actual: 17, initialBalance: 100, unitPrice: 4, balanceRate: 1, wantCost: 68, wantBalance: 32},
 		{name: "more_frames_and_rollback", requested: 3, actual: 9, initialBalance: 100, unitPrice: 4, balanceRate: 1, wantCost: 36, wantBalance: 64, rollback: true},
 		{name: "more_frames_wallet_debt", requested: 3, actual: 9, initialBalance: 12, unitPrice: 4, balanceRate: 1, wantCost: 36, wantBalance: -24},
-		{name: "fractional_frame_price", requested: 3, actual: 9, initialBalance: 100, unitPrice: 0.125000001, balanceRate: 1, wantCost: 1.125000009, wantBalance: 98.87499999},
+		{name: "fractional_frame_price", requested: 3, actual: 9, initialBalance: 100, unitPrice: 0.125000001, balanceRate: 1, wantCost: 1.12500001, wantBalance: 98.87499999},
 		{name: "mixed_source_rates", requested: 3, actual: 9, initialBalance: 100, unitPrice: 4, balanceRate: 2, subscription: 4, wantCost: 60, wantBalance: 44},
 		{name: "subscription_only_hold", requested: 3, actual: 9, initialBalance: 100, unitPrice: 4, balanceRate: 2, subscription: 6, wantCost: 54, wantBalance: 52},
 		{name: "free_gif", requested: 3, actual: 9, balanceRate: 1},
-		{name: "zero_rate_historical_capture", requested: 3, actual: 9, initialBalance: 100, unitPrice: 4, wantBalance: 100},
+		{name: "zero_rate_capture", requested: 3, actual: 9, initialBalance: 100, unitPrice: 4, wantBalance: 100},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -120,10 +122,10 @@ func TestCreativeGIFActualFramesSettlement(t *testing.T) {
 			estimate := float64(max(1, test.requested)) * test.unitPrice * test.balanceRate
 			params := creative.CreateCreativeRunParams{
 				RunID: "crun_" + uuid.NewString(), UserID: user.ID, GroupID: group.ID, APIKeyID: key.ID,
-				Model: "gpt-image-2.6-flare", RequestedModel: "gpt-image-2.6-flare", Operation: creative.CreativeOperationGenerate,
+				Model: "gpt-image-2.6-flare", RequestedModel: "gpt-image-2.6-flare", Operation: gatewayimage.OperationGenerate,
 				RequestedOutputCount: 1, ImageSize: "1K", ResponseMIMEType: "image/gif", FrameCount: test.requested, FrameDurationMS: 200,
 				PromptHash: "hash", RequestFingerprint: "gif-snapshot", EstimatedCost: estimate, HoldAmount: estimate,
-				BaseUnitPrice: test.unitPrice, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: test.balanceRate, PlanGroupRateEnabled: true,
+				BaseUnitPrice: test.unitPrice, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: test.balanceRate, PeakMultiplier: 1, EstimatedBaseAmountUSD: float64(max(1, test.requested)) * test.unitPrice,
 			}
 			if test.requested == 0 {
 				params.ResponseMIMEType = "image/png"
@@ -147,6 +149,7 @@ func TestCreativeGIFActualFramesSettlement(t *testing.T) {
 				otherParams.ResponseMIMEType = "image/png"
 				otherParams.EstimatedCost = test.unitPrice * test.balanceRate
 				otherParams.HoldAmount = otherParams.EstimatedCost
+				otherParams.EstimatedBaseAmountUSD = test.unitPrice
 				other, err := repo.CreateCreativeRun(ctx, otherParams)
 				require.NoError(t, err)
 				require.NoError(t, funding.Reserve(ctx, other))
@@ -157,9 +160,9 @@ func TestCreativeGIFActualFramesSettlement(t *testing.T) {
 			usageStore := usagepg.NewUsageLogRepositoryWithSQL(client, directUsageExecutor{integrationDB}, timezone.NewCalendar(time.UTC))
 			results := &creative.Results{
 				Repo: repo, Funding: funding, TransientStore: transient, TransientTTL: time.Minute,
-				RecordUsage: func(ctx context.Context, record *usage.UsageLog) {
+				RecordUsage: func(ctx context.Context, record *usage.UsageLog) error {
 					_, err := usageStore.Create(ctx, record)
-					require.NoError(t, err)
+					return err
 				},
 			}
 			data := creativeGIFBytes(t, test.actual)
@@ -168,14 +171,10 @@ func TestCreativeGIFActualFramesSettlement(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, test.actual, output.FrameCount)
 			if test.unitPrice > 0 && test.balanceRate == 0 {
-				// Earlier workers could capture extra frames at a zero wallet rate.
-				// Reload their persisted snapshot: PostgreSQL stores microseconds, while
-				// the creation timestamp can retain nanoseconds in the caller's copy.
-				legacyRun, err := repo.GetCreativeRunByRunID(ctx, run.RunID)
+				// A zero wallet rate remains free even with extra frames.
+				initial, err := creative.BuildHoldCommand(run, creative.CreativeCaptureRequestID(run.RunID), float64(test.actual)*test.unitPrice)
 				require.NoError(t, err)
-				legacy, err := creative.BuildHoldCommand(legacyRun, creative.CreativeCaptureRequestID(run.RunID), float64(test.actual)*test.unitPrice)
-				require.NoError(t, err)
-				_, err = funding.Store.Capture(ctx, legacy)
+				_, err = funding.Store.Capture(ctx, initial)
 				require.NoError(t, err)
 			}
 			if test.rollback {
@@ -263,9 +262,11 @@ func TestCreativeGIFActualFramesSettlement(t *testing.T) {
 			require.Equal(t, 1, files)
 			require.Equal(t, test.actual, frames)
 			require.InDelta(t, test.wantCost, cost, 1e-10)
-			storedBytes, err := transient.LoadOutput(ctx, run.RunID, 0)
+			storedBytes, err := transient.OpenOutput(ctx, run.RunID, 0)
 			require.NoError(t, err)
-			require.Equal(t, data, storedBytes)
+			outputBytes, err := io.ReadAll(storedBytes.Content)
+			require.NoError(t, err)
+			require.Equal(t, data, outputBytes)
 		})
 	}
 }

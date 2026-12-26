@@ -13,7 +13,9 @@ import (
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 )
@@ -96,33 +98,38 @@ type overlappingCreativeExecutor struct {
 }
 
 // TestCreativeWorkerRuntimeWorkerCount inspects the constructor default and
-// positive count updates before startup. Setting zero leaves the previously
-// selected count of three unchanged in this fixture.
+// positive count updates on a started runtime. Setting zero leaves the
+// previously selected count of three unchanged in this fixture.
 func TestCreativeWorkerRuntimeWorkerCount(t *testing.T) {
-	runtime := newCreativeRuntimeFixture(nil, nil, &config.Config{})
-	require.Equal(t, creative.DefaultCreativeWorkerCount, runtime.WorkerCount())
+	fixture := newCreativeWorkerFixture()
+	runtime := newCreativeRuntimeFixture(fixture.worker, fixture.service, &config.Config{Creative: config.CreativeConfig{QueueWorkerEnabled: true}})
+	runtime.Start()
+	t.Cleanup(runtime.Stop)
+	require.Eventually(t, func() bool { return runtime.Status().Running }, time.Second, 10*time.Millisecond)
+	require.Equal(t, creative.DefaultCreativeWorkerCount, runtime.Status().WorkerCount)
 
 	runtime.SetWorkerCount(3)
-	require.Equal(t, 3, runtime.WorkerCount())
+	require.Equal(t, 3, runtime.Status().WorkerCount)
 	runtime.SetWorkerCount(0)
-	require.Equal(t, 3, runtime.WorkerCount())
+	require.Equal(t, 3, runtime.Status().WorkerCount)
 }
 
 // TestCreativeWorkerRuntimeStartStopAndScale starts a two-worker fixture,
 // requests a one-worker target, and stops it. Assertions check Running and
-// desired counts rather than a provider task-drain interleaving.
+// active worker counts through Status rather than a provider task-drain
+// interleaving.
 func TestCreativeWorkerRuntimeStartStopAndScale(t *testing.T) {
 	fixture := newCreativeWorkerFixture()
 	runtime := newCreativeRuntimeFixture(fixture.worker, fixture.service, &config.Config{Creative: config.CreativeConfig{QueueWorkerEnabled: true}})
 	runtime.SetWorkerCount(2)
 	runtime.Start()
-	require.Eventually(t, runtime.Running, time.Second, 10*time.Millisecond)
-	require.Equal(t, 2, runtime.WorkerCount())
+	require.Eventually(t, func() bool { return runtime.Status().Running }, time.Second, 10*time.Millisecond)
+	require.Equal(t, 2, runtime.Status().WorkerCount)
 
 	runtime.SetWorkerCount(1)
-	require.Equal(t, 1, runtime.WorkerCount())
+	require.Equal(t, 1, runtime.Status().WorkerCount)
 	runtime.Stop()
-	require.False(t, runtime.Running())
+	require.False(t, runtime.Status().Running)
 }
 
 // TestCreativeWorkerRuntimeStatus holds two fake executions at their shared
@@ -148,7 +155,7 @@ func TestCreativeWorkerRuntimeStatus(t *testing.T) {
 		overlapped: make(chan struct{}),
 		release:    make(chan struct{}),
 	}
-	worker := newCreativeWorkerFixtureForSources(queue, repo, transient, executor, fixture.service, fixture.worker.Options(), scheduler.NewConcurrencyService(&parallelCreativeUserCache{}, scheduler.Diagnostics{
+	worker := newCreativeWorkerFixtureForSources(queue, repo, transient, executor, fixture.service, fixture.opts, scheduler.NewConcurrencyService(&parallelCreativeUserCache{}, scheduler.Diagnostics{
 		Logf:  logging.LegacyPrintf,
 		Event: logging.Event,
 	},
@@ -208,7 +215,7 @@ func TestCreativeWorkerRuntimeParallelProviderExecution(t *testing.T) {
 		Event: logging.Event,
 	},
 	)
-	worker := newCreativeWorkerFixtureForSources(queue, repo, transient, executor, fixture.service, fixture.worker.Options(), concurrency)
+	worker := newCreativeWorkerFixtureForSources(queue, repo, transient, executor, fixture.service, fixture.opts, concurrency)
 	runtime := newCreativeRuntimeFixture(worker, fixture.service, &config.Config{Creative: config.CreativeConfig{QueueWorkerEnabled: true}})
 	runtime.SetWorkerCount(2)
 	runtime.Start()
@@ -260,7 +267,7 @@ func TestStoppedRuntimesRejectStart(t *testing.T) {
 		r.Stop()
 		r.Start()
 		defer r.Stop()
-		require.False(t, r.Running(), "停止后的创作台 runtime 不应重开")
+		require.False(t, r.Status().Running, "停止后的创作台 runtime 不应重开")
 	})
 }
 
@@ -467,10 +474,10 @@ func (c *parallelCreativeUserCache) ReleaseUserSlot(context.Context, int64, stri
 // Prepare returns a provider-fifty-five target that delegates to this
 // overlapping executor. Platform stays unset and the upstream model comes from
 // the supplied run; its release callback performs no provider-capacity cleanup.
-func (e *overlappingCreativeExecutor) Prepare(_ context.Context, run creative.CreativeRun) (*creative.CreativeExecution, error) {
+func (e *overlappingCreativeExecutor) Prepare(_ context.Context, run creative.CreativeRun, _ image.TaskPayload) (*creative.CreativeExecution, error) {
 	return &creative.CreativeExecution{
 		ProviderID: 55,
-		Target: creativeFixtureTarget(func(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
+		Target: creativeFixtureTarget(func(ctx context.Context, run creative.CreativeRun, payload image.TaskPayload) (*image.ExecuteResult, error) {
 			return e.Execute(ctx, run, payload, nil)
 		}),
 		UpstreamModel: run.Model,
@@ -488,7 +495,7 @@ func (e *overlappingCreativeExecutor) Prepare(_ context.Context, run creative.Cr
 // test owns release and its channels, while allow uses a
 // separate once guard so assertion cleanup and normal release can both unblock
 // any waiting executions.
-func (e *overlappingCreativeExecutor) Execute(ctx context.Context, _ creative.CreativeRun, _ creative.CreativeRunPayload, _ *creative.CreativeExecution) (*creative.CreativeExecuteResult, error) {
+func (e *overlappingCreativeExecutor) Execute(ctx context.Context, _ creative.CreativeRun, _ image.TaskPayload, _ *creative.CreativeExecution) (*image.ExecuteResult, error) {
 	// Publish overlap after active admission, then hold both calls at the same
 	// release gate. The once guard prevents another simultaneous entrant from
 	// closing the signal that the test is already observing.
@@ -505,8 +512,8 @@ func (e *overlappingCreativeExecutor) Execute(ctx context.Context, _ creative.Cr
 		return nil, ctx.Err()
 	}
 	e.active.Add(-1)
-	return &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+	return &image.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
 		ProviderID: 55,
 	}, nil
 }
@@ -514,7 +521,7 @@ func (e *overlappingCreativeExecutor) Execute(ctx context.Context, _ creative.Cr
 // IsRetryable delegates creative error classification for failures returned by
 // the overlap fixture.
 func (e *overlappingCreativeExecutor) IsRetryable(err error) bool {
-	return creative.IsRetryableCreativeError(err)
+	return image.IsRetryableError(err)
 }
 
 // allow closes the shared execution-release channel once for normal test
@@ -596,13 +603,11 @@ func (r *parallelCreativeRunRepo) ListCreativeRunsDueForTransientCleanup(ctx con
 	return r.creativeFakeRunRepo.ListCreativeRunsDueForTransientCleanup(ctx, cutoff, limit)
 }
 
-// IncrementCreativeRunAttempt serializes one base fake execution-counter
-// increment and its returned value. The count is observed under the same
-// wrapper mutex; missing rows retain the fake task-not-found error.
-func (r *parallelCreativeRunRepo) IncrementCreativeRunAttempt(ctx context.Context, runID string) (int, error) {
+// ScheduleCreativeRunRetry commits an execution retry for the current attempt.
+func (r *parallelCreativeRunRepo) ScheduleCreativeRunRetry(ctx context.Context, id string, attempt int, dispatched bool, due time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.creativeFakeRunRepo.IncrementCreativeRunAttempt(ctx, runID)
+	return r.creativeFakeRunRepo.ScheduleCreativeRunRetry(ctx, id, attempt, dispatched, due)
 }
 
 // IncrementCreativeRunSettlementAttempt serializes one base fake
@@ -688,12 +693,15 @@ func (r *parallelCreativeRunRepo) CompleteProviderOutcome(ctx context.Context, i
 	return r.creativeFakeRunRepo.CompleteProviderOutcome(ctx, id, cost, lost, now)
 }
 
-// LoadOutput reads the base fake output under the SaveOutput mutex and copies
-// returned bytes before unlock. Callers own that copied slice, while the
-// returned error remains the base fake lookup result.
-func (s *parallelCreativeTransient) LoadOutput(ctx context.Context, runID string, index int) ([]byte, error) {
+// OpenOutput snapshots the immutable slice under the save mutex.
+func (s *parallelCreativeTransient) OpenOutput(ctx context.Context, id string, index int) (*creative.CreativeOutputContent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := s.creativeFakeTransient.LoadOutput(ctx, runID, index)
-	return append([]byte(nil), data...), err
+	return s.creativeFakeTransient.OpenOutput(ctx, id, index)
+}
+
+func (r *parallelCreativeRunRepo) SetDispatchPending(ctx context.Context, id string, pending bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.creativeFakeRunRepo.SetDispatchPending(ctx, id, pending)
 }

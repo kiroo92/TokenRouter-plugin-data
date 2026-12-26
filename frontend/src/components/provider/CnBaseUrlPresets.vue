@@ -5,12 +5,8 @@
       :key="preset.mode + ':' + preset.protocol + ':' + preset.url"
       type="button"
       data-testid="cn-base-url-preset"
-      :class="[
-        'rounded-control border px-3 py-1 text-xs transition-colors',
-        isActive(preset)
-          ? 'border-black/15 bg-surface-hover font-semibold text-ink dark:border-dark-500 dark:bg-surface-strong dark:text-white'
-          : 'border-black/8 bg-surface text-ink-secondary hover:bg-surface-hover hover:text-ink dark:border-dark-600 dark:hover:text-white',
-      ]"
+      class="choice-chip rounded-control px-3 py-1 text-xs font-medium"
+      :aria-pressed="isActive(preset)"
       @click="emit('select', preset)"
     >
       {{ preset.label }} ({{ displayUrl(preset.url) }})
@@ -22,6 +18,7 @@
 import { computed } from 'vue'
 import {
   CN_BASE_URL_PRESETS,
+  type CnApiProtocol,
   type CnBaseUrlPreset,
   type CnProviderMode,
   type CnProviderPlatform,
@@ -43,7 +40,7 @@ const props = defineProps<{
 
   // When supplied, restricts visible presets to this protocol while retaining both
   // billing modes.
-  protocol?: 'adaptive' | 'chat_completions' | 'anthropic' | 'responses'
+  protocol?: CnApiProtocol
 
   // Current address used for exact URL highlighting alongside the selected provider
   // billing mode.

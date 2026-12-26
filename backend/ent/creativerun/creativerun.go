@@ -50,8 +50,12 @@ const (
 	FieldServiceTier = "service_tier"
 	// FieldOperation holds the string denoting the operation field in the database.
 	FieldOperation = "operation"
+	// FieldInputCount holds the string denoting the input_count field in the database.
+	FieldInputCount = "input_count"
 	// FieldRequestedOutputCount holds the string denoting the requested_output_count field in the database.
 	FieldRequestedOutputCount = "requested_output_count"
+	// FieldImagePricing holds the string denoting the image_pricing field in the database.
+	FieldImagePricing = "image_pricing"
 	// FieldImageSize holds the string denoting the image_size field in the database.
 	FieldImageSize = "image_size"
 	// FieldAspectRatio holds the string denoting the aspect_ratio field in the database.
@@ -82,8 +86,16 @@ const (
 	FieldSubscriptionRateMultiplier = "subscription_rate_multiplier"
 	// FieldBalanceRateMultiplier holds the string denoting the balance_rate_multiplier field in the database.
 	FieldBalanceRateMultiplier = "balance_rate_multiplier"
-	// FieldPlanGroupRateMultiplierEnabled holds the string denoting the plan_group_rate_multiplier_enabled field in the database.
-	FieldPlanGroupRateMultiplierEnabled = "plan_group_rate_multiplier_enabled"
+	// FieldEstimatedBaseAmountUsd holds the string denoting the estimated_base_amount_usd field in the database.
+	FieldEstimatedBaseAmountUsd = "estimated_base_amount_usd"
+	// FieldPeakMultiplier holds the string denoting the peak_multiplier field in the database.
+	FieldPeakMultiplier = "peak_multiplier"
+	// FieldDispatchPending holds the string denoting the dispatch_pending field in the database.
+	FieldDispatchPending = "dispatch_pending"
+	// FieldFundingState holds the string denoting the funding_state field in the database.
+	FieldFundingState = "funding_state"
+	// FieldFundingReceipt holds the string denoting the funding_receipt field in the database.
+	FieldFundingReceipt = "funding_receipt"
 	// FieldUsageSource holds the string denoting the usage_source field in the database.
 	FieldUsageSource = "usage_source"
 	// FieldInputTokens holds the string denoting the input_tokens field in the database.
@@ -130,6 +142,8 @@ const (
 	FieldCompletedAt = "completed_at"
 	// FieldCancelledAt holds the string denoting the cancelled_at field in the database.
 	FieldCancelledAt = "cancelled_at"
+	// FieldTransientCleanedAt holds the string denoting the transient_cleaned_at field in the database.
+	FieldTransientCleanedAt = "transient_cleaned_at"
 	// Table holds the table name of the creativerun in the database.
 	Table = "creative_runs"
 )
@@ -155,7 +169,9 @@ var Columns = []string{
 	FieldUpstreamModel,
 	FieldServiceTier,
 	FieldOperation,
+	FieldInputCount,
 	FieldRequestedOutputCount,
+	FieldImagePricing,
 	FieldImageSize,
 	FieldAspectRatio,
 	FieldResponseMimeType,
@@ -171,7 +187,11 @@ var Columns = []string{
 	FieldBaseUnitPrice,
 	FieldSubscriptionRateMultiplier,
 	FieldBalanceRateMultiplier,
-	FieldPlanGroupRateMultiplierEnabled,
+	FieldEstimatedBaseAmountUsd,
+	FieldPeakMultiplier,
+	FieldDispatchPending,
+	FieldFundingState,
+	FieldFundingReceipt,
 	FieldUsageSource,
 	FieldInputTokens,
 	FieldOutputTokens,
@@ -195,6 +215,7 @@ var Columns = []string{
 	FieldStartedAt,
 	FieldCompletedAt,
 	FieldCancelledAt,
+	FieldTransientCleanedAt,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -250,6 +271,8 @@ var (
 	ServiceTierValidator func(string) error
 	// OperationValidator is a validator for the "operation" field. It is called by the builders before save.
 	OperationValidator func(string) error
+	// DefaultInputCount holds the default value on creation for the "input_count" field.
+	DefaultInputCount int
 	// DefaultRequestedOutputCount holds the default value on creation for the "requested_output_count" field.
 	DefaultRequestedOutputCount int
 	// DefaultImageSize holds the default value on creation for the "image_size" field.
@@ -286,8 +309,16 @@ var (
 	DefaultSubscriptionRateMultiplier float64
 	// DefaultBalanceRateMultiplier holds the default value on creation for the "balance_rate_multiplier" field.
 	DefaultBalanceRateMultiplier float64
-	// DefaultPlanGroupRateMultiplierEnabled holds the default value on creation for the "plan_group_rate_multiplier_enabled" field.
-	DefaultPlanGroupRateMultiplierEnabled bool
+	// DefaultEstimatedBaseAmountUsd holds the default value on creation for the "estimated_base_amount_usd" field.
+	DefaultEstimatedBaseAmountUsd float64
+	// DefaultPeakMultiplier holds the default value on creation for the "peak_multiplier" field.
+	DefaultPeakMultiplier float64
+	// DefaultDispatchPending holds the default value on creation for the "dispatch_pending" field.
+	DefaultDispatchPending bool
+	// DefaultFundingState holds the default value on creation for the "funding_state" field.
+	DefaultFundingState string
+	// FundingStateValidator is a validator for the "funding_state" field. It is called by the builders before save.
+	FundingStateValidator func(string) error
 	// UsageSourceValidator is a validator for the "usage_source" field. It is called by the builders before save.
 	UsageSourceValidator func(string) error
 	// DefaultInputTokens holds the default value on creation for the "input_tokens" field.
@@ -422,6 +453,11 @@ func ByOperation(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldOperation, opts...).ToFunc()
 }
 
+// ByInputCount orders the results by the input_count field.
+func ByInputCount(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldInputCount, opts...).ToFunc()
+}
+
 // ByRequestedOutputCount orders the results by the requested_output_count field.
 func ByRequestedOutputCount(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldRequestedOutputCount, opts...).ToFunc()
@@ -497,9 +533,24 @@ func ByBalanceRateMultiplier(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldBalanceRateMultiplier, opts...).ToFunc()
 }
 
-// ByPlanGroupRateMultiplierEnabled orders the results by the plan_group_rate_multiplier_enabled field.
-func ByPlanGroupRateMultiplierEnabled(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldPlanGroupRateMultiplierEnabled, opts...).ToFunc()
+// ByEstimatedBaseAmountUsd orders the results by the estimated_base_amount_usd field.
+func ByEstimatedBaseAmountUsd(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEstimatedBaseAmountUsd, opts...).ToFunc()
+}
+
+// ByPeakMultiplier orders the results by the peak_multiplier field.
+func ByPeakMultiplier(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPeakMultiplier, opts...).ToFunc()
+}
+
+// ByDispatchPending orders the results by the dispatch_pending field.
+func ByDispatchPending(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDispatchPending, opts...).ToFunc()
+}
+
+// ByFundingState orders the results by the funding_state field.
+func ByFundingState(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldFundingState, opts...).ToFunc()
 }
 
 // ByUsageSource orders the results by the usage_source field.
@@ -615,4 +666,9 @@ func ByCompletedAt(opts ...sql.OrderTermOption) OrderOption {
 // ByCancelledAt orders the results by the cancelled_at field.
 func ByCancelledAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCancelledAt, opts...).ToFunc()
+}
+
+// ByTransientCleanedAt orders the results by the transient_cleaned_at field.
+func ByTransientCleanedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTransientCleanedAt, opts...).ToFunc()
 }

@@ -89,9 +89,9 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 	requireColumn(t, tx, "providers", "session_window_status", "character varying", 20, true)
 	requireIndex(t, tx, "providers", "idx_providers_autopause_expiry_due")
 
-	// Live access belongs to groups; retired free-Fast columns remain absent
-	// from both groups and pricing_configs.
-	requireColumn(t, tx, "groups", "allow_live", "boolean", 0, false)
+	// Retired Live and free-Fast columns remain absent from groups and
+	// pricing_configs.
+	requireNoColumn(t, tx, "groups", "allow_live")
 	requireNoColumn(t, tx, "groups", "free_openai_fast")
 	requireNoColumn(t, tx, "pricing_configs", "free_openai_fast")
 
@@ -192,9 +192,12 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 		"'video'",
 		"video_count",
 		"image_size IS NOT NULL",
+		"'512'",
 		"'1K'",
+		"'1.5K'",
 		"'2K'",
 		"'4K'",
+		"'8K'",
 		"'mixed'",
 	)
 
@@ -542,4 +545,96 @@ func TestCreativeUsageSourceMigration(t *testing.T) {
 	require.Equal(t, 2, preserved)
 	_, err = tx.ExecContext(ctx, `UPDATE creative_runs SET usage_source='unknown'`)
 	require.ErrorContains(t, err, "check constraint")
+}
+
+// TestRemoveSparkShadowProviders replays the upgrade twice on a retained
+// provider history with both active and previously deleted dependents.
+func TestRemoveSparkShadowProviders(t *testing.T) {
+	tx := testTx(t)
+	ctx := t.Context()
+	requireNoColumn(t, tx, "providers", "parent_provider_id")
+	requireNoColumn(t, tx, "providers", "quota_dimension")
+	requireIndexAbsent(t, tx, "providers", "uq_providers_spark_shadow_per_parent")
+	requireIndexAbsent(t, tx, "providers", "idx_providers_parent_provider_id")
+
+	_, err := tx.ExecContext(ctx, `
+        CREATE TEMP TABLE providers (
+            id bigint PRIMARY KEY, parent_provider_id bigint REFERENCES providers(id) ON DELETE RESTRICT,
+            quota_dimension text NOT NULL, schedulable boolean NOT NULL DEFAULT TRUE,
+            deleted_at timestamptz, updated_at timestamptz, credentials jsonb,
+            CHECK ((parent_provider_id IS NULL) = (quota_dimension = 'global'))
+        ) ON COMMIT DROP;
+        CREATE UNIQUE INDEX uq_providers_spark_shadow_per_parent ON providers(parent_provider_id)
+            WHERE quota_dimension = 'spark' AND deleted_at IS NULL;
+        CREATE TEMP TABLE provider_groups (provider_id bigint, group_id bigint) ON COMMIT DROP;
+        CREATE TEMP TABLE scheduled_test_plans (id bigint PRIMARY KEY, provider_id bigint) ON COMMIT DROP;
+        CREATE TEMP TABLE scheduled_test_results (plan_id bigint REFERENCES scheduled_test_plans(id) ON DELETE CASCADE) ON COMMIT DROP;
+        CREATE TEMP TABLE scheduler_outbox (event_type text, provider_id bigint, payload jsonb) ON COMMIT DROP;
+        CREATE TEMP TABLE usage_logs (provider_id bigint REFERENCES providers(id), actual_cost numeric) ON COMMIT DROP;
+        INSERT INTO providers (id, parent_provider_id, quota_dimension, deleted_at, credentials) VALUES
+            (1, NULL, 'global', NULL, '{"access_token":"fixture"}'),
+            (2, 1, 'spark', NULL, '{}'),
+            (3, 1, 'spark', '2025-01-01 00:00:00+00', '{}'),
+            (4, NULL, 'global', NULL, '{"model_mapping":{"spark":"gpt-5.3-codex-spark"}}');
+        INSERT INTO provider_groups VALUES (1,10), (2,20), (2,10), (4,30);
+        INSERT INTO scheduled_test_plans VALUES (11,1), (12,2), (13,3);
+        INSERT INTO scheduled_test_results VALUES (11), (12), (13);
+        INSERT INTO usage_logs VALUES (1, 1.25), (2, 0.5), (3, 0.75);
+    `)
+	require.NoError(t, err)
+	migration, err := migrations.FS.ReadFile("350_remove_spark_shadow_providers.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = tx.ExecContext(ctx, string(migration))
+		require.NoError(t, err)
+	}
+	for _, check := range []string{
+		`SELECT count(*) = 2 FROM providers WHERE id IN (1,4) AND deleted_at IS NULL AND schedulable AND updated_at IS NULL`,
+		`SELECT credentials = '{"access_token":"fixture"}'::jsonb FROM providers WHERE id = 1`,
+		`SELECT deleted_at IS NOT NULL AND NOT schedulable FROM providers WHERE id = 2`,
+		`SELECT deleted_at = '2025-01-01 00:00:00+00' FROM providers WHERE id = 3`,
+		`SELECT jsonb_agg(jsonb_build_array(provider_id, group_id) ORDER BY provider_id) = '[[1,10],[4,30]]'::jsonb FROM provider_groups`,
+		`SELECT array_agg(id) = ARRAY[11]::bigint[] FROM scheduled_test_plans`,
+		`SELECT array_agg(plan_id) = ARRAY[11]::bigint[] FROM scheduled_test_results`,
+		`SELECT jsonb_agg(jsonb_build_array(provider_id, actual_cost) ORDER BY provider_id) = '[[1,1.25],[2,0.5],[3,0.75]]'::jsonb FROM usage_logs`,
+		`SELECT count(*) = 2 AND bool_and(event_type='provider_changed') AND jsonb_object_agg(provider_id,payload->'group_ids') = '{"2":[10,20],"3":[]}'::jsonb FROM scheduler_outbox`,
+		`SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'providers'::regclass AND attname IN ('parent_provider_id','quota_dimension') AND NOT attisdropped)`,
+	} {
+		var ok bool
+		require.NoError(t, tx.QueryRowContext(ctx, check).Scan(&ok), check)
+		require.True(t, ok, check)
+	}
+}
+
+// TestImageBillingTierUpgrade replays the migration on the previous schema.
+// A NOT VALID constraint still checks every new row, including token billing.
+func TestImageBillingTierUpgrade(t *testing.T) {
+	tx := historicalTx(t, "356_")
+	ctx := t.Context()
+	_, err := tx.ExecContext(ctx, `
+        INSERT INTO users (id,email,password_hash) VALUES (501,'tier@example.invalid','fixture');
+        INSERT INTO api_keys (id,user_id,name,key) VALUES (501,501,'tier','sk-tier');
+        INSERT INTO providers (id,name,platform,type) VALUES (501,'tier','grok','apikey');
+    `)
+	require.NoError(t, err)
+	const insert = `INSERT INTO usage_logs(user_id,billing_user_id,api_key_id,provider_id,model,request_id,image_count,image_size,billing_mode)
+        VALUES(501,501,501,501,'tier',$1,1,$2,'token')`
+	_, err = tx.ExecContext(ctx, insert, "prior", "2K")
+	require.NoError(t, err)
+	migration, err := migrations.FS.ReadFile("356_image_billing_tier_1_5k.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = tx.ExecContext(ctx, string(migration))
+		require.NoError(t, err)
+	}
+	tiers := []string{"512", "1K", "1.5K", "2K", "4K", "8K", "mixed"}
+	for _, tier := range tiers {
+		_, err = tx.ExecContext(ctx, insert, "tier-"+tier, tier)
+		require.NoError(t, err, tier)
+	}
+	var count int
+	require.NoError(t, tx.QueryRowContext(ctx, "SELECT count(*) FROM usage_logs WHERE api_key_id=501").Scan(&count))
+	require.Equal(t, len(tiers)+1, count)
+	_, err = tx.ExecContext(ctx, insert, "invalid", "1024X1024")
+	require.ErrorContains(t, err, "usage_logs_image_billing_size_check")
 }

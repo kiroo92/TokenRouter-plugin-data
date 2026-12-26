@@ -13,6 +13,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"github.com/TokenFlux/TokenRouter/ent/creativerun"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // CreativeRunCreate is the builder for creating a CreativeRun entity.
@@ -227,6 +228,20 @@ func (_c *CreativeRunCreate) SetOperation(v string) *CreativeRunCreate {
 	return _c
 }
 
+// SetInputCount sets the "input_count" field.
+func (_c *CreativeRunCreate) SetInputCount(v int) *CreativeRunCreate {
+	_c.mutation.SetInputCount(v)
+	return _c
+}
+
+// SetNillableInputCount sets the "input_count" field if the given value is not nil.
+func (_c *CreativeRunCreate) SetNillableInputCount(v *int) *CreativeRunCreate {
+	if v != nil {
+		_c.SetInputCount(*v)
+	}
+	return _c
+}
+
 // SetRequestedOutputCount sets the "requested_output_count" field.
 func (_c *CreativeRunCreate) SetRequestedOutputCount(v int) *CreativeRunCreate {
 	_c.mutation.SetRequestedOutputCount(v)
@@ -238,6 +253,12 @@ func (_c *CreativeRunCreate) SetNillableRequestedOutputCount(v *int) *CreativeRu
 	if v != nil {
 		_c.SetRequestedOutputCount(*v)
 	}
+	return _c
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (_c *CreativeRunCreate) SetImagePricing(v *pricing.ImageUsage) *CreativeRunCreate {
+	_c.mutation.SetImagePricing(v)
 	return _c
 }
 
@@ -427,17 +448,65 @@ func (_c *CreativeRunCreate) SetNillableBalanceRateMultiplier(v *float64) *Creat
 	return _c
 }
 
-// SetPlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field.
-func (_c *CreativeRunCreate) SetPlanGroupRateMultiplierEnabled(v bool) *CreativeRunCreate {
-	_c.mutation.SetPlanGroupRateMultiplierEnabled(v)
+// SetEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field.
+func (_c *CreativeRunCreate) SetEstimatedBaseAmountUsd(v float64) *CreativeRunCreate {
+	_c.mutation.SetEstimatedBaseAmountUsd(v)
 	return _c
 }
 
-// SetNillablePlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field if the given value is not nil.
-func (_c *CreativeRunCreate) SetNillablePlanGroupRateMultiplierEnabled(v *bool) *CreativeRunCreate {
+// SetNillableEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field if the given value is not nil.
+func (_c *CreativeRunCreate) SetNillableEstimatedBaseAmountUsd(v *float64) *CreativeRunCreate {
 	if v != nil {
-		_c.SetPlanGroupRateMultiplierEnabled(*v)
+		_c.SetEstimatedBaseAmountUsd(*v)
 	}
+	return _c
+}
+
+// SetPeakMultiplier sets the "peak_multiplier" field.
+func (_c *CreativeRunCreate) SetPeakMultiplier(v float64) *CreativeRunCreate {
+	_c.mutation.SetPeakMultiplier(v)
+	return _c
+}
+
+// SetNillablePeakMultiplier sets the "peak_multiplier" field if the given value is not nil.
+func (_c *CreativeRunCreate) SetNillablePeakMultiplier(v *float64) *CreativeRunCreate {
+	if v != nil {
+		_c.SetPeakMultiplier(*v)
+	}
+	return _c
+}
+
+// SetDispatchPending sets the "dispatch_pending" field.
+func (_c *CreativeRunCreate) SetDispatchPending(v bool) *CreativeRunCreate {
+	_c.mutation.SetDispatchPending(v)
+	return _c
+}
+
+// SetNillableDispatchPending sets the "dispatch_pending" field if the given value is not nil.
+func (_c *CreativeRunCreate) SetNillableDispatchPending(v *bool) *CreativeRunCreate {
+	if v != nil {
+		_c.SetDispatchPending(*v)
+	}
+	return _c
+}
+
+// SetFundingState sets the "funding_state" field.
+func (_c *CreativeRunCreate) SetFundingState(v string) *CreativeRunCreate {
+	_c.mutation.SetFundingState(v)
+	return _c
+}
+
+// SetNillableFundingState sets the "funding_state" field if the given value is not nil.
+func (_c *CreativeRunCreate) SetNillableFundingState(v *string) *CreativeRunCreate {
+	if v != nil {
+		_c.SetFundingState(*v)
+	}
+	return _c
+}
+
+// SetFundingReceipt sets the "funding_receipt" field.
+func (_c *CreativeRunCreate) SetFundingReceipt(v *billing.TaskFundingReceipt) *CreativeRunCreate {
+	_c.mutation.SetFundingReceipt(v)
 	return _c
 }
 
@@ -763,6 +832,20 @@ func (_c *CreativeRunCreate) SetNillableCancelledAt(v *time.Time) *CreativeRunCr
 	return _c
 }
 
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (_c *CreativeRunCreate) SetTransientCleanedAt(v time.Time) *CreativeRunCreate {
+	_c.mutation.SetTransientCleanedAt(v)
+	return _c
+}
+
+// SetNillableTransientCleanedAt sets the "transient_cleaned_at" field if the given value is not nil.
+func (_c *CreativeRunCreate) SetNillableTransientCleanedAt(v *time.Time) *CreativeRunCreate {
+	if v != nil {
+		_c.SetTransientCleanedAt(*v)
+	}
+	return _c
+}
+
 // Mutation returns the CreativeRunMutation object of the builder.
 func (_c *CreativeRunCreate) Mutation() *CreativeRunMutation {
 	return _c.mutation
@@ -838,6 +921,10 @@ func (_c *CreativeRunCreate) defaults() {
 		v := creativerun.DefaultServiceTier
 		_c.mutation.SetServiceTier(v)
 	}
+	if _, ok := _c.mutation.InputCount(); !ok {
+		v := creativerun.DefaultInputCount
+		_c.mutation.SetInputCount(v)
+	}
 	if _, ok := _c.mutation.RequestedOutputCount(); !ok {
 		v := creativerun.DefaultRequestedOutputCount
 		_c.mutation.SetRequestedOutputCount(v)
@@ -882,9 +969,21 @@ func (_c *CreativeRunCreate) defaults() {
 		v := creativerun.DefaultBalanceRateMultiplier
 		_c.mutation.SetBalanceRateMultiplier(v)
 	}
-	if _, ok := _c.mutation.PlanGroupRateMultiplierEnabled(); !ok {
-		v := creativerun.DefaultPlanGroupRateMultiplierEnabled
-		_c.mutation.SetPlanGroupRateMultiplierEnabled(v)
+	if _, ok := _c.mutation.EstimatedBaseAmountUsd(); !ok {
+		v := creativerun.DefaultEstimatedBaseAmountUsd
+		_c.mutation.SetEstimatedBaseAmountUsd(v)
+	}
+	if _, ok := _c.mutation.PeakMultiplier(); !ok {
+		v := creativerun.DefaultPeakMultiplier
+		_c.mutation.SetPeakMultiplier(v)
+	}
+	if _, ok := _c.mutation.DispatchPending(); !ok {
+		v := creativerun.DefaultDispatchPending
+		_c.mutation.SetDispatchPending(v)
+	}
+	if _, ok := _c.mutation.FundingState(); !ok {
+		v := creativerun.DefaultFundingState
+		_c.mutation.SetFundingState(v)
 	}
 	if _, ok := _c.mutation.InputTokens(); !ok {
 		v := creativerun.DefaultInputTokens
@@ -1040,6 +1139,9 @@ func (_c *CreativeRunCreate) check() error {
 			return &ValidationError{Name: "operation", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.operation": %w`, err)}
 		}
 	}
+	if _, ok := _c.mutation.InputCount(); !ok {
+		return &ValidationError{Name: "input_count", err: errors.New(`ent: missing required field "CreativeRun.input_count"`)}
+	}
 	if _, ok := _c.mutation.RequestedOutputCount(); !ok {
 		return &ValidationError{Name: "requested_output_count", err: errors.New(`ent: missing required field "CreativeRun.requested_output_count"`)}
 	}
@@ -1114,8 +1216,22 @@ func (_c *CreativeRunCreate) check() error {
 	if _, ok := _c.mutation.BalanceRateMultiplier(); !ok {
 		return &ValidationError{Name: "balance_rate_multiplier", err: errors.New(`ent: missing required field "CreativeRun.balance_rate_multiplier"`)}
 	}
-	if _, ok := _c.mutation.PlanGroupRateMultiplierEnabled(); !ok {
-		return &ValidationError{Name: "plan_group_rate_multiplier_enabled", err: errors.New(`ent: missing required field "CreativeRun.plan_group_rate_multiplier_enabled"`)}
+	if _, ok := _c.mutation.EstimatedBaseAmountUsd(); !ok {
+		return &ValidationError{Name: "estimated_base_amount_usd", err: errors.New(`ent: missing required field "CreativeRun.estimated_base_amount_usd"`)}
+	}
+	if _, ok := _c.mutation.PeakMultiplier(); !ok {
+		return &ValidationError{Name: "peak_multiplier", err: errors.New(`ent: missing required field "CreativeRun.peak_multiplier"`)}
+	}
+	if _, ok := _c.mutation.DispatchPending(); !ok {
+		return &ValidationError{Name: "dispatch_pending", err: errors.New(`ent: missing required field "CreativeRun.dispatch_pending"`)}
+	}
+	if _, ok := _c.mutation.FundingState(); !ok {
+		return &ValidationError{Name: "funding_state", err: errors.New(`ent: missing required field "CreativeRun.funding_state"`)}
+	}
+	if v, ok := _c.mutation.FundingState(); ok {
+		if err := creativerun.FundingStateValidator(v); err != nil {
+			return &ValidationError{Name: "funding_state", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.funding_state": %w`, err)}
+		}
 	}
 	if v, ok := _c.mutation.UsageSource(); ok {
 		if err := creativerun.UsageSourceValidator(v); err != nil {
@@ -1275,9 +1391,17 @@ func (_c *CreativeRunCreate) createSpec() (*CreativeRun, *sqlgraph.CreateSpec) {
 		_spec.SetField(creativerun.FieldOperation, field.TypeString, value)
 		_node.Operation = value
 	}
+	if value, ok := _c.mutation.InputCount(); ok {
+		_spec.SetField(creativerun.FieldInputCount, field.TypeInt, value)
+		_node.InputCount = value
+	}
 	if value, ok := _c.mutation.RequestedOutputCount(); ok {
 		_spec.SetField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
 		_node.RequestedOutputCount = value
+	}
+	if value, ok := _c.mutation.ImagePricing(); ok {
+		_spec.SetField(creativerun.FieldImagePricing, field.TypeJSON, value)
+		_node.ImagePricing = value
 	}
 	if value, ok := _c.mutation.ImageSize(); ok {
 		_spec.SetField(creativerun.FieldImageSize, field.TypeString, value)
@@ -1339,9 +1463,25 @@ func (_c *CreativeRunCreate) createSpec() (*CreativeRun, *sqlgraph.CreateSpec) {
 		_spec.SetField(creativerun.FieldBalanceRateMultiplier, field.TypeFloat64, value)
 		_node.BalanceRateMultiplier = value
 	}
-	if value, ok := _c.mutation.PlanGroupRateMultiplierEnabled(); ok {
-		_spec.SetField(creativerun.FieldPlanGroupRateMultiplierEnabled, field.TypeBool, value)
-		_node.PlanGroupRateMultiplierEnabled = value
+	if value, ok := _c.mutation.EstimatedBaseAmountUsd(); ok {
+		_spec.SetField(creativerun.FieldEstimatedBaseAmountUsd, field.TypeFloat64, value)
+		_node.EstimatedBaseAmountUsd = value
+	}
+	if value, ok := _c.mutation.PeakMultiplier(); ok {
+		_spec.SetField(creativerun.FieldPeakMultiplier, field.TypeFloat64, value)
+		_node.PeakMultiplier = value
+	}
+	if value, ok := _c.mutation.DispatchPending(); ok {
+		_spec.SetField(creativerun.FieldDispatchPending, field.TypeBool, value)
+		_node.DispatchPending = value
+	}
+	if value, ok := _c.mutation.FundingState(); ok {
+		_spec.SetField(creativerun.FieldFundingState, field.TypeString, value)
+		_node.FundingState = value
+	}
+	if value, ok := _c.mutation.FundingReceipt(); ok {
+		_spec.SetField(creativerun.FieldFundingReceipt, field.TypeJSON, value)
+		_node.FundingReceipt = value
 	}
 	if value, ok := _c.mutation.UsageSource(); ok {
 		_spec.SetField(creativerun.FieldUsageSource, field.TypeString, value)
@@ -1434,6 +1574,10 @@ func (_c *CreativeRunCreate) createSpec() (*CreativeRun, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.CancelledAt(); ok {
 		_spec.SetField(creativerun.FieldCancelledAt, field.TypeTime, value)
 		_node.CancelledAt = &value
+	}
+	if value, ok := _c.mutation.TransientCleanedAt(); ok {
+		_spec.SetField(creativerun.FieldTransientCleanedAt, field.TypeTime, value)
+		_node.TransientCleanedAt = &value
 	}
 	return _node, _spec
 }
@@ -1727,6 +1871,24 @@ func (u *CreativeRunUpsert) UpdateOperation() *CreativeRunUpsert {
 	return u
 }
 
+// SetInputCount sets the "input_count" field.
+func (u *CreativeRunUpsert) SetInputCount(v int) *CreativeRunUpsert {
+	u.Set(creativerun.FieldInputCount, v)
+	return u
+}
+
+// UpdateInputCount sets the "input_count" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateInputCount() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldInputCount)
+	return u
+}
+
+// AddInputCount adds v to the "input_count" field.
+func (u *CreativeRunUpsert) AddInputCount(v int) *CreativeRunUpsert {
+	u.Add(creativerun.FieldInputCount, v)
+	return u
+}
+
 // SetRequestedOutputCount sets the "requested_output_count" field.
 func (u *CreativeRunUpsert) SetRequestedOutputCount(v int) *CreativeRunUpsert {
 	u.Set(creativerun.FieldRequestedOutputCount, v)
@@ -1742,6 +1904,24 @@ func (u *CreativeRunUpsert) UpdateRequestedOutputCount() *CreativeRunUpsert {
 // AddRequestedOutputCount adds v to the "requested_output_count" field.
 func (u *CreativeRunUpsert) AddRequestedOutputCount(v int) *CreativeRunUpsert {
 	u.Add(creativerun.FieldRequestedOutputCount, v)
+	return u
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (u *CreativeRunUpsert) SetImagePricing(v *pricing.ImageUsage) *CreativeRunUpsert {
+	u.Set(creativerun.FieldImagePricing, v)
+	return u
+}
+
+// UpdateImagePricing sets the "image_pricing" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateImagePricing() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldImagePricing)
+	return u
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (u *CreativeRunUpsert) ClearImagePricing() *CreativeRunUpsert {
+	u.SetNull(creativerun.FieldImagePricing)
 	return u
 }
 
@@ -1985,15 +2165,81 @@ func (u *CreativeRunUpsert) AddBalanceRateMultiplier(v float64) *CreativeRunUpse
 	return u
 }
 
-// SetPlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field.
-func (u *CreativeRunUpsert) SetPlanGroupRateMultiplierEnabled(v bool) *CreativeRunUpsert {
-	u.Set(creativerun.FieldPlanGroupRateMultiplierEnabled, v)
+// SetEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field.
+func (u *CreativeRunUpsert) SetEstimatedBaseAmountUsd(v float64) *CreativeRunUpsert {
+	u.Set(creativerun.FieldEstimatedBaseAmountUsd, v)
 	return u
 }
 
-// UpdatePlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field to the value that was provided on create.
-func (u *CreativeRunUpsert) UpdatePlanGroupRateMultiplierEnabled() *CreativeRunUpsert {
-	u.SetExcluded(creativerun.FieldPlanGroupRateMultiplierEnabled)
+// UpdateEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateEstimatedBaseAmountUsd() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldEstimatedBaseAmountUsd)
+	return u
+}
+
+// AddEstimatedBaseAmountUsd adds v to the "estimated_base_amount_usd" field.
+func (u *CreativeRunUpsert) AddEstimatedBaseAmountUsd(v float64) *CreativeRunUpsert {
+	u.Add(creativerun.FieldEstimatedBaseAmountUsd, v)
+	return u
+}
+
+// SetPeakMultiplier sets the "peak_multiplier" field.
+func (u *CreativeRunUpsert) SetPeakMultiplier(v float64) *CreativeRunUpsert {
+	u.Set(creativerun.FieldPeakMultiplier, v)
+	return u
+}
+
+// UpdatePeakMultiplier sets the "peak_multiplier" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdatePeakMultiplier() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldPeakMultiplier)
+	return u
+}
+
+// AddPeakMultiplier adds v to the "peak_multiplier" field.
+func (u *CreativeRunUpsert) AddPeakMultiplier(v float64) *CreativeRunUpsert {
+	u.Add(creativerun.FieldPeakMultiplier, v)
+	return u
+}
+
+// SetDispatchPending sets the "dispatch_pending" field.
+func (u *CreativeRunUpsert) SetDispatchPending(v bool) *CreativeRunUpsert {
+	u.Set(creativerun.FieldDispatchPending, v)
+	return u
+}
+
+// UpdateDispatchPending sets the "dispatch_pending" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateDispatchPending() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldDispatchPending)
+	return u
+}
+
+// SetFundingState sets the "funding_state" field.
+func (u *CreativeRunUpsert) SetFundingState(v string) *CreativeRunUpsert {
+	u.Set(creativerun.FieldFundingState, v)
+	return u
+}
+
+// UpdateFundingState sets the "funding_state" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateFundingState() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldFundingState)
+	return u
+}
+
+// SetFundingReceipt sets the "funding_receipt" field.
+func (u *CreativeRunUpsert) SetFundingReceipt(v *billing.TaskFundingReceipt) *CreativeRunUpsert {
+	u.Set(creativerun.FieldFundingReceipt, v)
+	return u
+}
+
+// UpdateFundingReceipt sets the "funding_receipt" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateFundingReceipt() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldFundingReceipt)
+	return u
+}
+
+// ClearFundingReceipt clears the value of the "funding_receipt" field.
+func (u *CreativeRunUpsert) ClearFundingReceipt() *CreativeRunUpsert {
+	u.SetNull(creativerun.FieldFundingReceipt)
 	return u
 }
 
@@ -2399,6 +2645,24 @@ func (u *CreativeRunUpsert) ClearCancelledAt() *CreativeRunUpsert {
 	return u
 }
 
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (u *CreativeRunUpsert) SetTransientCleanedAt(v time.Time) *CreativeRunUpsert {
+	u.Set(creativerun.FieldTransientCleanedAt, v)
+	return u
+}
+
+// UpdateTransientCleanedAt sets the "transient_cleaned_at" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateTransientCleanedAt() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldTransientCleanedAt)
+	return u
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (u *CreativeRunUpsert) ClearTransientCleanedAt() *CreativeRunUpsert {
+	u.SetNull(creativerun.FieldTransientCleanedAt)
+	return u
+}
+
 // UpdateNewValues updates the mutable fields using the new values that were set on create.
 // Using this option is equivalent to using:
 //
@@ -2727,6 +2991,27 @@ func (u *CreativeRunUpsertOne) UpdateOperation() *CreativeRunUpsertOne {
 	})
 }
 
+// SetInputCount sets the "input_count" field.
+func (u *CreativeRunUpsertOne) SetInputCount(v int) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetInputCount(v)
+	})
+}
+
+// AddInputCount adds v to the "input_count" field.
+func (u *CreativeRunUpsertOne) AddInputCount(v int) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.AddInputCount(v)
+	})
+}
+
+// UpdateInputCount sets the "input_count" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateInputCount() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateInputCount()
+	})
+}
+
 // SetRequestedOutputCount sets the "requested_output_count" field.
 func (u *CreativeRunUpsertOne) SetRequestedOutputCount(v int) *CreativeRunUpsertOne {
 	return u.Update(func(s *CreativeRunUpsert) {
@@ -2745,6 +3030,27 @@ func (u *CreativeRunUpsertOne) AddRequestedOutputCount(v int) *CreativeRunUpsert
 func (u *CreativeRunUpsertOne) UpdateRequestedOutputCount() *CreativeRunUpsertOne {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.UpdateRequestedOutputCount()
+	})
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (u *CreativeRunUpsertOne) SetImagePricing(v *pricing.ImageUsage) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetImagePricing(v)
+	})
+}
+
+// UpdateImagePricing sets the "image_pricing" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateImagePricing() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateImagePricing()
+	})
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (u *CreativeRunUpsertOne) ClearImagePricing() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearImagePricing()
 	})
 }
 
@@ -3028,17 +3334,94 @@ func (u *CreativeRunUpsertOne) UpdateBalanceRateMultiplier() *CreativeRunUpsertO
 	})
 }
 
-// SetPlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field.
-func (u *CreativeRunUpsertOne) SetPlanGroupRateMultiplierEnabled(v bool) *CreativeRunUpsertOne {
+// SetEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field.
+func (u *CreativeRunUpsertOne) SetEstimatedBaseAmountUsd(v float64) *CreativeRunUpsertOne {
 	return u.Update(func(s *CreativeRunUpsert) {
-		s.SetPlanGroupRateMultiplierEnabled(v)
+		s.SetEstimatedBaseAmountUsd(v)
 	})
 }
 
-// UpdatePlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field to the value that was provided on create.
-func (u *CreativeRunUpsertOne) UpdatePlanGroupRateMultiplierEnabled() *CreativeRunUpsertOne {
+// AddEstimatedBaseAmountUsd adds v to the "estimated_base_amount_usd" field.
+func (u *CreativeRunUpsertOne) AddEstimatedBaseAmountUsd(v float64) *CreativeRunUpsertOne {
 	return u.Update(func(s *CreativeRunUpsert) {
-		s.UpdatePlanGroupRateMultiplierEnabled()
+		s.AddEstimatedBaseAmountUsd(v)
+	})
+}
+
+// UpdateEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateEstimatedBaseAmountUsd() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateEstimatedBaseAmountUsd()
+	})
+}
+
+// SetPeakMultiplier sets the "peak_multiplier" field.
+func (u *CreativeRunUpsertOne) SetPeakMultiplier(v float64) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetPeakMultiplier(v)
+	})
+}
+
+// AddPeakMultiplier adds v to the "peak_multiplier" field.
+func (u *CreativeRunUpsertOne) AddPeakMultiplier(v float64) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.AddPeakMultiplier(v)
+	})
+}
+
+// UpdatePeakMultiplier sets the "peak_multiplier" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdatePeakMultiplier() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdatePeakMultiplier()
+	})
+}
+
+// SetDispatchPending sets the "dispatch_pending" field.
+func (u *CreativeRunUpsertOne) SetDispatchPending(v bool) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetDispatchPending(v)
+	})
+}
+
+// UpdateDispatchPending sets the "dispatch_pending" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateDispatchPending() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateDispatchPending()
+	})
+}
+
+// SetFundingState sets the "funding_state" field.
+func (u *CreativeRunUpsertOne) SetFundingState(v string) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetFundingState(v)
+	})
+}
+
+// UpdateFundingState sets the "funding_state" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateFundingState() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateFundingState()
+	})
+}
+
+// SetFundingReceipt sets the "funding_receipt" field.
+func (u *CreativeRunUpsertOne) SetFundingReceipt(v *billing.TaskFundingReceipt) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetFundingReceipt(v)
+	})
+}
+
+// UpdateFundingReceipt sets the "funding_receipt" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateFundingReceipt() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateFundingReceipt()
+	})
+}
+
+// ClearFundingReceipt clears the value of the "funding_receipt" field.
+func (u *CreativeRunUpsertOne) ClearFundingReceipt() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearFundingReceipt()
 	})
 }
 
@@ -3508,6 +3891,27 @@ func (u *CreativeRunUpsertOne) UpdateCancelledAt() *CreativeRunUpsertOne {
 func (u *CreativeRunUpsertOne) ClearCancelledAt() *CreativeRunUpsertOne {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.ClearCancelledAt()
+	})
+}
+
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (u *CreativeRunUpsertOne) SetTransientCleanedAt(v time.Time) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetTransientCleanedAt(v)
+	})
+}
+
+// UpdateTransientCleanedAt sets the "transient_cleaned_at" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateTransientCleanedAt() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateTransientCleanedAt()
+	})
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (u *CreativeRunUpsertOne) ClearTransientCleanedAt() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearTransientCleanedAt()
 	})
 }
 
@@ -4005,6 +4409,27 @@ func (u *CreativeRunUpsertBulk) UpdateOperation() *CreativeRunUpsertBulk {
 	})
 }
 
+// SetInputCount sets the "input_count" field.
+func (u *CreativeRunUpsertBulk) SetInputCount(v int) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetInputCount(v)
+	})
+}
+
+// AddInputCount adds v to the "input_count" field.
+func (u *CreativeRunUpsertBulk) AddInputCount(v int) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.AddInputCount(v)
+	})
+}
+
+// UpdateInputCount sets the "input_count" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateInputCount() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateInputCount()
+	})
+}
+
 // SetRequestedOutputCount sets the "requested_output_count" field.
 func (u *CreativeRunUpsertBulk) SetRequestedOutputCount(v int) *CreativeRunUpsertBulk {
 	return u.Update(func(s *CreativeRunUpsert) {
@@ -4023,6 +4448,27 @@ func (u *CreativeRunUpsertBulk) AddRequestedOutputCount(v int) *CreativeRunUpser
 func (u *CreativeRunUpsertBulk) UpdateRequestedOutputCount() *CreativeRunUpsertBulk {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.UpdateRequestedOutputCount()
+	})
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (u *CreativeRunUpsertBulk) SetImagePricing(v *pricing.ImageUsage) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetImagePricing(v)
+	})
+}
+
+// UpdateImagePricing sets the "image_pricing" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateImagePricing() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateImagePricing()
+	})
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (u *CreativeRunUpsertBulk) ClearImagePricing() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearImagePricing()
 	})
 }
 
@@ -4306,17 +4752,94 @@ func (u *CreativeRunUpsertBulk) UpdateBalanceRateMultiplier() *CreativeRunUpsert
 	})
 }
 
-// SetPlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field.
-func (u *CreativeRunUpsertBulk) SetPlanGroupRateMultiplierEnabled(v bool) *CreativeRunUpsertBulk {
+// SetEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field.
+func (u *CreativeRunUpsertBulk) SetEstimatedBaseAmountUsd(v float64) *CreativeRunUpsertBulk {
 	return u.Update(func(s *CreativeRunUpsert) {
-		s.SetPlanGroupRateMultiplierEnabled(v)
+		s.SetEstimatedBaseAmountUsd(v)
 	})
 }
 
-// UpdatePlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field to the value that was provided on create.
-func (u *CreativeRunUpsertBulk) UpdatePlanGroupRateMultiplierEnabled() *CreativeRunUpsertBulk {
+// AddEstimatedBaseAmountUsd adds v to the "estimated_base_amount_usd" field.
+func (u *CreativeRunUpsertBulk) AddEstimatedBaseAmountUsd(v float64) *CreativeRunUpsertBulk {
 	return u.Update(func(s *CreativeRunUpsert) {
-		s.UpdatePlanGroupRateMultiplierEnabled()
+		s.AddEstimatedBaseAmountUsd(v)
+	})
+}
+
+// UpdateEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateEstimatedBaseAmountUsd() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateEstimatedBaseAmountUsd()
+	})
+}
+
+// SetPeakMultiplier sets the "peak_multiplier" field.
+func (u *CreativeRunUpsertBulk) SetPeakMultiplier(v float64) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetPeakMultiplier(v)
+	})
+}
+
+// AddPeakMultiplier adds v to the "peak_multiplier" field.
+func (u *CreativeRunUpsertBulk) AddPeakMultiplier(v float64) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.AddPeakMultiplier(v)
+	})
+}
+
+// UpdatePeakMultiplier sets the "peak_multiplier" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdatePeakMultiplier() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdatePeakMultiplier()
+	})
+}
+
+// SetDispatchPending sets the "dispatch_pending" field.
+func (u *CreativeRunUpsertBulk) SetDispatchPending(v bool) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetDispatchPending(v)
+	})
+}
+
+// UpdateDispatchPending sets the "dispatch_pending" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateDispatchPending() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateDispatchPending()
+	})
+}
+
+// SetFundingState sets the "funding_state" field.
+func (u *CreativeRunUpsertBulk) SetFundingState(v string) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetFundingState(v)
+	})
+}
+
+// UpdateFundingState sets the "funding_state" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateFundingState() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateFundingState()
+	})
+}
+
+// SetFundingReceipt sets the "funding_receipt" field.
+func (u *CreativeRunUpsertBulk) SetFundingReceipt(v *billing.TaskFundingReceipt) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetFundingReceipt(v)
+	})
+}
+
+// UpdateFundingReceipt sets the "funding_receipt" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateFundingReceipt() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateFundingReceipt()
+	})
+}
+
+// ClearFundingReceipt clears the value of the "funding_receipt" field.
+func (u *CreativeRunUpsertBulk) ClearFundingReceipt() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearFundingReceipt()
 	})
 }
 
@@ -4786,6 +5309,27 @@ func (u *CreativeRunUpsertBulk) UpdateCancelledAt() *CreativeRunUpsertBulk {
 func (u *CreativeRunUpsertBulk) ClearCancelledAt() *CreativeRunUpsertBulk {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.ClearCancelledAt()
+	})
+}
+
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (u *CreativeRunUpsertBulk) SetTransientCleanedAt(v time.Time) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetTransientCleanedAt(v)
+	})
+}
+
+// UpdateTransientCleanedAt sets the "transient_cleaned_at" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateTransientCleanedAt() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateTransientCleanedAt()
+	})
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (u *CreativeRunUpsertBulk) ClearTransientCleanedAt() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearTransientCleanedAt()
 	})
 }
 

@@ -31,7 +31,7 @@ test('source collection keeps nested public pages and handwritten configuration 
   }
   assert.deepEqual(
     collectSourceFiles(directory, directory).map((file) => relative(directory, file)),
-    ['src/config/vite.config.js', 'src/views/public/Page.vue'],
+    [join('src', 'config', 'vite.config.js'), join('src', 'views', 'public', 'Page.vue')],
   )
 })
 
@@ -94,6 +94,14 @@ test('invalid syntax fails parsing instead of skipping a source block', () => {
   assert.throws(() =>
     parseSource('<template><p :class="(/* hidden */" /></template>', 'Invalid.vue'),
   )
+})
+
+// Windows passes backslash paths into the scanner. A registered invoice route
+// remains valid there, and unrelated pages still cannot import the same entry.
+test('invoice page ownership accepts Windows route paths without widening access', () => {
+  const text = "import Page from '@/views/admin/orders/AdminInvoicesView.vue'"
+  assert.equal(checkImports(text, 'src\\router\\routes\\admin.ts').length, 0)
+  assert.equal(checkImports(text, 'src\\views\\Other.ts').length, 1)
 })
 
 // Static import forms include re-exports, lazy imports, and type-only references.

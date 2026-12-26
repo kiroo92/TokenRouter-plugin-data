@@ -206,6 +206,18 @@ export default {
         actualCost: 'Actual Cost',
       },
     },
+    marketplaceMetrics: {
+      title: 'Marketplace sample thresholds',
+      description:
+        'Dashed lines mark periods with limited data across all groups. These periods still count toward the average. Set either minimum to 0 to disable that check.',
+      minSamples: 'Minimum samples',
+      minSamplesHint:
+        'TTFT, output speed and duration each use their own valid samples. Cache hit rate uses the request count.',
+      minInputTokens: 'Minimum input tokens',
+      minInputTokensHint:
+        'For cache hit rate only. Input includes uncached tokens, cache writes and cache reads. Falling below either minimum flags the period.',
+      invalidThreshold: 'Marketplace sample thresholds must be whole numbers from 0 to {max}.',
+    },
     marketplaceAvailability: {
       title: 'Marketplace Availability',
       description:
@@ -861,8 +873,7 @@ export default {
       antigravityUserAgentVersionHint:
         'Leave empty to use ANTIGRAVITY_USER_AGENT_VERSION or the built-in default 2.33.0; when set, the admin setting takes precedence.',
       openaiCodexUserAgent: 'OpenAI Codex UA',
-      openaiCodexUserAgentPlaceholder:
-        'codex-tui/0.144.1 (Ubuntu 22.4.0; x86_64) xterm-256color (codex-tui; 0.144.1)',
+      openaiCodexUserAgentPlaceholder: 'Leave blank to inherit the built-in Codex identity',
       openaiCodexUserAgentHint:
         'Used to bypass Cloudflare browser-UA challenges on the OpenAI upstream. Only applies when the client User-Agent is detected as a browser (Mozilla/...). Leave empty to use the built-in codex-tui default.',
       openaiAllowClaudeCodeCodexPlugin: 'Allow using the Codex plugin in Claude Code',
@@ -1023,6 +1034,10 @@ export default {
       uploadImage: 'Upload Image',
       remove: 'Remove',
       logoHint: 'PNG, JPG, or SVG. Max 300KB. Recommended: 80x80px square image.',
+      generateFavicon: 'Generate favicon',
+      faviconPending: 'Save settings to publish this favicon.',
+      faviconFailed:
+        'Could not generate the favicon. The site will keep using the logo. Try uploading a local image.',
       logoSizeError: 'Image size exceeds 300KB limit ({size}KB)',
       logoTypeError: 'Please select an image file',
       logoReadError: 'Failed to read the image file',
@@ -1088,7 +1103,31 @@ export default {
         '3-letter ISO currency code used for balance top-ups, global limits, and unlabeled plans (default CNY)',
       exchangeRatesTitle: 'Settlement Exchange Rates',
       exchangeRatesHint:
-        'Enter rates as 1 foreign unit = X {baseCurrency} (for example, 1 USD = 7.25 CNY). Cross-currency gateways without a positive rate remain disabled at checkout.',
+        'Rates use 1 foreign unit = X {baseCurrency}. Automatic mode checks Frankfurter daily reference rates every 6 hours. Cross-currency methods need a valid rate.',
+      exchangeMode: '{currency} rate mode',
+      exchangeManualLabel: 'Manual rate for {currency}',
+      exchangeAuto: 'Automatic',
+      exchangeManual: 'Manual',
+      exchangeSync: 'Sync now',
+      exchangeSyncing: 'Syncing…',
+      exchangeSaveFirst:
+        'Save your rate settings first. New automatic currencies will sync after saving.',
+      exchangeLastSuccess: 'Last successful sync: {time}',
+      exchangeQuoteDate: 'Quote date: {date}',
+      exchangeFallback: 'Using the saved manual rate until the first successful sync.',
+      exchangePending: 'Pending sync',
+      exchangeRetained: 'Using the last valid rate.',
+      exchangeUnavailable: 'Related cross-currency payments are unavailable.',
+      exchangeStale: 'This quote is over 7 days old. Please check the rate.',
+      exchangeSyncSuccess: 'Exchange rates synced',
+      exchangeSyncPartial: 'Some rates could not be synced. Check the affected currencies.',
+      exchangeConfigChanged: 'Exchange rate settings changed. Refresh the page.',
+      exchangeErrors: {
+        unavailable: 'Rate provider unavailable.',
+        missing: 'No quote for this currency.',
+        invalid: 'Invalid quote or date.',
+        older: 'The quote predates the saved rate.',
+      },
       exchangeRatesEmpty:
         'No foreign settlement rates configured. Same-currency gateways work directly; add a rate before enabling foreign-currency gateways.',
       addExchangeRate: 'Add Currency Rate',
@@ -1259,6 +1298,9 @@ export default {
       customMethodUpstreamType: 'Upstream type',
       customMethodDisplayName: 'Display name',
       customMethodDisplayNamePlaceholder: 'e.g. Credit card',
+      stripeAutoCreateInvoice: 'Automatically generate invoices',
+      stripeAutoCreateInvoiceHint:
+        'Stripe creates an invoice after payment. Turn this off for all active Stripe instances to skip the billing form. Receipts remain available. Changes apply only to new orders.',
       stripeWebhookHint: 'Configure the following URL as a Webhook endpoint in Stripe Dashboard:',
       stripeWebhookApiVersionHint:
         'Set this Webhook endpoint API version to match the integrated Stripe SDK. Recommended: {version}. A mismatch can cause webhook parsing errors.',
@@ -1498,29 +1540,6 @@ export default {
       realtimeEnabledHint: 'Enable realtime QPS/metrics push (WebSocket)',
       metricsInterval: 'Metrics Collection Interval (seconds)',
       metricsIntervalHint: 'How often to collect system/request metrics (60-3600 seconds)',
-    },
-    adminApiKey: {
-      title: 'Admin API Key',
-      description: 'Global API key for external system integration with full admin access',
-      notConfigured: 'Admin API key not configured',
-      configured: 'Admin API key is active',
-      currentKey: 'Current Key',
-      regenerate: 'Regenerate',
-      regenerating: 'Regenerating...',
-      delete: 'Delete',
-      deleting: 'Deleting...',
-      create: 'Create Key',
-      creating: 'Creating...',
-      regenerateConfirm: 'Are you sure? The current key will be immediately invalidated.',
-      deleteConfirm:
-        'Are you sure you want to delete the admin API key? External integrations will stop working.',
-      keyGenerated: 'New admin API key generated',
-      keyDeleted: 'Admin API key deleted',
-      copyKey: 'Copy Key',
-      keyCopied: 'Key copied to clipboard',
-      keyWarning: 'This key will only be shown once. Please copy it now.',
-      securityWarning: 'Warning: This key provides full admin access. Keep it secure.',
-      usage: 'Usage: Add to request header - x-api-key: <your-admin-api-key>',
     },
     overloadCooldown: {
       title: '529 Overload Cooldown',
@@ -1822,16 +1841,16 @@ export default {
       title: 'Usage Records',
       description: 'Settings for usage and failed-request records visible to end users.',
     },
-    chatCostGuard: {
-      title: 'Chat Cost Guard',
+    apiCostGuard: {
+      title: 'API Cost Guard',
       description:
-        'Estimate chat request cost before forwarding and hold the estimate in Redis while requests run to limit balance overdraft.',
-      enabled: 'Enable Chat Cost Guard',
+        'Estimate conversation and image costs before forwarding. Temporary holds limit concurrent spending. Creative Studio reserves funds independently.',
+      enabled: 'Enable API Cost Guard',
       enabledHint:
-        'When enabled, text and Gemini generation requests check single-request cost caps and reserve an estimated hold while in flight.',
+        'Covers text conversations, Images generation and edits, Gemini generation and each Responses turn. Optional image tools use the conversation estimate.',
       maxRequestCost: 'Max Single-Request Cost',
       maxRequestCostHint:
-        'Reject requests whose estimated cost exceeds this cap. Set to 0 to disable the per-request cap.',
+        'Reject a request if the estimate at the first funding rate or the combined reservation exceeds this limit. Actual charges can be higher. Set to 0 to disable the cap.',
       overdraftTolerance: 'Overdraft Tolerance',
       overdraftToleranceHint:
         'Extra balance headroom allowed for concurrent holds before rejecting new requests. Default is 10.',
@@ -1930,6 +1949,7 @@ export default {
 
     // Messages
     nameRequired: 'Please enter rule name',
+    invalidResponseCode: 'Enter an integer between 400 and 599 for the error status code.',
     conditionsRequired: 'Please configure at least one error code or keyword',
     ruleCreated: 'Rule created successfully',
     ruleUpdated: 'Rule updated successfully',

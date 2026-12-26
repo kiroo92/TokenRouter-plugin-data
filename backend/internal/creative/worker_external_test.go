@@ -9,10 +9,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 )
+
+type failedReleaseStore struct {
+	*creativeFakeRunRepo
+	once bool
+}
 
 // Worker fixtures observe internal task state, provider calls, funds counters,
 // and queue actions using in-memory dependencies. Capacity rejection,
@@ -29,11 +37,11 @@ func TestCreativeWorkerSuccessPath(t *testing.T) {
 	runID := "crun_workersuccess01"
 	seedCreativeRun(f, runID, true)
 	f.exec.onExecute = func(id string) {
-		require.Equal(t, creative.PlatformGemini, f.repo.runs[id].Platform)
+		require.Equal(t, capability.PlatformGemini, f.repo.runs[id].Platform)
 		require.Equal(t, int64(55), *f.repo.runs[id].ProviderID)
 	}
-	f.exec.result = &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+	f.exec.result = &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
 		ProviderID: 55,
 	}
 
@@ -92,7 +100,7 @@ func TestCreativeWorkerUserConcurrencyPending(t *testing.T) {
 	userRepo := testassert.MustType[*creativeFakeUserRepo](testassert.MustType[creativeUserReader](f.service.UserRepo).source)
 	userRepo.user.Concurrency = 1
 	cache := &creativeUserCacheFixture{acquireResult: false}
-	f.worker = newCreativeWorkerFixtureForSources(f.queue, f.repo, f.store, f.exec, f.service, f.worker.Options(), scheduler.NewConcurrencyService(cache, scheduler.Diagnostics{
+	f.worker = newCreativeWorkerFixtureForSources(f.queue, f.repo, f.store, f.exec, f.service, f.opts, scheduler.NewConcurrencyService(cache, scheduler.Diagnostics{
 		Logf:  logging.LegacyPrintf,
 		Event: logging.Event,
 	},
@@ -112,7 +120,7 @@ func TestCreativeWorkerUserConcurrencyPending(t *testing.T) {
 func TestCreativeWorkerProviderConcurrencyPending(t *testing.T) {
 	f := newCreativeWorkerFixture()
 	seedCreativeRun(f, "crun_worker_provider_pending", true)
-	f.exec.execPrepareErr = creative.ErrCreativeExecutionPending
+	f.exec.execPrepareErr = gatewayimage.ErrExecutionPending
 
 	result, err := f.worker.Process(context.Background(), "crun_worker_provider_pending")
 	require.NoError(t, err)
@@ -129,7 +137,7 @@ func TestCreativeWorkerRetriesTransientOutputFailure(t *testing.T) {
 	id := "crun_workeroutputretry1"
 	seedCreativeRun(f, id, true)
 	f.store.saveOutputErr = errors.New("redis unavailable")
-	f.exec.result = &creative.CreativeExecuteResult{Outputs: []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}}, ProviderID: 55}
+	f.exec.result = &gatewayimage.ExecuteResult{Outputs: []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}}, ProviderID: 55}
 	result, err := f.worker.Process(context.Background(), id)
 	require.NoError(t, err)
 	require.True(t, result.Terminal)
@@ -152,7 +160,7 @@ func TestCreativeWorkerRetryableError(t *testing.T) {
 	f := newCreativeWorkerFixture()
 	runID := "crun_workerretry0001"
 	seedCreativeRun(f, runID, true)
-	f.exec.err = creative.CreativeHTTPStatusError(503, "upstream busy")
+	f.exec.err = gatewayimage.ClassifyUpstreamFailure(503, "", "", "upstream busy", "", true)
 
 	// The first two retryable failures increment the attempt count and
 	// request requeueing.
@@ -181,7 +189,7 @@ func TestCreativeWorkerRetryableError(t *testing.T) {
 // image-result error twice. The task stays terminal failed with its specific
 // code, one provider call, no retry increment, and one release.
 func TestCreativeWorkerImageResultFailure(t *testing.T) {
-	for _, code := range []string{"IMAGE_DOWNLOAD_FAILED", "INVALID_IMAGE_RESPONSE"} {
+	for _, code := range []string{"IMAGE_DOWNLOAD_FAILED", "INVALID_IMAGE_RESPONSE", "INVALID_IMAGE_OUTPUT", "IMAGE_RESPONSE_TOO_LARGE", "IMAGE_OUTPUT_TOO_LARGE"} {
 		t.Run(code, func(t *testing.T) {
 			f := newCreativeWorkerFixture()
 			runID := "crun_image_result_failure"
@@ -210,7 +218,7 @@ func TestCreativeWorkerNonRetryableError(t *testing.T) {
 	f := newCreativeWorkerFixture()
 	runID := "crun_workernonretry01"
 	seedCreativeRun(f, runID, true)
-	f.exec.err = creative.CreativeNonRetryableError("grok platform does not support creative operation edit")
+	f.exec.err = gatewayimage.NonRetryableError("grok platform does not support creative operation edit")
 
 	result, err := f.worker.Process(context.Background(), runID)
 	require.NoError(t, err)
@@ -231,8 +239,8 @@ func TestCreativeWorkerCancelRace(t *testing.T) {
 	f := newCreativeWorkerFixture()
 	runID := "crun_workercancel001"
 	seedCreativeRun(f, runID, true)
-	f.exec.result = &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+	f.exec.result = &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
 		ProviderID: 55,
 	}
 	// Change status synchronously inside the fake execution callback before it
@@ -303,8 +311,8 @@ func TestCreativeWorkerRunOnceAck(t *testing.T) {
 	runID := "crun_workerrunonce001"
 	seedCreativeRun(f, runID, true)
 	f.queue.reserveBatch = []string{runID}
-	f.exec.result = &creative.CreativeExecuteResult{
-		Outputs:    []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+	f.exec.result = &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
 		ProviderID: 55,
 	}
 
@@ -324,11 +332,170 @@ func TestCreativeOutputFailureMustNotInferAgain(t *testing.T) {
 	id := "crun_test_output_failure"
 	seedCreativeRun(f, id, true)
 	f.store.saveOutputErr = errors.New("redis unavailable")
-	f.exec.result = &creative.CreativeExecuteResult{Outputs: []creative.CreativeOutput{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}}, ProviderID: 55}
+	f.exec.result = &gatewayimage.ExecuteResult{Outputs: []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}}, ProviderID: 55}
 	_, err := f.worker.Process(context.Background(), id)
 	require.NoError(t, err)
 	f.store.saveOutputErr = nil
 	_, err = f.worker.Process(context.Background(), id)
 	require.NoError(t, err)
 	require.Equal(t, 1, f.exec.calls, "platform 已成功，保存输出失败后的恢复不能再次推理")
+}
+
+// TestCreativeWorkerSucceedRunBoundedRetryBudget ensures persistent SucceedRun
+// failures terminate after SucceedRunMaxAttempts instead of looping forever.
+func TestCreativeWorkerSucceedRunBoundedRetryBudget(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	opts := f.opts
+	opts.SucceedRunMaxAttempts = 3
+	opts.ErrorRetryDelay = time.Millisecond
+	f.worker = newCreativeWorkerFixtureForSources(f.queue, f.repo, f.store, f.exec, f.service, opts, nil)
+
+	id := "crun_succeed_budget"
+	seedCreativeRun(f, id, true)
+	f.repo.recordOutcomeErr = errors.New("db temporarily unavailable")
+	f.exec.result = &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+		ProviderID: 55,
+	}
+	res, err := f.worker.Process(context.Background(), id)
+	require.Error(t, err)
+	require.False(t, res.Terminal)
+	require.Equal(t, 3, f.repo.recordOutcomeN)
+	res, err = f.worker.Process(t.Context(), id)
+	require.NoError(t, err)
+	require.True(t, res.Terminal)
+	require.Equal(t, 1, f.exec.calls)
+	require.Zero(t, f.billing.releaseN)
+	require.Zero(t, f.billing.captureN)
+	require.Equal(t, "provider_outcome_unknown", *f.repo.runs[id].LastReconcileError)
+}
+
+// TestCreativeWorkerBeforeAttemptPersistsFailoverProvider checks that the
+// worker attaches a BeforeAttempt hook persisting failover provider IDs before
+// Execute returns, without issuing redundant post-Execute writes.
+func TestCreativeWorkerBeforeAttemptPersistsFailoverProvider(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	id := "crun_before_attempt"
+	seedCreativeRun(f, id, true)
+	f.exec.onExecuteCtx = func(ctx context.Context, runID string) {
+		hook := gatewayimage.BeforeAttemptFromContext(ctx)
+		require.NotNil(t, hook)
+		require.NoError(t, hook(ctx, 88, capability.PlatformOpenAI))
+		require.Equal(t, int64(88), *f.repo.runs[runID].ProviderID)
+		require.Equal(t, capability.PlatformOpenAI, f.repo.runs[runID].Platform)
+	}
+	f.exec.result = &gatewayimage.ExecuteResult{
+		Outputs:    []images.Output{{Index: 0, Bytes: []byte("img"), Mime: "image/png"}},
+		ProviderID: 88,
+		Platform:   capability.PlatformOpenAI,
+	}
+	res, err := f.worker.Process(context.Background(), id)
+	require.NoError(t, err)
+	require.True(t, res.Terminal)
+	require.Equal(t, 2, f.repo.setProviderN, "initial + BeforeAttempt switch only, no duplicate post-Execute write")
+}
+
+// TestCreativeWorkerSettlesCancelledSuccess recovers a success recorded after
+// cancellation. A second delivery must neither generate nor capture again.
+func TestCreativeWorkerSettlesCancelledSuccess(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	id := "crun_cancelledrecovery"
+	seedCreativeRun(f, id, false)
+	run := f.repo.runs[id]
+	run.Status = creative.CreativeRunStatusCancelled
+	run.ProviderResultRecordedAt = new(time.Now())
+	run.ProviderID = new(int64(55))
+	run.BaseUnitPrice = 0.02
+	f.repo.outputs[id][0].Status = creative.CreativeRunOutputStatusSucceeded
+	f.store.outputs[id+":0"] = []byte("img")
+	f.service.Results.Queue = f.queue
+	event := creative.CreativeRunOutbox{RunID: id, Operation: creative.CreativeRunOutboxSettle}
+	require.NoError(t, f.service.Results.ReconcileCreativeOutboxEvent(t.Context(), event))
+	require.Equal(t, []string{id}, f.queue.enqueued)
+	for range 2 {
+		result, err := f.worker.Process(t.Context(), id)
+		require.NoError(t, err)
+		require.True(t, result.Terminal)
+	}
+	require.NoError(t, f.service.Results.ReconcileCreativeOutboxEvent(t.Context(), event))
+	require.Len(t, f.queue.enqueued, 1)
+	require.Zero(t, f.exec.calls)
+	require.Equal(t, 1, f.billing.captureN)
+	require.Equal(t, creative.CreativeRunStatusCancelled, run.Status)
+	require.NotNil(t, run.ActualCost)
+}
+
+func (r *failedReleaseStore) TransitionCreativeRunStatus(ctx context.Context, id, to string, opts creative.CreativeRunTransitionOptions) error {
+	if !r.once && to == creative.CreativeRunStatusReleasePending {
+		r.once = true
+		return errors.New("postgres release transaction rolled back")
+	}
+	return r.creativeFakeRunRepo.TransitionCreativeRunStatus(ctx, id, to, opts)
+}
+
+// TestCreativeWorkerFailureWriteRollback fails a nonretryable result transition after dispatch.
+func TestCreativeWorkerFailureWriteRollback(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	const id = "crun_terminal_failure"
+	seedCreativeRun(f, id, true)
+	repo := &failedReleaseStore{creativeFakeRunRepo: f.repo}
+	bindCreativeRepoFixture(f.service, repo)
+	w := newCreativeWorkerFixtureForSources(f.queue, repo, f.store, f.exec, f.service, f.opts, nil)
+	f.exec.err = creative.CreativeImageResultError("IMAGE_DOWNLOAD_FAILED", "post-generation download failed")
+	_, err := w.Process(t.Context(), id)
+	require.ErrorContains(t, err, "postgres release transaction")
+	run := f.repo.runs[id]
+	require.True(t, run.DispatchPending)
+	require.Equal(t, creative.CreativeRunStatusRunning, run.Status)
+	res, err := w.Process(t.Context(), id)
+	require.NoError(t, err)
+	require.True(t, res.Terminal)
+	require.NotNil(t, run.LastReconcileError)
+	require.Equal(t, "provider_outcome_unknown", *run.LastReconcileError)
+	require.Zero(t, f.billing.releaseN)
+	require.Zero(t, f.billing.captureN)
+	require.Equal(t, 1, f.exec.calls, "recovery must not repeat completed generation after a nonretryable output failure")
+}
+
+// TestCreativeWorkerUnknownOutcome cannot spend, refund or repeat work whose
+// provider accepted the upload but returned no reliable completion.
+func TestCreativeWorkerUnknownOutcome(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	const id = "crun_no_receipt"
+	seedCreativeRun(f, id, true)
+	f.exec.err = gatewayimage.ErrOutcomeUnknown
+	for range 2 {
+		result, err := f.worker.Process(t.Context(), id)
+		require.NoError(t, err)
+		require.True(t, result.Terminal)
+	}
+	require.Equal(t, 1, f.exec.calls)
+	require.Zero(t, f.billing.captureN)
+	require.Zero(t, f.billing.releaseN)
+	require.True(t, f.repo.runs[id].DispatchPending)
+	require.Equal(t, "provider_outcome_unknown", *f.repo.runs[id].LastReconcileError)
+}
+
+// TestCreativeWorkerChargesLostReceipt records a confirmed image even when
+// its bytes are unavailable. Delivery and funding remain independently final.
+func TestCreativeWorkerChargesLostReceipt(t *testing.T) {
+	f := newCreativeWorkerFixture()
+	const id = "crun_lost_receipt"
+	seedCreativeRun(f, id, true)
+	run := f.repo.runs[id]
+	run.BaseUnitPrice = .02
+	f.exec.result = &gatewayimage.ExecuteResult{ProviderID: 55, Lost: &gatewayimage.LostImage{Size: "1536x1024"}, Usage: gatewayimage.TokenUsage{OutputTokens: 55, HasUsage: true}}
+	for range 2 {
+		result, err := f.worker.Process(t.Context(), id)
+		require.NoError(t, err)
+		require.True(t, result.Terminal)
+	}
+	require.Equal(t, creative.CreativeRunStatusResultLost, run.Status)
+	require.Equal(t, 55, run.OutputTokens)
+	require.Equal(t, 1, f.exec.calls)
+	require.Equal(t, 1, f.billing.captureN)
+	require.Zero(t, f.billing.releaseN)
+	require.Equal(t, 1536, f.repo.outputs[id][0].Width)
+	require.Equal(t, creative.OutputDeliveryLost, *f.repo.outputs[id][0].ErrorCode)
+	require.Empty(t, f.store.outputs)
 }

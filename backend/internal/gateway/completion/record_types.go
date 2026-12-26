@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -29,27 +30,10 @@ import (
 // settlement failure with zero ActualCost, and log errors can follow a committed
 // charge, so consumers verify financial success from the settlement result.
 
-// These aliases identify the pricing mode, funding category, request classification,
-// and model-source choices shared with billing, usage, and routing consumers.
-const (
-	BillingModeToken              = pricing.BillingModeToken              // token-count price mode
-	BillingModeImage              = pricing.BillingModeImage              // image-count price mode
-	BillingModeVideo              = pricing.BillingModeVideo              // video-duration price mode
-	BillingModePerRequest         = pricing.BillingModePerRequest         // request-unit price mode
-	BillingTypeBalance            = usage.BillingTypeBalance              // balance funding category
-	BillingTypeSubscription       = usage.BillingTypeSubscription         // subscription funding category
-	RequestTypeCyberBlocked       = usage.RequestTypeCyberBlocked         // Cyber failure classification
-	BillingModelSourceRequested   = routing.BillingModelSourceRequested   // client model price source
-	BillingModelSourceUpstream    = routing.BillingModelSourceUpstream    // outbound model price source
-	BillingModelSourceGroupMapped = routing.BillingModelSourceGroupMapped // mapped model price source
-)
-
-// ErrModelPricingUnavailable shares billing's missing-price sentinel so completion
-// can preserve measured work with a zero-cost diagnostic record.
-var ErrModelPricingUnavailable = pricing.ErrModelPricingUnavailable
-
 // Result contains observed usage and metadata needed for completion processing.
 type Result struct {
+	UsageState protocol.UsageState // raw validity survives asynchronous capture
+	ImageUsage *pricing.ImageUsage // Optional per-image quality and source evidence.
 	// Timings owns the frozen observations of the exchange producing this usage.
 	// Completion clones it before asynchronous processing and never mutates its values.
 	Timings *timing.Performance
@@ -60,9 +44,8 @@ type Result struct {
 	// UpstreamResponseModel retains the pre-conversion declaration; an empty
 	// value yields unknown mismatch evidence rather than a requested-model substitute.
 	UpstreamResponseModel string
-	// NativeUsage sends input and cache counts through Anthropic-style separate
-	// buckets even when the caller submitted an OpenAI completion result.
-	NativeUsage bool
+	// Accounting travels with these counters through the asynchronous snapshot.
+	Accounting protocol.InputAccounting
 	// RequestID: result operation identity. ResponseID: upstream response identity.
 	// Model: internal request model. BillingModel: selected billing model candidate.
 	// UpstreamModel: actual outbound model. SettlementKey applies operation IDs;
@@ -99,6 +82,7 @@ type Result struct {
 	DeepSeekTTSChars       int     // billable DeepSeek TTS characters
 	DeepSeekASRHours       float64 // billable DeepSeek ASR audio hours
 	DeepSeekToolStandalone bool    // true for standalone DeepSeek tool or Alpha Search calls
+	FixedImageTier         string  // optional price tier bound at provider request encoding
 	// ImageSize: current billing tier. ImageInputSize: caller dimension evidence.
 	// ImageOutputSize: selected output dimensions. ImageSizeSource: chosen dimension source.
 	// VideoResolution: producer video resolution. Normalization can replace the image
@@ -119,7 +103,7 @@ type TokenUsage struct {
 	CacheCreation12hTokens *int // twelve-hour write count
 	// InputTokens, CacheCreationInputTokens, and CacheReadInputTokens overlap for
 	// ordinary OpenAI total-input results; RecordOpenAI subtracts both cache buckets.
-	// NativeUsage and Anthropic results already report separate billable input.
+	// Disjoint results already report separate billable input.
 	// InputTokens: producer input count. OutputTokens: producer output count.
 	// CacheCreationInputTokens: aggregate cache writes. CacheReadInputTokens: cache reads.
 	InputTokens, OutputTokens, CacheCreationInputTokens, CacheReadInputTokens int
@@ -166,10 +150,7 @@ type ProviderSnapshot struct {
 	// ResetForbiddenCounterOnSuccess clears accumulated forbidden evidence after
 	// a result is accepted, independently of the model's pricing policy.
 	ResetForbiddenCounterOnSuccess bool
-	// CredentialProviderID names a shadow's credential parent. The parent's OAuth
-	// credentials determine how to interpret a default tier echoed by the upstream.
-	CredentialProviderID *int64
-	Notification         *billing.QuotaNotifyProvider // captured quota notification settings
+	Notification                   *billing.QuotaNotifyProvider // captured quota notification settings
 }
 
 // KeySnapshot captures funding bindings and actor identity separately from the payer.
@@ -257,26 +238,9 @@ type Input struct {
 	NativeCompactionV2 bool // native compaction observation
 	// PricingAt fixes OpenAI turn pricing when nonzero; RecordAnthropic chooses
 	// recording time independently, so callers use the protocol-specific timing rule.
-	PricingAt          time.Time
-	PricingUsageFields // captured routing and billing choices
+	PricingAt                  time.Time
+	routing.PricingUsageFields // captured routing and billing choices
 }
-
-type (
-	// PricingUsageFields aliases routing evidence used to select the billed model.
-	PricingUsageFields = routing.PricingUsageFields
-	// UsageLog aliases the analysis row written after attempted financial settlement.
-	UsageLog = usage.UsageLog
-	// UsageTokens aliases the measured token buckets consumed by billing calculations.
-	UsageTokens = pricing.UsageTokens
-	// CostBreakdown aliases calculated base costs and the provisional user charge.
-	CostBreakdown = pricing.CostBreakdown
-	// ResolvedPricing aliases an effective price card selected by the resolver.
-	ResolvedPricing = pricing.ResolvedPricing
-	// CostInput aliases the combined measurements and settings passed to billing.
-	CostInput = billing.CostInput
-	// PricingInput aliases the model and group lookup supplied to pricing.
-	PricingInput = billing.PricingInput
-)
 
 // PricingOptions holds the recording time used by native-bucket pricing calculations.
 type PricingOptions struct {
@@ -307,24 +271,8 @@ type SubscriptionReader interface {
 	ResolveUsableSubscriptionForGroup(context.Context, int64, int64) (*billing.UserSubscription, error)
 }
 
-// RateReader supplies the user override used for balance-funded group charges.
-type RateReader interface {
-	// Resolve returns a user/group balance multiplier using the supplied group
-	// default when appropriate. Recorder calls this for preliminary balance pricing;
-	// subscription-plan rates are selected separately before transaction allocation.
-	Resolve(context.Context, int64, int64, float64) float64
-}
-
-// ProviderReader resolves the credential owner used by OpenAI billing policy.
-type ProviderReader interface {
-	// CredentialProvider returns the selected provider or its credential parent for
-	// OpenAI tier resolution. A nil result uses ordinary tier comparison. Lookup
-	// errors stop RecordOpenAI before cost calculation and settlement.
-	CredentialProvider(context.Context, ProviderSnapshot) (*ProviderSnapshot, error)
-}
 type (
-	// HealthObserver clears recorded OpenAI forbidden-response evidence on observed
-	// usage from an eligible executing provider before later completion validation.
+	// HealthObserver clears forbidden-response evidence for an eligible provider.
 	HealthObserver interface {
 		// ResetOpenAI403Counter clears the provider's accumulated forbidden
 		// counter. RecordOpenAI calls it when a result exists and the captured
@@ -428,10 +376,7 @@ type Dependencies struct {
 	Subscriptions SubscriptionReader // automatic subscription eligibility reader
 	// Rates resolves a balance-funded user override; nil retains the group's base
 	// rate, and captured subscription plans select their applicable rates separately.
-	Rates RateReader // balance user-group multiplier reader
-	// Providers resolves a credential parent for OpenAI tier eligibility; nil uses
-	// the captured executing provider, while reader errors stop completion before settlement.
-	Providers ProviderReader // OpenAI credential owner reader
+	Rates billing.WalletRateReader // balance user-group multiplier reader
 	// Health resets forbidden evidence for OpenAI/Kimi, Zhipu, and DeepSeek
 	// usage when configured; nil skips the reset, and validation or later
 	// pricing errors can still follow it.
@@ -472,8 +417,7 @@ type Recorder struct {
 	stats             ProviderStats                 // alternate provider cost resolver
 	store             Store                         // financial transaction store
 	subscriptions     SubscriptionReader            // automatic subscription reader
-	rates             RateReader                    // balance multiplier reader
-	providers         ProviderReader                // OpenAI credential owner reader
+	rates             billing.WalletRateReader      // balance multiplier reader
 	health            HealthObserver                // provider forbidden-counter reset
 	models            ModelCandidates               // OpenAI billing identity selector
 	logs              LogWriter                     // analysis row persistence writer
@@ -510,7 +454,6 @@ func NewRecorder(d Dependencies, o RecorderOptions) *Recorder {
 		store:             d.Funds,
 		subscriptions:     d.Subscriptions,
 		rates:             d.Rates,
-		providers:         d.Providers,
 		health:            d.Health,
 		models:            d.Models,
 		logs:              d.Logs,
@@ -522,15 +465,15 @@ func NewRecorder(d Dependencies, o RecorderOptions) *Recorder {
 }
 
 // Record snapshots caller inputs and selects the protocol's bucket interpretation.
-// OpenAI submissions with NativeUsage use the Anthropic path because their input
-// already excludes cache buckets; ordinary OpenAI results use total-input splitting.
+// The captured accounting convention also applies to converted and partial
+// responses. The caller does not select a second protocol interpretation.
 //
 // Callers submit only outcomes eligible under their entrypoint's completion rules,
 // including any retained partial result. Native recording requires complete input,
-// result, key, payer, and provider data; RecordOpenAI reports missing inputs. The
+// result, key, payer, and provider data; recordInclusive reports missing inputs. The
 // snapshot is normalized and settled before an analysis write is attempted, and
 // a returned settlement error can accompany an unsettled zero-ActualCost usage row.
-func (s *Recorder) Record(ctx context.Context, input *Input, openAI bool) (err error) {
+func (s *Recorder) Record(ctx context.Context, input *Input) (err error) {
 	defer func() {
 		if err == nil {
 			return
@@ -546,10 +489,10 @@ func (s *Recorder) Record(ctx context.Context, input *Input, openAI bool) (err e
 		})
 	}()
 	input = Snapshot(input)
-	if openAI && (input == nil || input.Result == nil || !input.Result.NativeUsage) {
-		return s.RecordOpenAI(ctx, input)
+	if input == nil || input.Result == nil || input.Result.Accounting == protocol.InputInclusive {
+		return s.recordInclusive(ctx, input)
 	}
-	return s.RecordAnthropic(ctx, input, &PricingOptions{})
+	return s.RecordDisjoint(ctx, input, &PricingOptions{})
 }
 
 // printf formats recorder diagnostics for the optional observation callback.

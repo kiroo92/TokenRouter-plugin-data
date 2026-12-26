@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
+	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // configuration.go translates stored payment settings into checkout
@@ -41,8 +43,6 @@ import (
 // parser/draft defaults when configured duration or count is absent or
 // unusable.
 const (
-	// checkout system enable setting.
-	SettingPaymentEnabled = "payment_enabled"
 	// These keys separate new applications from buyer access to manual invoices.
 	// Disabling membership checks retains the saved list for subsequent use.
 	SettingInvoiceEnabled          = "payment_invoice_enabled"
@@ -151,6 +151,9 @@ type PaymentConfig struct {
 	// A nil map indicates SettingPaymentExchangeRates was never stored, whereas an
 	// allocated empty map indicates explicit empty configuration.
 	ExchangeRates ExchangeRateSettings `json:"exchange_rates"`
+	// Only administrator response projections expose source policy and diagnostics.
+	ExchangeRateAutoCurrencies []string                      `json:"-"`
+	ExchangeRateSyncState      map[string]ExchangeRateStatus `json:"-"`
 	// CNY per subscription USD.
 	SubscriptionUSDToCNYRate float64 `json:"subscription_usd_to_cny_rate"`
 	// legacy fee percentage points.
@@ -252,9 +255,11 @@ type UpdatePaymentConfigRequest struct {
 	// BaseCurrency updates the three-letter ISO pricing base currency when nonnil;
 	// blank text normalizes to CNY and invalid codes fail validation.
 	BaseCurrency *string `json:"base_currency"`
-	// ExchangeRates replaces the foreign-currency pivot table when nonnil. Zero
-	// entries are removed and an empty map writes an empty JSON object.
+	// ExchangeRates replaces manual rows when nonnil. Automatic rows always
+	// retain the saved quote for the same currency pair.
 	ExchangeRates ExchangeRateSettings `json:"exchange_rates"`
+	// ExchangeRateAutoCurrencies replaces the set of server-managed currencies when supplied.
+	ExchangeRateAutoCurrencies []string `json:"exchange_rate_auto_currencies"`
 	// SubscriptionUSDToCNYRate is omitted when nil and otherwise must be finite
 	// nonnegative. Zero clears text to disable conversion; positive values retain
 	// full float precision.
@@ -345,6 +350,8 @@ type MethodLimits struct {
 	DailyLimit  float64 `json:"daily_limit"` // widest configured daily cap
 	SingleMin   float64 `json:"single_min"`  // widest configured order minimum
 	SingleMax   float64 `json:"single_max"`  // widest configured order maximum
+	// BillingInfoRequired is true if any eligible instance needs buyer invoice details.
+	BillingInfoRequired bool `json:"billing_info_required"`
 }
 
 // MethodFeeConfig records whether a visible method overrides the legacy
@@ -382,7 +389,7 @@ type CreateProviderInstanceRequest struct {
 	// Config is supplied to validation and plaintext serialization. EasyPay
 	// display-name preparation can mutate this map before a later validation
 	// error returns to its caller.
-	Config map[string]string `json:"config" jsonschema:"Adapter-specific string key/value configuration. easypay: apiBase, pid, pkey, notifyUrl, returnUrl, paymentMode, cid*, customMethods; epusdt: apiBase, pid, secretKey, currency (CNY/USD), notifyUrl; infini: apiBase, keyId, privateKey, webhookSecret, currency, payMethods (1,2,3,5,6), merchantAlias, acceptLatePayment; alipay: appId, privateKey, publicKey/alipayPublicKey, notifyUrl, returnUrl, paymentMode; wxpay: appId, mchId, privateKey, apiV3Key, certSerial, publicKey, publicKeyId, notifyUrl; stripe: secretKey, publishableKey, webhookSecret, currency; airwallex: clientId, apiKey, webhookSecret, apiBase, countryCode, currency, accountId, descriptor."`
+	Config map[string]string `json:"config" jsonschema:"Adapter-specific string key/value configuration. easypay: apiBase, pid, pkey, notifyUrl, returnUrl, paymentMode, cid*, customMethods; epusdt: apiBase, pid, secretKey, currency (CNY/USD), notifyUrl; infini: apiBase, keyId, privateKey, webhookSecret, currency, payMethods (1,2,3,5,6), merchantAlias, acceptLatePayment; alipay: appId, privateKey, publicKey/alipayPublicKey, notifyUrl, returnUrl, paymentMode; wxpay: appId, mchId, privateKey, apiV3Key, certSerial, publicKey, publicKeyId, notifyUrl; stripe: secretKey, publishableKey, webhookSecret, currency, autoCreateInvoice (true/false, defaults to true); airwallex: clientId, apiKey, webhookSecret, apiBase, countryCode, currency, accountId, descriptor."`
 	// requested method support labels.
 	SupportedTypes []string `json:"supported_types"`
 	// requested checkout eligibility flag.
@@ -468,7 +475,7 @@ type ProviderDraftTestResult struct {
 // GetByID reads a plan and localizes its display using the request context
 // language. It returns the plan read error with the localized observation;
 // subscription checkout separately requires a nonnil for-sale result.
-func (s *ConfigService) GetByID(ctx context.Context, id int64) (*SubscriptionPlan, error) {
+func (s *ConfigService) GetByID(ctx context.Context, id int64) (*billing.SubscriptionPlan, error) {
 	plan, err := s.plans.GetPlan(ctx, id)
 	return billing.LocalizePlan(plan, locale.FromContext(ctx)), err
 }
@@ -486,12 +493,13 @@ func (s *ConfigService) GetByID(ctx context.Context, id int64) (*SubscriptionPla
 // its stored normalized list.
 func (s *ConfigService) GetPaymentConfig(ctx context.Context) (*PaymentConfig, error) {
 	keys := []string{
-		SettingPaymentEnabled, SettingInvoiceEnabled, SettingInvoiceAllowlistEnabled, SettingInvoiceAllowedUserIDs,
+		settingscore.SettingKeyPaymentEnabled, SettingInvoiceEnabled, SettingInvoiceAllowlistEnabled, SettingInvoiceAllowedUserIDs,
 		SettingMinRechargeAmount, SettingMaxRechargeAmount,
 		SettingDailyRechargeLimit, SettingOrderTimeoutMinutes, SettingMaxPendingOrders,
 		SettingRechargeBonusTiers, SettingRechargeBonusMode, SettingRechargeBonusNotice, SettingRechargeBonusEndsAt,
 		SettingEnabledPaymentTypes, SettingBalancePayDisabled, SettingBalanceRechargeMult,
 		SettingPaymentBaseCurrency, SettingPaymentExchangeRates, SettingSubscriptionUSDToCNYRate,
+		SettingExchangeRateAutoCurrencies, SettingExchangeRateSyncState,
 		SettingRechargeFeeRate, SettingPaymentMethodFees, SettingLoadBalanceStrategy,
 		SettingProductNamePrefix, SettingProductNameSuffix,
 		SettingHelpImageURL, SettingHelpText,
@@ -534,42 +542,35 @@ func (s *ConfigService) GetPaymentConfig(ctx context.Context) (*PaymentConfig, e
 // decoding.
 func (s *ConfigService) ConfigParsePaymentConfig(vals map[string]string) *PaymentConfig {
 	mode, _ := NormalizeRechargeBonusMode(vals[SettingRechargeBonusMode])
-	baseCurrency, err := NormalizePaymentCurrency(vals[SettingPaymentBaseCurrency])
-	if err != nil {
-		baseCurrency = DefaultPaymentCurrency
-	}
-	subUSDToCNYRate := NormalizeSubscriptionUSDToCNYRate(ConfigPcParseFloat(vals[SettingSubscriptionUSDToCNYRate], 0))
-	rawExchangeRates := strings.TrimSpace(vals[SettingPaymentExchangeRates])
-	var exchangeRates ExchangeRateSettings
-	if rawExchangeRates != "" {
-		exchangeRates = ConfigParseExchangeRateSettings(rawExchangeRates, baseCurrency)
-	}
+	fx := readExchangeRates(vals)
 	cfg := &PaymentConfig{
-		RechargeBonusTiers:        ParseRechargeBonusTiers(vals[SettingRechargeBonusTiers]),
-		RechargeBonusMode:         mode,
-		RechargeBonusNotice:       vals[SettingRechargeBonusNotice],
-		RechargeBonusEndsAt:       vals[SettingRechargeBonusEndsAt],
-		Enabled:                   vals[SettingPaymentEnabled] == "true",
-		InvoiceEnabled:            vals[SettingInvoiceEnabled] != "false",
-		InvoiceAllowlistEnabled:   vals[SettingInvoiceAllowlistEnabled] == "true",
-		InvoiceAllowedUserIDs:     parseInvoiceAllowedUserIDs(vals[SettingInvoiceAllowedUserIDs]),
-		MinAmount:                 ConfigPcParseFloat(vals[SettingMinRechargeAmount], 1),
-		MaxAmount:                 ConfigPcParseFloat(vals[SettingMaxRechargeAmount], 0),
-		DailyLimit:                ConfigPcParseFloat(vals[SettingDailyRechargeLimit], 0),
-		OrderTimeoutMin:           ConfigPcParseInt(vals[SettingOrderTimeoutMinutes], ConfigDefaultOrderTimeoutMin),
-		MaxPendingOrders:          ConfigPcParseInt(vals[SettingMaxPendingOrders], ConfigDefaultMaxPendingOrders),
-		BalanceDisabled:           vals[SettingBalancePayDisabled] == "true",
-		BalanceRechargeMultiplier: NormalizeBalanceRechargeMultiplier(ConfigPcParseFloat(vals[SettingBalanceRechargeMult], DefaultBalanceRechargeMultiplier)),
-		BaseCurrency:              baseCurrency,
-		ExchangeRates:             exchangeRates,
-		SubscriptionUSDToCNYRate:  subUSDToCNYRate,
-		RechargeFeeRate:           ConfigPcParseFloat(vals[SettingRechargeFeeRate], 0),
-		MethodFees:                ConfigParseMethodFeeSettings(vals[SettingPaymentMethodFees]),
-		LoadBalanceStrategy:       vals[SettingLoadBalanceStrategy],
-		ProductNamePrefix:         vals[SettingProductNamePrefix],
-		ProductNameSuffix:         vals[SettingProductNameSuffix],
-		HelpImageURL:              vals[SettingHelpImageURL],
-		HelpText:                  vals[SettingHelpText],
+		Enabled:                    fx.Enabled,
+		MinAmount:                  ConfigPcParseFloat(vals[SettingMinRechargeAmount], 1),
+		MaxAmount:                  ConfigPcParseFloat(vals[SettingMaxRechargeAmount], 0),
+		DailyLimit:                 ConfigPcParseFloat(vals[SettingDailyRechargeLimit], 0),
+		OrderTimeoutMin:            ConfigPcParseInt(vals[SettingOrderTimeoutMinutes], ConfigDefaultOrderTimeoutMin),
+		MaxPendingOrders:           ConfigPcParseInt(vals[SettingMaxPendingOrders], ConfigDefaultMaxPendingOrders),
+		BalanceDisabled:            vals[SettingBalancePayDisabled] == "true",
+		BalanceRechargeMultiplier:  NormalizeBalanceRechargeMultiplier(ConfigPcParseFloat(vals[SettingBalanceRechargeMult], DefaultBalanceRechargeMultiplier)),
+		BaseCurrency:               fx.BaseCurrency,
+		ExchangeRates:              fx.ExchangeRates,
+		SubscriptionUSDToCNYRate:   fx.SubscriptionUSDToCNYRate,
+		ExchangeRateAutoCurrencies: fx.ExchangeRateAutoCurrencies,
+		ExchangeRateSyncState:      fx.ExchangeRateSyncState,
+		RechargeFeeRate:            ConfigPcParseFloat(vals[SettingRechargeFeeRate], 0),
+		MethodFees:                 ConfigParseMethodFeeSettings(vals[SettingPaymentMethodFees]),
+		LoadBalanceStrategy:        vals[SettingLoadBalanceStrategy],
+		ProductNamePrefix:          vals[SettingProductNamePrefix],
+		ProductNameSuffix:          vals[SettingProductNameSuffix],
+		HelpImageURL:               vals[SettingHelpImageURL],
+		HelpText:                   vals[SettingHelpText],
+		RechargeBonusTiers:         ParseRechargeBonusTiers(vals[SettingRechargeBonusTiers]),
+		RechargeBonusMode:          mode,
+		RechargeBonusNotice:        vals[SettingRechargeBonusNotice],
+		RechargeBonusEndsAt:        vals[SettingRechargeBonusEndsAt],
+		InvoiceEnabled:             vals[SettingInvoiceEnabled] != "false",
+		InvoiceAllowlistEnabled:    vals[SettingInvoiceAllowlistEnabled] == "true",
+		InvoiceAllowedUserIDs:      parseInvoiceAllowedUserIDs(vals[SettingInvoiceAllowedUserIDs]),
 
 		CancelRateLimitEnabled: vals[SettingCancelRateLimitOn] == "true",
 		CancelRateLimitMax:     ConfigPcParseInt(vals[SettingCancelRateLimitMax], 10),
@@ -666,7 +667,7 @@ func ConfigParseMethodFeeSettings(raw string) MethodFeeSettings {
 // Nonblank alias keys can collide at one normalized key with
 // map-order-dependent replacement. Each retained entry keeps Enabled and
 // rounds both components to two decimals before encoding. This formatter adds
-// no independent negative/rate validation; PreparePaymentConfig owns those
+// no independent negative/rate validation; PreparePaymentConfigWithCurrent owns those
 // checks and distinguishes nil omission from an empty supplied map.
 func ConfigFormatMethodFeeSettings(settings MethodFeeSettings) string {
 	if settings == nil {
@@ -689,7 +690,7 @@ func ConfigFormatMethodFeeSettings(settings MethodFeeSettings) string {
 	}
 	data, err := json.Marshal(normalized)
 	// Failed override JSON encoding is converted to an empty object for this
-	// formatter. PreparePaymentConfig validates normal submitted values first;
+	// formatter. PreparePaymentConfigWithCurrent validates normal submitted values first;
 	// direct unencodable helper input therefore loses its entries.
 	if err != nil {
 		return "{}"
@@ -869,8 +870,8 @@ func ConfigValidateExchangeRateSettings(rates ExchangeRateSettings) error {
 		if _, err := NormalizePaymentCurrency(rawKey); err != nil {
 			return infraerrors.BadRequest("INVALID_PAYMENT_EXCHANGE_RATES", "exchange rate currency must be a 3-letter ISO code")
 		}
-		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-			return infraerrors.BadRequest("INVALID_PAYMENT_EXCHANGE_RATES", "exchange rate must be a non-negative finite number")
+		if v != 0 && roundExchangeRate(v) == 0 {
+			return infraerrors.BadRequest("INVALID_PAYMENT_EXCHANGE_RATES", "exchange rate must be zero or a representable positive number")
 		}
 	}
 	return nil
@@ -883,6 +884,12 @@ func ConfigFormatExchangeRateSettings(rates ExchangeRateSettings, baseCurrency s
 	if rates == nil {
 		return ""
 	}
+	data, _ := json.Marshal(normalizeExchangeRates(rates, baseCurrency))
+	return string(data)
+}
+
+// normalizeExchangeRates copies only finite, representable foreign rates.
+func normalizeExchangeRates(rates ExchangeRateSettings, baseCurrency string) ExchangeRateSettings {
 	base := ""
 	if strings.TrimSpace(baseCurrency) != "" {
 		if normBase, err := NormalizePaymentCurrency(baseCurrency); err == nil {
@@ -899,49 +906,44 @@ func ConfigFormatExchangeRateSettings(rates ExchangeRateSettings, baseCurrency s
 			continue
 		}
 		// Retain up to eight fractional places so low-unit currencies preserve FX precision.
-		normalized[code] = math.Round(v*1e8) / 1e8
+		if rounded := roundExchangeRate(v); rounded > 0 {
+			normalized[code] = rounded
+		}
 	}
-	if len(normalized) == 0 {
-		return "{}"
-	}
-	data, err := json.Marshal(normalized)
-	if err != nil {
-		return "{}"
-	}
-	return string(data)
+	return normalized
 }
 
-// UpdatePaymentConfig validates/builds supplied setting values against current
-// currency and campaign configuration and delegates one partial SetMultiple
-// write. Omitted fields are absent unless base-currency or exchange-rate sync
-// updates their companion keys; repository errors remain visible.
+// roundExchangeRate rejects values that cannot survive the storage precision.
+func roundExchangeRate(rate float64) float64 {
+	if !(rate > 0) || rate > math.MaxFloat64/1e8 {
+		return 0
+	}
+	return math.Round(rate*1e8) / 1e8
+}
+
+// UpdatePaymentConfig serializes standalone writes with bulk saves and rate publication.
 func (s *ConfigService) UpdatePaymentConfig(ctx context.Context, req UpdatePaymentConfigRequest) error {
-	var current map[string]string
-	if s.settingRepo != nil && (req.BaseCurrency != nil || req.ExchangeRates != nil || req.SubscriptionUSDToCNYRate != nil || req.RechargeBonusTiers != nil || req.RechargeBonusMode != nil) {
-		var err error
-		current, err = s.settingRepo.GetMultiple(ctx, []string{
-			SettingRechargeBonusTiers, SettingRechargeBonusMode,
-			SettingPaymentBaseCurrency,
-			SettingPaymentExchangeRates,
-			SettingSubscriptionUSDToCNYRate,
-		})
-		if err != nil {
-			return fmt.Errorf("get payment currency settings: %w", err)
-		}
+	session, err := s.settingRepo.Updates().Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	// Read campaign prerequisites in the same update session as exchange rates.
+	// Partial edits must validate against the currently saved companion setting.
+	keys := append(slices.Clone(exchangeRateKeys), SettingRechargeBonusTiers, SettingRechargeBonusMode)
+	current, err := s.settingRepo.GetMultiple(session.Context(), keys)
+	if err != nil {
+		return fmt.Errorf("get payment currency settings: %w", err)
 	}
 	values, err := PreparePaymentConfigWithCurrent(req, current)
 	if err != nil {
 		return err
 	}
-	return s.settingRepo.SetMultiple(ctx, values)
-}
-
-// PreparePaymentConfig validates selected numeric/fee inputs and builds a new
-// partial string-setting map without prior stored context. Callers holding
-// current setting observations should call PreparePaymentConfigWithCurrent so
-// base-currency changes and partial exchange-rate updates stay synchronized.
-func PreparePaymentConfig(req UpdatePaymentConfigRequest) (map[string]string, error) {
-	return PreparePaymentConfigWithCurrent(req, nil)
+	if err := session.Commit(settingscore.PreparedChange{Module: "payment", Values: values}); err != nil {
+		return err
+	}
+	s.settingRepo.NotifyUpdated()
+	return nil
 }
 
 // PreparePaymentConfigWithCurrent validates selected numeric/fee inputs and
@@ -1010,7 +1012,7 @@ func PreparePaymentConfigWithCurrent(req UpdatePaymentConfigRequest, current map
 		return nil, err
 	}
 	if req.Enabled != nil {
-		m[SettingPaymentEnabled] = ConfigFormatBoolOrEmpty(req.Enabled)
+		m[settingscore.SettingKeyPaymentEnabled] = ConfigFormatBoolOrEmpty(req.Enabled)
 	}
 	if req.InvoiceEnabled != nil {
 		m[SettingInvoiceEnabled] = ConfigFormatBoolOrEmpty(req.InvoiceEnabled)
@@ -1056,40 +1058,8 @@ func PreparePaymentConfigWithCurrent(req UpdatePaymentConfigRequest, current map
 	if req.BaseCurrency != nil {
 		m[SettingPaymentBaseCurrency] = normalizedBase
 	}
-	if req.ExchangeRates != nil {
-		m[SettingPaymentExchangeRates] = ConfigFormatExchangeRateSettings(req.ExchangeRates, effectiveBase)
-	} else if req.BaseCurrency != nil && current != nil && effectiveBase != prevBase && strings.TrimSpace(current[SettingPaymentExchangeRates]) != "" {
-		// Stored exchange rates are quoted in prevBase, so clear them when switching
-		// base currency without an accompanying replacement rate table.
-		m[SettingPaymentExchangeRates] = "{}"
-	}
-	if req.SubscriptionUSDToCNYRate != nil {
-		m[SettingSubscriptionUSDToCNYRate] = ConfigFormatPositiveFloatExact(req.SubscriptionUSDToCNYRate)
-	}
-	if req.ExchangeRates != nil || (req.BaseCurrency != nil && req.SubscriptionUSDToCNYRate == nil) {
-		rawResultingRates := m[SettingPaymentExchangeRates]
-		if _, written := m[SettingPaymentExchangeRates]; !written && current != nil {
-			rawResultingRates = current[SettingPaymentExchangeRates]
-		}
-		resultingRates := ConfigParseExchangeRateSettings(rawResultingRates, effectiveBase)
-		// Keep legacy USD-to-CNY storage aligned with CNY-base USD rates and clear it
-		// whenever USD is removed or another pricing base currency is active.
-		if effectiveBase == DefaultPaymentCurrency {
-			usdRate := resultingRates["USD"]
-			m[SettingSubscriptionUSDToCNYRate] = ConfigFormatPositiveFloatExact(&usdRate)
-		} else {
-			m[SettingSubscriptionUSDToCNYRate] = ""
-		}
-	} else if req.SubscriptionUSDToCNYRate != nil && current != nil && effectiveBase == DefaultPaymentCurrency && strings.TrimSpace(current[SettingPaymentExchangeRates]) != "" {
-		// Propagate standalone legacy USD-rate updates into an existing exchange-rate
-		// map so partial callers cannot leave the two settings out of sync.
-		existing := ConfigParseExchangeRateSettings(current[SettingPaymentExchangeRates], effectiveBase)
-		if *req.SubscriptionUSDToCNYRate > 0 {
-			existing["USD"] = *req.SubscriptionUSDToCNYRate
-		} else {
-			delete(existing, "USD")
-		}
-		m[SettingPaymentExchangeRates] = ConfigFormatExchangeRateSettings(existing, effectiveBase)
+	if err := prepareExchangeRates(req, current, m, effectiveBase); err != nil {
+		return nil, err
 	}
 	if req.RechargeFeeRate != nil {
 		m[SettingRechargeFeeRate] = ConfigFormatNonNegativeFloat(req.RechargeFeeRate)
@@ -1149,7 +1119,7 @@ func PreparePaymentConfigWithCurrent(req UpdatePaymentConfigRequest, current map
 }
 
 // ConfigFormatBoolOrEmpty returns empty for nil input and literal boolean text
-// otherwise. PreparePaymentConfig checks presence before calling, so a
+// otherwise. PreparePaymentConfigWithCurrent checks presence before calling, so a
 // supplied false writes false while omitted fields produce no setting entry.
 func ConfigFormatBoolOrEmpty(v *bool) string {
 	if v == nil {
@@ -1218,7 +1188,7 @@ func ConfigFormatPositiveInt(v *int) string {
 }
 
 // ConfigDerefStr returns the exact pointed-to setting text or empty for nil
-// input. PreparePaymentConfig checks field presence before calling, so omitted
+// input. PreparePaymentConfigWithCurrent checks field presence before calling, so omitted
 // text fields create no key while supplied empty text clears theirs.
 func ConfigDerefStr(v *string) string {
 	if v == nil {
@@ -1288,105 +1258,4 @@ func ConfigPcParseInt(s string, defaultVal int) int {
 		return defaultVal
 	}
 	return v
-}
-
-// ConfigBuildVisibleMethodSourceAvailability reports configured
-// official/EasyPay source support from supplied nonnil instances. It does not
-// inspect enabled flags; callers provide the eligible collection before using
-// this map for exposure.
-//
-// Official blank support implies its own visible method, and recognized
-// support aliases also count. EasyPay source flags require listed normalized
-// Alipay/WeChat labels. The result records whether each source appears, rather
-// than selecting one instance or validating current credentials. This helper
-// is independent of ConfigParsePaymentConfig's stored EnabledTypes behavior.
-func ConfigBuildVisibleMethodSourceAvailability(instances []*ProviderInstance) map[string]bool {
-	available := make(map[string]bool, 4)
-	for _, inst := range instances {
-		switch inst.ProviderKey {
-		case TypeAlipay:
-			if inst.SupportedTypes == "" || InstanceSupportsType(inst.SupportedTypes, TypeAlipay) || InstanceSupportsType(inst.SupportedTypes, TypeAlipayDirect) {
-				available[VisibleMethodSourceOfficialAlipay] = true
-			}
-		case TypeWxpay:
-			if inst.SupportedTypes == "" || InstanceSupportsType(inst.SupportedTypes, TypeWxpay) || InstanceSupportsType(inst.SupportedTypes, TypeWxpayDirect) {
-				available[VisibleMethodSourceOfficialWechat] = true
-			}
-		case TypeEasyPay:
-			for _, supportedType := range ConfigSplitTypes(inst.SupportedTypes) {
-				switch NormalizeVisibleMethod(supportedType) {
-				case TypeAlipay:
-					available[VisibleMethodSourceEasyPayAlipay] = true
-				case TypeWxpay:
-					available[VisibleMethodSourceEasyPayWechat] = true
-				}
-			}
-		}
-	}
-	return available
-}
-
-// ConfigApplyVisibleMethodRoutingToEnabledTypes returns normalized first-seen
-// labels after applying the supplied exposure/source availability rules for
-// Alipay/WeChat. Caller inputs are read without mutation and unrelated method
-// labels retain their normalized order.
-//
-// Canonical visible methods are removed when their exact true exposure and
-// recognized available source do not qualify. Qualified Alipay/WeChat are
-// appended even when absent from base, with deduplication preventing repeats.
-// Empty input can therefore gain those methods. This is a callable routing
-// calculation; GetPaymentConfig does not invoke it when parsing the stored
-// method list.
-func ConfigApplyVisibleMethodRoutingToEnabledTypes(base []string, vals map[string]string, available map[string]bool) []string {
-	shouldExpose := map[string]bool{
-		TypeAlipay: ConfigVisibleMethodShouldBeExposed(TypeAlipay, vals, available),
-		TypeWxpay:  ConfigVisibleMethodShouldBeExposed(TypeWxpay, vals, available),
-	}
-
-	seen := make(map[string]struct{}, len(base)+2)
-	out := make([]string, 0, len(base)+2)
-	appendType := func(paymentType string) {
-		paymentType = NormalizeVisibleMethod(paymentType)
-		if paymentType == "" {
-			return
-		}
-		if _, ok := seen[paymentType]; ok {
-			return
-		}
-		seen[paymentType] = struct{}{}
-		out = append(out, paymentType)
-	}
-
-	for _, paymentType := range base {
-		visibleMethod := NormalizeVisibleMethod(paymentType)
-		switch visibleMethod {
-		case TypeAlipay, TypeWxpay:
-			if shouldExpose[visibleMethod] {
-				appendType(visibleMethod)
-			}
-		default:
-			appendType(visibleMethod)
-		}
-	}
-
-	for _, visibleMethod := range []string{TypeAlipay, TypeWxpay} {
-		if shouldExpose[visibleMethod] {
-			appendType(visibleMethod)
-		}
-	}
-	return out
-}
-
-// ConfigVisibleMethodShouldBeExposed reports exact true exposure with a
-// recognized nonempty source marked available for normalized Alipay/WeChat.
-// Unsupported methods, missing flags/source or absent availability return
-// false; this helper does not query or validate instances itself.
-func ConfigVisibleMethodShouldBeExposed(method string, vals map[string]string, available map[string]bool) bool {
-	enabledKey := ResumeVisibleMethodEnabledSettingKey(method)
-	sourceKey := ResumeVisibleMethodSourceSettingKey(method)
-	if enabledKey == "" || sourceKey == "" || vals[enabledKey] != "true" {
-		return false
-	}
-	source := NormalizeVisibleMethodSource(method, vals[sourceKey])
-	return source != "" && available[source]
 }

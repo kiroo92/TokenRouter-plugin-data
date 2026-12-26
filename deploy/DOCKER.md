@@ -51,9 +51,17 @@ Persist `/app/data`, bind published ports to the intended host interface, and ap
 ## Image tags
 
 - `latest`: the latest stable release.
-- `vX.Y.Z`: an immutable version tag.
+- `X.Y.Z`: a version tag without the Git tag's `v` prefix.
 
 Pin a version tag or image digest in production, and verify database backups before upgrading.
+
+## Online updates and rollbacks
+
+The admin version menu can update or roll back the executable in the container's writable layer. Check the release notes and drain pending work first. Restart the same container to activate the change. The supplied Compose restart policy handles a service restart; otherwise restart the existing container manually.
+
+Restarting preserves the installed executable. **Recreating a container starts from the selected image**, even if you reuse `/app/data`. The previous container's executable and local rollback backup are not part of that volume. Keep your image pin in sync with the intended version and check database compatibility before recreating. Changing binaries does not reverse migrations.
+
+For the official `0.10.0` and `0.10.1` images, upgrade once by recreating the service with a corrected image and the same configuration, keys and volumes. Do not grant root access or make `/app` writable to work around an update failure.
 
 ## Related links
 
@@ -63,7 +71,7 @@ Pin a version tag or image digest in production, and verify database backups bef
 ## Versioned application configuration
 
 Environment inputs initialize a new installation. Subsequent starts read
-`/app/data/config.yaml`, which contains `config_version: 2`. Edit the persisted file
+`/app/data/config.yaml`, which contains `config_version: 4`. Edit the persisted file
 and restart the service:
 
 ```bash
@@ -83,6 +91,10 @@ Automatic installation and v1 migration also preserve nonempty `DATABASE_HOST`
 and `REDIS_HOST` as explicit references. Keep passing these variables on later
 starts, or replace the references with fixed hostnames in the configuration.
 
+Version 2 files are backed up to `config.yaml.v2.bak` before upgrade.
+Images and Creative Studio use [independent image limits](../docs/interfaces/configuration.md#image_response_limits).
+Size Redis and the container for pending large images as well as ordinary cache traffic.
+
 A version 1 file is backed up to `config.yaml.v1.bak` before its keys and legacy
 environment inputs are migrated. Existing backups receive a UTC timestamp suffix.
 The backup has mode `0600`; the upgraded file retains its original permissions.
@@ -96,13 +108,13 @@ the mounted source:
 ```bash
 umask 077
 docker compose run --rm --no-deps tokenrouter /app/tokenrouter \
-  -migrate-config -config /app/data/config.yaml -out - > config.v2.yaml
+  -migrate-config -config /app/data/config.yaml -out - > config.v4.yaml
 ```
 
 Replace the mounted file with the output, then restart. To roll back the binary,
-stop the new process and restore the original v1 configuration and deployment
-environment first; old binaries do not understand v2 names or references. See the
-[configuration upgrade notes](https://github.com/kiroo92/TokenRouter-plugin-data/blob/main/docs/operations/upgrade_notes.md#config_version_2).
+stop the new process and restore the original configuration and deployment
+environment first. Older binaries reject the v4 marker. See the
+[configuration upgrade notes](https://github.com/kiroo92/TokenRouter-plugin-data/blob/main/docs/operations/upgrade_notes.md#config_version_4).
 
 New installations use the code defaults for database pools, Redis idle connections,
 and the OpenAI compact-model override. Existing values are imported during the

@@ -26,7 +26,7 @@ vi.mock('@/api/invoices', () => ({ invoicesAPI: { quote: quoteInvoices } }))
 vi.mock('@/api/payment', () => ({
   paymentAPI: { getMyOrders, getRefundEligibleProviders, requestRefund, getConfig },
 }))
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({ showError: vi.fn(), showSuccess: vi.fn() }),
 }))
 // The email link query must wait for the buyer's access decision before

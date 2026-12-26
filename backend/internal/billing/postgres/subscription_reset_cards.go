@@ -219,15 +219,17 @@ func (r *SubscriptionStore) UseResetCard(ctx context.Context, userID, cardID, ta
 			return billing.ResetCardError
 		}
 		client := clientFromContext(txCtx, r.client)
-		// Task allowance flags are cleared in the same funding transaction as
-		// capture or release. Exclude outstanding original-quota holds from rewards.
+		// The stored window identifies the weekly counter charged at reservation,
+		// even when a task was created before rollover. Older holds use a top-level
+		// anchor or, when no anchor was recorded, the task creation time.
 		rows, err := client.QueryContext(txCtx, `SELECT COALESCE(SUM((allocation->>'amount_usd')::numeric),0)
  FROM creative_runs task,
  LATERAL jsonb_array_elements(COALESCE(task.subscription_hold_allocations,'[]'::jsonb)) allocation
  WHERE task.user_id=$1 AND task.allowance_reserved=true
  AND (allocation->>'subscription_id')::bigint=$2 AND allocation->>'type'='subscription' AND allocation->>'reset_card_id' IS NULL
- AND (CASE WHEN allocation->>'weekly_window_start' IS NOT NULL THEN
- (allocation->>'weekly_window_start')::timestamptz=$3 ELSE task.created_at >= $3 END)`, userID, targetID, *normalized.WeeklyWindowStart)
+ AND COALESCE((allocation #>> '{windows,weekly}')::timestamptz = $3,
+              (allocation->>'weekly_window_start')::timestamptz = $3,
+              task.created_at >= $3)`, userID, targetID, *normalized.WeeklyWindowStart)
 		if err != nil {
 			return err
 		}

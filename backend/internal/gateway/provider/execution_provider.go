@@ -1,9 +1,6 @@
 package provider
 
 import (
-	"net/http"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
@@ -11,8 +8,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/opencode"
 )
 
 // execution_provider.go constructs execution targets and supplies provider
@@ -40,33 +35,9 @@ type ExecutionProvider struct {
 	Record provider.Record `json:"-"`
 	// request attempt route
 	Route requeststate.AttemptRoute `json:"-"`
-}
-
-// FinalizeRequestHeaders installs the provider's final authentication and
-// conversation identity after configured overrides. Callers validate targetURL
-// before sending; read supplies inbound client headers and may be nil.
-//
-// An OpenCode provider owns its bearer key, agent, and session, so those
-// replace whatever the protocol builder and overrides wrote. Other API-key
-// providers addressed to HTTPS opencode.ai, such as an OpenAI relay pointed at
-// that host, receive only the conversation ID; any other destination is left
-// untouched so session data never reaches an untrusted origin.
-func FinalizeRequestHeaders(value *ExecutionProvider, targetURL string, read func(string) string, headers http.Header) {
-	if value == nil || headers == nil {
-		return
-	}
-	if value.View().IsOpenCode() {
-		opencode.ApplyHeaders(headers, value.View().GetCredential("api_key"), read)
-		return
-	}
-	if value.Record.Type != capability.ProviderTypeAPIKey {
-		return
-	}
-	parsed, err := url.Parse(targetURL)
-	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || !strings.EqualFold(parsed.Hostname(), "opencode.ai") {
-		return
-	}
-	opencode.SetSession(headers, opencode.SessionID(read))
+	// Set only on a private text dispatch copy after the provider refresh.
+	// Never set this on a scheduler snapshot or a reusable session target.
+	boundTextPlan bool
 }
 
 // NewExecutionProvider copies a provider record into a request target using
@@ -136,37 +107,6 @@ func ExecutionProviders(values []provider.Record) []ExecutionProvider {
 	return out
 }
 
-// ExecutionRecords copies each execution Record into a provider-module slice
-// using CopyRecordInto. Nil input stays nil, empty input stays empty, and
-// every output record receives the process clock and location loader.
-func ExecutionRecords(values []ExecutionProvider) []provider.Record {
-	if values == nil {
-		return nil
-	}
-	out := make([]provider.Record, len(values))
-	for i := range values {
-		provider.CopyRecordInto(&out[i], &values[i].Record)
-		out[i].Now = time.Now
-		out[i].LoadLocation = time.LoadLocation
-	}
-	return out
-}
-
-// ExecutionRecordPointers converts a target slice through ExecutionRecord,
-// retaining nil input and nil elements. Each nonnil target receives the same
-// supported-container copying and clock setup as an individual record
-// conversion.
-func ExecutionRecordPointers(values []*ExecutionProvider) []*provider.Record {
-	if values == nil {
-		return nil
-	}
-	out := make([]*provider.Record, len(values))
-	for i, value := range values {
-		out[i] = ExecutionRecord(value)
-	}
-	return out
-}
-
 // ExecutionModelPolicy combines a copied provider record with the target's
 // current attempt route for model checks. A nil target produces a policy with
 // both values unset; route assignment uses the route value as supplied.
@@ -178,16 +118,14 @@ func ExecutionModelPolicy(value *ExecutionProvider) ModelPolicy {
 	return out
 }
 
-// ExecutionProtocolRecord returns the platform, type, credentials, extras, and
-// parent reference used by protocol policy. Nil targets return nil; nested
-// values are borrowed from Record, so callers keep them stable while consumers
-// read.
+// ExecutionProtocolRecord borrows the protocol configuration from the selected
+// target. Callers keep its credentials and extras stable during evaluation.
 func ExecutionProtocolRecord(value *ExecutionProvider) *provider.Record {
 	if value == nil {
 		return nil
 	}
 	v := &value.Record
-	return &provider.Record{Platform: v.Platform, Type: v.Type, Credentials: v.Credentials, Extra: v.Extra, ParentProviderID: v.ParentProviderID}
+	return &provider.Record{Platform: v.Platform, Type: v.Type, Credentials: v.Credentials, Extra: v.Extra}
 }
 
 // ExecutionProtocolTarget combines the reduced provider view with the
@@ -199,20 +137,6 @@ func ExecutionProtocolTarget(value *ExecutionProvider) provider.ProtocolTarget {
 		out.Protocol = value.Route.Protocol()
 	}
 	return out
-}
-
-// NormalizeExecutionProtocols applies provider protocol normalization to the
-// reduced record and transfers its credentials and extras back to value. The
-// transfer occurs even when normalization returns an error, retaining any
-// partial changes made by that operation.
-func NormalizeExecutionProtocols(value *ExecutionProvider) error {
-	record := ExecutionProtocolRecord(value)
-	err := provider.NormalizeProviderProtocols(record)
-	if value != nil && record != nil {
-		value.Record.Credentials = record.Credentials
-		value.Record.Extra = record.Extra
-	}
-	return err
 }
 
 // ExecutionSnapshot builds the candidate snapshot used for protocol and model
@@ -252,16 +176,14 @@ func ExecutionRuntimeConfig(value *ExecutionProvider) *provider.RuntimeConfig {
 	return &provider.RuntimeConfig{Extra: v.Extra, Concurrency: v.Concurrency, SessionWindowStart: v.SessionWindowStart, SessionWindowEnd: v.SessionWindowEnd}
 }
 
-// ExecutionCompletionRecord selects provider identity, credentials, extras,
-// rate multiplier, and parent fields for completion capture. Nil targets
-// return nil; nested values are borrowed until completion capture creates its
-// worker-owned snapshot.
+// ExecutionCompletionRecord borrows provider identity, credentials, extras and
+// the cost multiplier until completion capture builds the worker-owned snapshot.
 func ExecutionCompletionRecord(value *ExecutionProvider) *provider.Record {
 	if value == nil {
 		return nil
 	}
 	v := &value.Record
-	return &provider.Record{ID: v.ID, Name: v.Name, Platform: v.Platform, Type: v.Type, Credentials: v.Credentials, Extra: v.Extra, RateMultiplier: v.RateMultiplier, ParentProviderID: v.ParentProviderID}
+	return &provider.Record{ID: v.ID, Name: v.Name, Platform: v.Platform, Type: v.Type, Credentials: v.Credentials, Extra: v.Extra, RateMultiplier: v.RateMultiplier}
 }
 
 // ExecutionTLSSelection reads the target's TLS enablement and direct profile,

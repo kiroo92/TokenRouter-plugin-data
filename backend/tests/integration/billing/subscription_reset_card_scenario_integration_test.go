@@ -244,8 +244,9 @@ func TestResetCardEligibilityKeepsUnusedCard(t *testing.T) {
 }
 
 // TestResetCardTaskFundingExcludesHolds reserves Creative Studio quota before card
-// redemption, then captures a smaller welfare-funded task. The reward excludes
-// outstanding holds and refunds only its card balance, preserving base counters.
+// redemption, then captures a task below its combined card and quota reservation.
+// Outstanding holds earn no benefit. Each unused share returns to the card or
+// quota window that originally funded it, including after the card expires.
 func TestResetCardTaskFundingExcludesHolds(t *testing.T) {
 	ctx := t.Context()
 	client := committedEntitlementClient(t)
@@ -268,7 +269,8 @@ func TestResetCardTaskFundingExcludesHolds(t *testing.T) {
 	insertCreativeAllowanceTestRun(t, runID, user.ID, key.ID, now)
 	original := &billing.TaskFundsCommand{
 		RequestID: creative.CreativeHoldRequestID(runID), APIKeyID: key.ID,
-		UserID: user.ID, ActorUserID: user.ID, HoldAmount: 10, ReservedAt: now, Task: creative.FundingReference(runID),
+		UserID: user.ID, ActorUserID: user.ID, BaseAmountUSD: 10, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: 1,
+		ReservedAt: now, Task: creative.FundingReference(runID),
 	}
 	held, err := funds.Reserve(ctx, original)
 	require.NoError(t, err)
@@ -291,18 +293,30 @@ func TestResetCardTaskFundingExcludesHolds(t *testing.T) {
 	insertCreativeAllowanceTestRun(t, secondID, user.ID, key.ID, now)
 	second := &billing.TaskFundsCommand{
 		RequestID: creative.CreativeHoldRequestID(secondID), APIKeyID: key.ID,
-		UserID: user.ID, ActorUserID: user.ID, HoldAmount: 50, ReservedAt: now, Task: creative.FundingReference(secondID),
+		UserID: user.ID, ActorUserID: user.ID, BaseAmountUSD: 90, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: 1,
+		ReservedAt: now, Task: creative.FundingReference(secondID),
 	}
 	benefitHold, err := funds.Reserve(ctx, second)
 	require.NoError(t, err)
-	require.NotNil(t, benefitHold.BillingAllocations[0].ResetCardID)
+	// Reserve beyond the card balance so capture must refund both the remaining
+	// benefit and the original quota. Only the latter owns a weekly window.
+	require.Len(t, benefitHold.BillingAllocations, 2)
+	benefit, quota := benefitHold.BillingAllocations[0], benefitHold.BillingAllocations[1]
+	require.NotNil(t, benefit.ResetCardID)
+	require.Nil(t, benefit.Windows)
+	require.Equal(t, float64(80), benefit.AmountUSD)
+	require.Nil(t, quota.ResetCardID)
+	require.NotNil(t, quota.Windows)
+	require.NotNil(t, quota.Windows.Weekly)
+	require.Equal(t, float64(10), quota.AmountUSD)
 	capture := *second
 	capture.RequestID = creative.CreativeCaptureRequestID(secondID)
 	capture.RequestFingerprint = ""
 	capture.SubscriptionHoldAllocations = benefitHold.BillingAllocations
 	capture.BalanceHoldAmount = benefitHold.BalanceAmountUSD
-	capture.ActualAmount = 20
+	capture.ActualBaseAmountUSD = 20
 	capture.AllowanceReserved = true
+	confirmTaskOutcome(t, capture.Task.ID)
 	_, err = funds.Capture(ctx, &capture)
 	require.NoError(t, err)
 	view, err := service.GetByID(ctx, sub.ID)
@@ -313,7 +327,8 @@ func TestResetCardTaskFundingExcludesHolds(t *testing.T) {
 	insertCreativeAllowanceTestRun(t, thirdID, user.ID, key.ID, now)
 	third := &billing.TaskFundsCommand{
 		RequestID: creative.CreativeHoldRequestID(thirdID), APIKeyID: key.ID,
-		UserID: user.ID, ActorUserID: user.ID, HoldAmount: 10, ReservedAt: now, Task: creative.FundingReference(thirdID),
+		UserID: user.ID, ActorUserID: user.ID, BaseAmountUSD: 10, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: 1,
+		ReservedAt: now, Task: creative.FundingReference(thirdID),
 	}
 	thirdHold, err := funds.Reserve(ctx, third)
 	require.NoError(t, err)
@@ -402,11 +417,14 @@ func TestResetCardExcludesHoldCreatedBeforeWeek(t *testing.T) {
 	insertCreativeAllowanceTestRun(t, runID, user.ID, key.ID, createdAt)
 	held, err := newTaskFundsFixture(integrationDB).Reserve(ctx, &billing.TaskFundsCommand{
 		RequestID: creative.CreativeHoldRequestID(runID), APIKeyID: key.ID, UserID: user.ID, ActorUserID: user.ID,
-		HoldAmount: 10, ReservedAt: createdAt, Task: creative.FundingReference(runID),
+		BaseAmountUSD: 10, SubscriptionRateMultiplier: 1, BalanceRateMultiplier: 1,
+		ReservedAt: createdAt, Task: creative.FundingReference(runID),
 	})
 	require.NoError(t, err)
-	require.NotNil(t, held.BillingAllocations[0].WeeklyWindowStart)
-	require.Equal(t, week, *held.BillingAllocations[0].WeeklyWindowStart)
+	require.Len(t, held.BillingAllocations, 1)
+	require.NotNil(t, held.BillingAllocations[0].Windows)
+	require.NotNil(t, held.BillingAllocations[0].Windows.Weekly)
+	require.Equal(t, week, *held.BillingAllocations[0].Windows.Weekly)
 	cards, err := service.ListResetCards(ctx, user.ID)
 	require.NoError(t, err)
 	used, err := service.UseResetCard(ctx, user.ID, cards[0].ID, sub.ID)

@@ -78,6 +78,11 @@ func (calendarPublicSource) PublicVersion() string { return "calendar-contract" 
 // LoadSiteShareImage leaves this text-only fixture without an uploaded cover.
 func (calendarPublicSource) LoadSiteShareImage(context.Context) (string, error) { return "", nil }
 
+// LoadSiteFavicon leaves the fixture on the bundled icon.
+func (calendarPublicSource) LoadSiteFavicon(context.Context) (map[string]string, error) {
+	return nil, nil
+}
+
 // TestPublicUserIDSwitchMatchesAPIAndInjection supplies missing, disabled, enabled,
 // and invalid stored values. Both public transports must agree so initial HTML
 // rendering and subsequent API refreshes expose the same account display policy.

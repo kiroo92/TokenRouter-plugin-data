@@ -1,7 +1,7 @@
 <template>
   <AppLayout>
     <div class="space-y-4">
-      <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 class="page-title">{{ t('admin.riskControl.title') }}</h1>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{
@@ -52,8 +52,8 @@
           </div>
         </div>
         <div class="card overflow-hidden" aria-hidden="true">
-          <div class="space-y-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700">
-            <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div class="space-y-4 border-b border-black/6 px-6 pb-5 pt-6 dark:border-dark-700">
+            <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div class="min-w-0 flex-1 space-y-2">
                 <Skeleton :width="144" :height="20" />
                 <Skeleton :width="320" :height="14" class="max-w-full" />
@@ -133,7 +133,7 @@
         >
           <div data-test="pre-block-sync-card" class="card">
             <div
-              class="flex flex-col gap-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700 lg:flex-row lg:items-center lg:justify-between"
+              class="card-header flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between"
             >
               <div>
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{
@@ -176,7 +176,7 @@
 
           <div data-test="pre-block-api-key-load-card" class="card">
             <div
-              class="flex flex-col gap-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700 lg:flex-row lg:items-center lg:justify-between"
+              class="card-header flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between"
             >
               <div>
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{
@@ -282,7 +282,7 @@
 
         <div v-if="showWorkerRuntimeCard" class="card">
           <div
-            class="flex flex-col gap-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700 lg:flex-row lg:items-center lg:justify-between"
+            class="card-header flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between"
           >
             <div>
               <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{
@@ -409,8 +409,10 @@
         </div>
 
         <div class="card overflow-hidden">
-          <div class="flex flex-col gap-4 border-b border-gray-100 px-6 py-4 dark:border-dark-700">
-            <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div
+            class="flex flex-col gap-4 border-b border-black/6 px-6 pb-5 pt-6 dark:border-dark-700"
+          >
+            <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{
                   t('admin.riskControl.records')
@@ -601,7 +603,7 @@
           </div>
 
           <div v-if="activeRecordTab === 'moderation'" class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+            <table class="min-w-full divide-y divide-black/6 dark:divide-dark-700">
               <thead class="bg-surface">
                 <tr>
                   <th
@@ -651,7 +653,7 @@
                 :columns="10"
                 cell-class="px-5 py-3"
               />
-              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
+              <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-if="logs.length === 0 && !recordsError">
                   <td colspan="10">
                     <EmptyState compact :title="t('admin.riskControl.emptyLogs')" />
@@ -790,7 +792,7 @@
           </div>
 
           <div v-else class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
+            <table class="min-w-full divide-y divide-black/6 dark:divide-dark-700">
               <thead class="bg-surface">
                 <tr>
                   <th
@@ -832,7 +834,7 @@
                 :columns="8"
                 cell-class="px-5 py-3"
               />
-              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
+              <tbody v-else class="divide-y divide-black/6 bg-surface dark:divide-dark-700">
                 <tr v-if="cyberWarnings.length === 0 && !recordsError">
                   <td colspan="8">
                     <EmptyState compact :title="t('admin.riskControl.emptyCyberWarnings')" />
@@ -970,12 +972,8 @@
               v-for="tab in settingsTabs"
               :key="tab.id"
               type="button"
-              class="inline-flex h-9 items-center whitespace-nowrap rounded-control px-3 py-1.5 text-sm font-medium transition-colors"
-              :class="
-                activeSettingsTab === tab.id
-                  ? 'bg-surface-subtle text-gray-900 dark:bg-surface-strong dark:text-white'
-                  : 'text-gray-500 hover:bg-surface-hover hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
-              "
+              class="choice-chip inline-flex h-9 items-center whitespace-nowrap rounded-control border-transparent px-3 py-1.5 text-sm font-medium dark:border-transparent"
+              :aria-pressed="activeSettingsTab === tab.id"
               @click="activeSettingsTab = tab.id"
             >
               {{ tab.label }}
@@ -1306,7 +1304,7 @@
                 <div
                   class="rounded-surface border border-gray-100 bg-surface-subtle p-3 dark:border-dark-700"
                 >
-                  <div class="mb-3 flex items-start justify-between gap-3">
+                  <div class="mb-3 flex items-center justify-between gap-3">
                     <div class="min-w-0">
                       <p class="text-sm font-semibold text-gray-900 dark:text-white">{{
                         t('admin.riskControl.apiKeyHealth')
@@ -1488,7 +1486,7 @@
                     v-if="moderationTestResult"
                     class="mt-4 rounded-surface border border-gray-100 bg-surface p-3 dark:border-dark-700"
                   >
-                    <div class="flex items-start justify-between gap-3">
+                    <div class="flex items-center justify-between gap-3">
                       <div>
                         <p class="text-sm font-semibold text-gray-900 dark:text-white">{{
                           t('admin.riskControl.auditTestResult')
@@ -1560,7 +1558,7 @@
           </div>
 
           <div v-else-if="activeSettingsTab === 'scope'" class="space-y-5">
-            <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <h3 class="text-base font-semibold text-gray-900 dark:text-white">{{
                   t('admin.riskControl.groupScope')
@@ -1607,9 +1605,10 @@
                   :key="group.id"
                   type="button"
                   class="flex min-h-20 items-center justify-between rounded-control border p-4 text-left transition-colors"
+                  :aria-pressed="isGroupSelected(group.id)"
                   :class="
                     isGroupSelected(group.id)
-                      ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      ? 'choice-card-selected bg-surface text-ink dark:bg-surface-subtle'
                       : 'control-surface'
                   "
                   @click="toggleGroup(group.id)"
@@ -1621,12 +1620,7 @@
                     >
                   </span>
                   <span
-                    class="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border"
-                    :class="
-                      isGroupSelected(group.id)
-                        ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
-                        : 'border-gray-300 text-transparent dark:border-dark-500'
-                    "
+                    class="choice-indicator flex h-5 w-5 shrink-0 items-center justify-center rounded-full border"
                   >
                     <Icon name="check" size="xs" :stroke-width="2" :animate-on-hover="false" />
                   </span>
@@ -1662,9 +1656,10 @@
                   :key="option.value"
                   type="button"
                   class="rounded-control border p-3 text-left transition-colors"
+                  :aria-pressed="configForm.model_filter_type === option.value"
                   :class="
                     configForm.model_filter_type === option.value
-                      ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      ? 'choice-card-selected bg-surface text-ink dark:bg-surface-subtle'
                       : 'control-surface'
                   "
                   @click="setModelFilterType(option.value)"
@@ -1672,12 +1667,7 @@
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-sm font-semibold">{{ option.label }}</span>
                     <span
-                      class="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border"
-                      :class="
-                        configForm.model_filter_type === option.value
-                          ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
-                          : 'border-gray-300 text-transparent dark:border-dark-500'
-                      "
+                      class="choice-indicator flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
                     >
                       <Icon name="check" size="xs" :stroke-width="2" :animate-on-hover="false" />
                     </span>
@@ -2001,7 +1991,7 @@
           </div>
 
           <div v-else-if="activeSettingsTab === 'riskThresholds'" class="space-y-5">
-            <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <h3 class="text-base font-semibold text-gray-900 dark:text-white">{{
                   t('admin.riskControl.riskThresholds')
@@ -2026,7 +2016,7 @@
                 :key="row.category"
                 class="rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700"
               >
-                <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center justify-between gap-3">
                   <div class="min-w-0">
                     <label
                       class="block truncate text-sm font-semibold text-gray-900 dark:text-white"
@@ -2097,9 +2087,10 @@
                   :key="option.value"
                   type="button"
                   class="rounded-control border p-3 text-left transition-colors"
+                  :aria-pressed="configForm.keyword_blocking_mode === option.value"
                   :class="
                     configForm.keyword_blocking_mode === option.value
-                      ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      ? 'choice-card-selected bg-surface text-ink dark:bg-surface-subtle'
                       : 'control-surface'
                   "
                   @click="configForm.keyword_blocking_mode = option.value"
@@ -2107,12 +2098,7 @@
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-sm font-semibold">{{ option.label }}</span>
                     <span
-                      class="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border"
-                      :class="
-                        configForm.keyword_blocking_mode === option.value
-                          ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
-                          : 'border-gray-300 text-transparent dark:border-dark-500'
-                      "
+                      class="choice-indicator flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
                     >
                       <Icon name="check" size="xs" :stroke-width="2" :animate-on-hover="false" />
                     </span>

@@ -7,7 +7,9 @@ import type {
   FooterLinkGroup,
   LoginAgreementDocument,
 } from '@/api/settings.types'
+import type { UserAuthProvider } from '@/api/identity.types'
 import type { NotifyEmailEntry } from '@/api/notifications.types'
+import type { UsageRankingSortBy } from '@/api/usage.types'
 
 /**
  * settings.types.ts defines request and response records for administrator
@@ -16,6 +18,15 @@ import type { NotifyEmailEntry } from '@/api/notifications.types'
  * defaults, while sub-resource interfaces describe SMTP testing, email
  * templates, cooldowns, rectifiers, web-search emulation, and pre-aggregation.
  */
+
+/** ExchangeRateStatus records a provider day separately from local refresh times. */
+export interface ExchangeRateStatus {
+  source: 'pending' | 'manual' | 'frankfurter' // Origin of the effective value.
+  quote_date?: string // Provider calendar day.
+  last_attempt_at?: string // Most recent refresh attempt.
+  last_success_at?: string // Most recent accepted quote.
+  error?: 'unavailable' | 'missing' | 'invalid' | 'older' // Sanitized failure reason.
+}
 
 /**
  * PaymentMethodFeeConfig combines one payment method's enabled flag with fixed
@@ -68,12 +79,6 @@ export interface DefaultSubscriptionSetting {
 }
 
 /**
- * UsageRankingSortBy selects total tokens, request count or deducted cost as the
- * usage-ranking order.
- */
-export type UsageRankingSortBy = 'total_tokens' | 'requests' | 'actual_cost'
-
-/**
  * SchedulingThresholdPlatformType enumerates platforms governed by the
  * percentage-based scheduling threshold settings.
  */
@@ -85,13 +90,6 @@ export type SchedulingThresholdPlatformType =
  * percentage threshold, with one hundred disabling automatic pausing.
  */
 export type ProviderSchedulingThresholdsMap = Record<SchedulingThresholdPlatformType, number>
-
-/**
- * AuthSourceType enumerates authentication sources that receive independent
- * account-default settings.
- */
-export type AuthSourceType =
-  'email' | 'linuxdo' | 'oidc' | 'wechat' | 'github' | 'google' | 'dingtalk'
 
 /**
  * AuthSourceDefaultsValue groups starting balance, concurrency and subscriptions
@@ -122,7 +120,7 @@ export interface AuthSourceDefaultsValue {
  * AuthSourceDefaultsState maps each supported authentication source to its
  * independently editable default grants.
  */
-export type AuthSourceDefaultsState = Record<AuthSourceType, AuthSourceDefaultsValue>
+export type AuthSourceDefaultsState = Record<UserAuthProvider, AuthSourceDefaultsValue>
 
 /**
  * AuthSourceDefaultSuffix enumerates the per-source settings key suffixes
@@ -132,31 +130,18 @@ type AuthSourceDefaultSuffix =
   'balance' | 'concurrency' | 'subscriptions' | 'grant_on_signup' | 'grant_on_first_bind'
 
 /**
- * AuthSourceDefaultFields maps every supported AuthSourceType to its five flat
+ * AuthSourceDefaultFields maps every supported UserAuthProvider to its five flat
  * server settings fields so SystemSettings and UpdateSettingsRequest share one
  * typed definition without duplicating thirty-five declarations.
  */
 export type AuthSourceDefaultFields = {
-  [K in `auth_source_default_${AuthSourceType}_${AuthSourceDefaultSuffix}`]?: K extends
+  [K in `auth_source_default_${UserAuthProvider}_${AuthSourceDefaultSuffix}`]?: K extends
     `${string}_balance` | `${string}_concurrency`
     ? number
     : K extends `${string}_subscriptions`
       ? DefaultSubscriptionSetting[]
       : boolean
 }
-
-/**
- * PaymentVisibleMethod identifies Alipay or WeChat Pay as a visible checkout
- * method.
- */
-export type PaymentVisibleMethod = 'alipay' | 'wxpay'
-
-/**
- * PaymentVisibleMethodSource identifies the selected direct or EasyPay source,
- * with empty string representing no selection.
- */
-export type PaymentVisibleMethodSource =
-  '' | 'official_alipay' | 'easypay_alipay' | 'official_wxpay' | 'easypay_wxpay'
 
 /**
  * WeChatConnectMode selects open-platform, public-account or mobile
@@ -300,12 +285,15 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   usd_exchange_rate: number // USD exchange rate.
   marketplace_availability_window_days: number // Marketplace availability window in fractional days.
   marketplace_availability_bucket_minutes: number // Marketplace availability bucket minutes.
+  marketplace_metrics_min_samples: number // Minimum eligible samples, zero disables the check.
+  marketplace_metrics_min_input_tokens: number // Minimum cache denominator, zero disables the check.
   force_email_on_third_party_signup?: boolean // Force email on third party signup.
   localized_settings: Record<string, LocalizedUpdate<string>> // Configured localized settings.
   site_texts: Record<string, LocalizedUpdate<string>> // Configured site texts.
   default_locale: string // Configured default locale.
   site_name: string // Configured site name.
   site_logo: string // Configured site logo.
+  site_favicon_ready?: boolean // A PNG is published for the custom logo.
   site_share_image: string // Saved cover image data URL.
   site_subtitle: string // Configured site subtitle.
   api_base_url: string // API base URL.
@@ -421,11 +409,6 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   google_oauth_client_secret_configured: boolean // Google OAuth client secret configured.
   google_oauth_redirect_url: string // Google OAuth redirect URL.
   google_oauth_frontend_redirect_url: string // Google OAuth frontend redirect URL.
-  enable_model_fallback: boolean // Enable model fallback.
-  fallback_model_anthropic: string // Fallback model anthropic.
-  fallback_model_openai: string // Fallback model openai.
-  fallback_model_gemini: string // Fallback model gemini.
-  fallback_model_antigravity: string // Fallback model antigravity.
   grok_default_text_model: string // Grok default text model.
   grok_default_base_url_mode: string // Grok default base URL mode.
   /**
@@ -474,6 +457,8 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   cyber_session_block_enabled: boolean // Cyber session block enabled.
   cyber_session_block_ttl_seconds: number // Cyber session block ttl seconds.
   payment_base_currency: string // Payment pricing base currency.
+  payment_exchange_rate_auto_currencies?: string[] // Server-managed codes.
+  payment_exchange_rate_sync_state?: Record<string, ExchangeRateStatus> // Read-only diagnostics.
   payment_exchange_rates: Record<string, number> // Foreign-to-base payment exchange rates.
   payment_min_amount: number // Payment min amount.
   payment_max_amount: number // Payment max amount.
@@ -547,10 +532,10 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   balance_low_notify_threshold: number // Balance low notify threshold.
   balance_low_notify_recharge_url: string // Balance low notify recharge URL.
   subscription_expiry_notify_enabled: boolean // Subscription expiry notify enabled.
-  chat_cost_guard_enabled: boolean // Enables pre-flight chat cost checks and holds.
-  chat_cost_guard_max_request_cost: number // Global single-request estimated cost cap, 0 disables.
-  chat_cost_guard_overdraft_tolerance: number // Allowed overdraft buffer for positive accounts.
-  chat_cost_guard_estimate_multiplier: number // Safety multiplier applied to estimated request cost.
+  api_cost_guard_enabled: boolean // Enables pre-flight API cost checks and holds.
+  api_cost_guard_max_request_cost: number // Global single-request estimated cost cap, 0 disables.
+  api_cost_guard_overdraft_tolerance: number // Allowed overdraft buffer for positive accounts.
+  api_cost_guard_estimate_multiplier: number // Safety multiplier applied to estimated request cost.
   provider_quota_notify_enabled: boolean // Provider quota notify enabled.
   provider_quota_notify_emails: NotifyEmailEntry[] // Provider quota notify emails.
   allow_user_view_error_requests: boolean // Allow user view error requests.
@@ -604,12 +589,15 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   usd_exchange_rate?: number // USD exchange rate.
   marketplace_availability_window_days?: number // Marketplace availability window in fractional days.
   marketplace_availability_bucket_minutes?: number // Marketplace availability bucket minutes.
+  marketplace_metrics_min_samples?: number // Minimum eligible samples, zero disables the check.
+  marketplace_metrics_min_input_tokens?: number // Minimum cache denominator, zero disables the check.
   force_email_on_third_party_signup?: boolean // Force email on third party signup.
   localized_settings?: Record<string, LocalizedUpdate<string>> // Requested localized settings.
   site_texts?: Record<string, LocalizedUpdate<string>> // Requested site texts.
   default_locale?: string // Requested default locale.
   site_name?: string // Requested site name.
   site_logo?: string // Requested site logo.
+  site_favicon?: string // Derived PNG data URL for the submitted logo.
   site_share_image?: string // Uploaded cover; empty removes it.
   site_subtitle?: string // Requested site subtitle.
   api_base_url?: string // API base URL.
@@ -730,11 +718,6 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   google_oauth_client_secret?: string // Google OAuth client secret.
   google_oauth_redirect_url?: string // Google OAuth redirect URL.
   google_oauth_frontend_redirect_url?: string // Google OAuth frontend redirect URL.
-  enable_model_fallback?: boolean // Enable model fallback.
-  fallback_model_anthropic?: string // Fallback model anthropic.
-  fallback_model_openai?: string // Fallback model openai.
-  fallback_model_gemini?: string // Fallback model gemini.
-  fallback_model_antigravity?: string // Fallback model antigravity.
   grok_default_text_model?: string // Grok default text model.
   grok_default_base_url_mode?: string // Grok default base URL mode.
   provider_scheduling_thresholds?: ProviderSchedulingThresholdsMap // Provider scheduling thresholds.
@@ -781,6 +764,7 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   cyber_session_block_enabled?: boolean // Cyber session block enabled.
   cyber_session_block_ttl_seconds?: number // Cyber session block ttl seconds.
   payment_base_currency?: string // Payment pricing base currency.
+  payment_exchange_rate_auto_currencies?: string[] // Server-managed codes.
   payment_exchange_rates?: Record<string, number> // Foreign-to-base payment exchange rates.
   payment_min_amount?: number // Payment min amount.
   payment_max_amount?: number // Payment max amount.
@@ -839,10 +823,10 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   balance_low_notify_threshold?: number // Balance low notify threshold.
   balance_low_notify_recharge_url?: string // Balance low notify recharge URL.
   subscription_expiry_notify_enabled?: boolean // Subscription expiry notify enabled.
-  chat_cost_guard_enabled?: boolean // Enables pre-flight chat cost checks and holds.
-  chat_cost_guard_max_request_cost?: number // Global single-request estimated cost cap, 0 disables.
-  chat_cost_guard_overdraft_tolerance?: number // Allowed overdraft buffer for positive accounts.
-  chat_cost_guard_estimate_multiplier?: number // Safety multiplier applied to estimated request cost.
+  api_cost_guard_enabled?: boolean // Enables pre-flight API cost checks and holds.
+  api_cost_guard_max_request_cost?: number // Global single-request estimated cost cap, 0 disables.
+  api_cost_guard_overdraft_tolerance?: number // Allowed overdraft buffer for positive accounts.
+  api_cost_guard_estimate_multiplier?: number // Safety multiplier applied to estimated request cost.
   provider_quota_notify_enabled?: boolean // Provider quota notify enabled.
   provider_quota_notify_emails?: NotifyEmailEntry[] // Provider quota notify emails.
   allow_user_view_error_requests?: boolean // Allow user view error requests.
@@ -955,15 +939,6 @@ export interface PreviewEmailTemplateRequest extends UpdateEmailTemplateRequest 
 export interface EmailTemplatePreviewResponse {
   subject: string // Email subject text.
   html: string // Email HTML content.
-}
-
-/**
- * AdminApiKeyStatus reports whether an administrator API key exists and its
- * masked display value.
- */
-export interface AdminApiKeyStatus {
-  exists: boolean // Stored-key existence flag.
-  masked_key: string // Recorded masked key.
 }
 
 /**

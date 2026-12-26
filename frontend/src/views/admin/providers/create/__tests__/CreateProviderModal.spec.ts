@@ -344,6 +344,11 @@ describe('CreateProviderModal OpenAI provider options', () => {
     expect(payload?.extra?.openai_text_route_mode).toBeUndefined()
     expect(payload?.extra?.openai_responses_probe_status).toBeUndefined()
     expect(payload?.extra?.openai_responses_continuation_supported).toBe(false)
+    expect(payload?.extra).toMatchObject({
+      openai_responses_zstd_enabled: false,
+      openai_responses_zstd_min_bytes: 2_000_000,
+      openai_responses_zstd_level: 1,
+    })
     expect(payload?.extra).not.toHaveProperty('openai_responses_mode')
     expect(payload?.extra).not.toHaveProperty('openai_responses_supported')
   })
@@ -438,6 +443,36 @@ describe('CreateProviderModal OpenAI provider options', () => {
       enabled: true,
       adapter: 'derouter',
     })
+    wrapper.unmount()
+  })
+
+  // GeToken requires a separate wallet key and stores it only in credentials.
+  it('rejects missing and reused GeToken keys before submitting a dedicated key', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('form#create-provider-form input[type="text"]').setValue('GeToken')
+    await wrapper.get('#create-provider-api-key').setValue('model-key')
+    await wrapper.get('[data-testid="upstream-usage-adapter"]').setValue('getoken')
+    const key = wrapper.get('[data-testid="upstream-usage-getoken-key"]')
+    const form = wrapper.get('form#create-provider-form')
+    for (const invalid of ['  ', ' model-key ']) {
+      await key.setValue(invalid)
+      await form.trigger('submit.prevent')
+      await flushPromises()
+      expect(createProviderMock).not.toHaveBeenCalled()
+    }
+    await key.setValue(' balance-key ')
+    await form.trigger('submit.prevent')
+    await flushPromises()
+    expect(createProviderMock).toHaveBeenCalledTimes(1)
+    const payload = createProviderMock.mock.calls[0][0]
+    expect(payload.credentials).toMatchObject({
+      api_key: 'model-key',
+      getoken_balance_query_key: 'balance-key',
+    })
+    expect(payload.extra.upstream_usage_query).toEqual({ enabled: true, adapter: 'getoken' })
+    expect(JSON.stringify(payload.extra)).not.toContain('balance-key')
     wrapper.unmount()
   })
 
@@ -963,6 +998,9 @@ describe('CreateProviderModal Gemini API Key provider source', () => {
     await wrapper.get('[data-testid="create-gemini-apikey-type"]').trigger('click')
 
     expect(wrapper.findAll('[data-testid="create-gemini-tier"]').length).toBe(1)
+    const toggle = wrapper.get('[data-testid="create-provider-gemini-mixed-tools-toggle"]')
+    expect(isSwitchOn(toggle)).toBe(true)
+    await setSwitch(toggle, false)
 
     await wrapper
       .get<HTMLSelectElement>('[data-testid="create-gemini-provider-type"]')
@@ -989,6 +1027,21 @@ describe('CreateProviderModal Gemini API Key provider source', () => {
       api_key: 'provider-key',
     })
     expect(createProviderMock.mock.calls[0]?.[0]?.credentials).not.toHaveProperty('tier_id')
+    expect(createProviderMock.mock.calls[0]?.[0]?.extra?.gemini_mixed_tools_enabled).toBe(false)
+    wrapper.unmount()
+  })
+
+  // Changing platforms discards the previous relay's opt-out and hides its field.
+  it('resets mixed tool settings when switching away from Gemini', async () => {
+    const wrapper = mountModal()
+    const selector = '[data-testid="create-provider-gemini-mixed-tools-toggle"]'
+    await wrapper.get('[data-testid="create-provider-platform-gemini"]').trigger('click')
+    await setSwitch(wrapper.get(selector), false)
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.find(selector).exists()).toBe(false)
+    await wrapper.get('[data-testid="create-provider-platform-gemini"]').trigger('click')
+    expect(isSwitchOn(wrapper.get(selector))).toBe(true)
+    wrapper.unmount()
   })
 })
 

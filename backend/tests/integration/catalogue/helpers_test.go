@@ -8,10 +8,11 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycatalogue "github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Catalogue scenarios prepare production routing rules from in-memory provider
@@ -131,16 +132,16 @@ func newCatalogueFixture(rows catalogueRows, pricingConfigs *routing.PricingConf
 			for index := range values {
 				if values[index].Type == "" {
 					switch values[index].Platform {
-					case provider.PlatformQoder:
-						values[index].Type = provider.ProviderTypeCosy
-					case provider.PlatformAntigravity:
-						values[index].Type = provider.ProviderTypeOAuth
+					case capability.PlatformQoder:
+						values[index].Type = capability.ProviderTypeCosy
+					case capability.PlatformAntigravity:
+						values[index].Type = capability.ProviderTypeOAuth
 					default:
-						values[index].Type = provider.ProviderTypeAPIKey
+						values[index].Type = capability.ProviderTypeAPIKey
 					}
 				}
 			}
-			return gatewayprovider.CatalogueProviders(values), nil
+			return gatewaycatalogue.CatalogueProviders(values), nil
 		}
 	}
 	var pricingConfigPort routing.CataloguePolicies
@@ -180,7 +181,7 @@ func cataloguePriceResolver(pricingConfigs *routing.PricingConfigService, calcul
 
 // ServiceTierPolicy uses the gateway's default public rules for offline quotes.
 func (p cataloguePrices) ServiceTierPolicy(context.Context) routing.MarketplaceTierPolicy {
-	return gatewayprovider.MarketplaceTierPolicy()
+	return gatewaycatalogue.MarketplaceTierPolicy()
 }
 
 // Quote requests the public billing price for the marketplace's resolved model

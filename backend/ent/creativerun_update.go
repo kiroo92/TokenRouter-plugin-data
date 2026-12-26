@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/creativerun"
 	"github.com/TokenFlux/TokenRouter/ent/predicate"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // CreativeRunUpdate is the builder for updating CreativeRun entities.
@@ -300,6 +301,27 @@ func (_u *CreativeRunUpdate) SetNillableOperation(v *string) *CreativeRunUpdate 
 	return _u
 }
 
+// SetInputCount sets the "input_count" field.
+func (_u *CreativeRunUpdate) SetInputCount(v int) *CreativeRunUpdate {
+	_u.mutation.ResetInputCount()
+	_u.mutation.SetInputCount(v)
+	return _u
+}
+
+// SetNillableInputCount sets the "input_count" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableInputCount(v *int) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetInputCount(*v)
+	}
+	return _u
+}
+
+// AddInputCount adds value to the "input_count" field.
+func (_u *CreativeRunUpdate) AddInputCount(v int) *CreativeRunUpdate {
+	_u.mutation.AddInputCount(v)
+	return _u
+}
+
 // SetRequestedOutputCount sets the "requested_output_count" field.
 func (_u *CreativeRunUpdate) SetRequestedOutputCount(v int) *CreativeRunUpdate {
 	_u.mutation.ResetRequestedOutputCount()
@@ -318,6 +340,18 @@ func (_u *CreativeRunUpdate) SetNillableRequestedOutputCount(v *int) *CreativeRu
 // AddRequestedOutputCount adds value to the "requested_output_count" field.
 func (_u *CreativeRunUpdate) AddRequestedOutputCount(v int) *CreativeRunUpdate {
 	_u.mutation.AddRequestedOutputCount(v)
+	return _u
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (_u *CreativeRunUpdate) SetImagePricing(v *pricing.ImageUsage) *CreativeRunUpdate {
+	_u.mutation.SetImagePricing(v)
+	return _u
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (_u *CreativeRunUpdate) ClearImagePricing() *CreativeRunUpdate {
+	_u.mutation.ClearImagePricing()
 	return _u
 }
 
@@ -596,17 +630,85 @@ func (_u *CreativeRunUpdate) AddBalanceRateMultiplier(v float64) *CreativeRunUpd
 	return _u
 }
 
-// SetPlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field.
-func (_u *CreativeRunUpdate) SetPlanGroupRateMultiplierEnabled(v bool) *CreativeRunUpdate {
-	_u.mutation.SetPlanGroupRateMultiplierEnabled(v)
+// SetEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field.
+func (_u *CreativeRunUpdate) SetEstimatedBaseAmountUsd(v float64) *CreativeRunUpdate {
+	_u.mutation.ResetEstimatedBaseAmountUsd()
+	_u.mutation.SetEstimatedBaseAmountUsd(v)
 	return _u
 }
 
-// SetNillablePlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field if the given value is not nil.
-func (_u *CreativeRunUpdate) SetNillablePlanGroupRateMultiplierEnabled(v *bool) *CreativeRunUpdate {
+// SetNillableEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableEstimatedBaseAmountUsd(v *float64) *CreativeRunUpdate {
 	if v != nil {
-		_u.SetPlanGroupRateMultiplierEnabled(*v)
+		_u.SetEstimatedBaseAmountUsd(*v)
 	}
+	return _u
+}
+
+// AddEstimatedBaseAmountUsd adds value to the "estimated_base_amount_usd" field.
+func (_u *CreativeRunUpdate) AddEstimatedBaseAmountUsd(v float64) *CreativeRunUpdate {
+	_u.mutation.AddEstimatedBaseAmountUsd(v)
+	return _u
+}
+
+// SetPeakMultiplier sets the "peak_multiplier" field.
+func (_u *CreativeRunUpdate) SetPeakMultiplier(v float64) *CreativeRunUpdate {
+	_u.mutation.ResetPeakMultiplier()
+	_u.mutation.SetPeakMultiplier(v)
+	return _u
+}
+
+// SetNillablePeakMultiplier sets the "peak_multiplier" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillablePeakMultiplier(v *float64) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetPeakMultiplier(*v)
+	}
+	return _u
+}
+
+// AddPeakMultiplier adds value to the "peak_multiplier" field.
+func (_u *CreativeRunUpdate) AddPeakMultiplier(v float64) *CreativeRunUpdate {
+	_u.mutation.AddPeakMultiplier(v)
+	return _u
+}
+
+// SetDispatchPending sets the "dispatch_pending" field.
+func (_u *CreativeRunUpdate) SetDispatchPending(v bool) *CreativeRunUpdate {
+	_u.mutation.SetDispatchPending(v)
+	return _u
+}
+
+// SetNillableDispatchPending sets the "dispatch_pending" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableDispatchPending(v *bool) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetDispatchPending(*v)
+	}
+	return _u
+}
+
+// SetFundingState sets the "funding_state" field.
+func (_u *CreativeRunUpdate) SetFundingState(v string) *CreativeRunUpdate {
+	_u.mutation.SetFundingState(v)
+	return _u
+}
+
+// SetNillableFundingState sets the "funding_state" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableFundingState(v *string) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetFundingState(*v)
+	}
+	return _u
+}
+
+// SetFundingReceipt sets the "funding_receipt" field.
+func (_u *CreativeRunUpdate) SetFundingReceipt(v *billing.TaskFundingReceipt) *CreativeRunUpdate {
+	_u.mutation.SetFundingReceipt(v)
+	return _u
+}
+
+// ClearFundingReceipt clears the value of the "funding_receipt" field.
+func (_u *CreativeRunUpdate) ClearFundingReceipt() *CreativeRunUpdate {
+	_u.mutation.ClearFundingReceipt()
 	return _u
 }
 
@@ -1069,6 +1171,26 @@ func (_u *CreativeRunUpdate) ClearCancelledAt() *CreativeRunUpdate {
 	return _u
 }
 
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (_u *CreativeRunUpdate) SetTransientCleanedAt(v time.Time) *CreativeRunUpdate {
+	_u.mutation.SetTransientCleanedAt(v)
+	return _u
+}
+
+// SetNillableTransientCleanedAt sets the "transient_cleaned_at" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableTransientCleanedAt(v *time.Time) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetTransientCleanedAt(*v)
+	}
+	return _u
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (_u *CreativeRunUpdate) ClearTransientCleanedAt() *CreativeRunUpdate {
+	_u.mutation.ClearTransientCleanedAt()
+	return _u
+}
+
 // Mutation returns the CreativeRunMutation object of the builder.
 func (_u *CreativeRunUpdate) Mutation() *CreativeRunMutation {
 	return _u.mutation
@@ -1192,6 +1314,11 @@ func (_u *CreativeRunUpdate) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.FundingState(); ok {
+		if err := creativerun.FundingStateValidator(v); err != nil {
+			return &ValidationError{Name: "funding_state", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.funding_state": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.UsageSource(); ok {
 		if err := creativerun.UsageSourceValidator(v); err != nil {
 			return &ValidationError{Name: "usage_source", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.usage_source": %w`, err)}
@@ -1299,11 +1426,23 @@ func (_u *CreativeRunUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	if value, ok := _u.mutation.Operation(); ok {
 		_spec.SetField(creativerun.FieldOperation, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.InputCount(); ok {
+		_spec.SetField(creativerun.FieldInputCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedInputCount(); ok {
+		_spec.AddField(creativerun.FieldInputCount, field.TypeInt, value)
+	}
 	if value, ok := _u.mutation.RequestedOutputCount(); ok {
 		_spec.SetField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.AddedRequestedOutputCount(); ok {
 		_spec.AddField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ImagePricing(); ok {
+		_spec.SetField(creativerun.FieldImagePricing, field.TypeJSON, value)
+	}
+	if _u.mutation.ImagePricingCleared() {
+		_spec.ClearField(creativerun.FieldImagePricing, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.ImageSize(); ok {
 		_spec.SetField(creativerun.FieldImageSize, field.TypeString, value)
@@ -1385,8 +1524,29 @@ func (_u *CreativeRunUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	if value, ok := _u.mutation.AddedBalanceRateMultiplier(); ok {
 		_spec.AddField(creativerun.FieldBalanceRateMultiplier, field.TypeFloat64, value)
 	}
-	if value, ok := _u.mutation.PlanGroupRateMultiplierEnabled(); ok {
-		_spec.SetField(creativerun.FieldPlanGroupRateMultiplierEnabled, field.TypeBool, value)
+	if value, ok := _u.mutation.EstimatedBaseAmountUsd(); ok {
+		_spec.SetField(creativerun.FieldEstimatedBaseAmountUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedEstimatedBaseAmountUsd(); ok {
+		_spec.AddField(creativerun.FieldEstimatedBaseAmountUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.PeakMultiplier(); ok {
+		_spec.SetField(creativerun.FieldPeakMultiplier, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedPeakMultiplier(); ok {
+		_spec.AddField(creativerun.FieldPeakMultiplier, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.DispatchPending(); ok {
+		_spec.SetField(creativerun.FieldDispatchPending, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.FundingState(); ok {
+		_spec.SetField(creativerun.FieldFundingState, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.FundingReceipt(); ok {
+		_spec.SetField(creativerun.FieldFundingReceipt, field.TypeJSON, value)
+	}
+	if _u.mutation.FundingReceiptCleared() {
+		_spec.ClearField(creativerun.FieldFundingReceipt, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.UsageSource(); ok {
 		_spec.SetField(creativerun.FieldUsageSource, field.TypeString, value)
@@ -1519,6 +1679,12 @@ func (_u *CreativeRunUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	}
 	if _u.mutation.CancelledAtCleared() {
 		_spec.ClearField(creativerun.FieldCancelledAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.TransientCleanedAt(); ok {
+		_spec.SetField(creativerun.FieldTransientCleanedAt, field.TypeTime, value)
+	}
+	if _u.mutation.TransientCleanedAtCleared() {
+		_spec.ClearField(creativerun.FieldTransientCleanedAt, field.TypeTime)
 	}
 	if _node, err = sqlgraph.UpdateNodes(ctx, _u.driver, _spec); err != nil {
 		if _, ok := err.(*sqlgraph.NotFoundError); ok {
@@ -1810,6 +1976,27 @@ func (_u *CreativeRunUpdateOne) SetNillableOperation(v *string) *CreativeRunUpda
 	return _u
 }
 
+// SetInputCount sets the "input_count" field.
+func (_u *CreativeRunUpdateOne) SetInputCount(v int) *CreativeRunUpdateOne {
+	_u.mutation.ResetInputCount()
+	_u.mutation.SetInputCount(v)
+	return _u
+}
+
+// SetNillableInputCount sets the "input_count" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableInputCount(v *int) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetInputCount(*v)
+	}
+	return _u
+}
+
+// AddInputCount adds value to the "input_count" field.
+func (_u *CreativeRunUpdateOne) AddInputCount(v int) *CreativeRunUpdateOne {
+	_u.mutation.AddInputCount(v)
+	return _u
+}
+
 // SetRequestedOutputCount sets the "requested_output_count" field.
 func (_u *CreativeRunUpdateOne) SetRequestedOutputCount(v int) *CreativeRunUpdateOne {
 	_u.mutation.ResetRequestedOutputCount()
@@ -1828,6 +2015,18 @@ func (_u *CreativeRunUpdateOne) SetNillableRequestedOutputCount(v *int) *Creativ
 // AddRequestedOutputCount adds value to the "requested_output_count" field.
 func (_u *CreativeRunUpdateOne) AddRequestedOutputCount(v int) *CreativeRunUpdateOne {
 	_u.mutation.AddRequestedOutputCount(v)
+	return _u
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (_u *CreativeRunUpdateOne) SetImagePricing(v *pricing.ImageUsage) *CreativeRunUpdateOne {
+	_u.mutation.SetImagePricing(v)
+	return _u
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (_u *CreativeRunUpdateOne) ClearImagePricing() *CreativeRunUpdateOne {
+	_u.mutation.ClearImagePricing()
 	return _u
 }
 
@@ -2106,17 +2305,85 @@ func (_u *CreativeRunUpdateOne) AddBalanceRateMultiplier(v float64) *CreativeRun
 	return _u
 }
 
-// SetPlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field.
-func (_u *CreativeRunUpdateOne) SetPlanGroupRateMultiplierEnabled(v bool) *CreativeRunUpdateOne {
-	_u.mutation.SetPlanGroupRateMultiplierEnabled(v)
+// SetEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field.
+func (_u *CreativeRunUpdateOne) SetEstimatedBaseAmountUsd(v float64) *CreativeRunUpdateOne {
+	_u.mutation.ResetEstimatedBaseAmountUsd()
+	_u.mutation.SetEstimatedBaseAmountUsd(v)
 	return _u
 }
 
-// SetNillablePlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field if the given value is not nil.
-func (_u *CreativeRunUpdateOne) SetNillablePlanGroupRateMultiplierEnabled(v *bool) *CreativeRunUpdateOne {
+// SetNillableEstimatedBaseAmountUsd sets the "estimated_base_amount_usd" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableEstimatedBaseAmountUsd(v *float64) *CreativeRunUpdateOne {
 	if v != nil {
-		_u.SetPlanGroupRateMultiplierEnabled(*v)
+		_u.SetEstimatedBaseAmountUsd(*v)
 	}
+	return _u
+}
+
+// AddEstimatedBaseAmountUsd adds value to the "estimated_base_amount_usd" field.
+func (_u *CreativeRunUpdateOne) AddEstimatedBaseAmountUsd(v float64) *CreativeRunUpdateOne {
+	_u.mutation.AddEstimatedBaseAmountUsd(v)
+	return _u
+}
+
+// SetPeakMultiplier sets the "peak_multiplier" field.
+func (_u *CreativeRunUpdateOne) SetPeakMultiplier(v float64) *CreativeRunUpdateOne {
+	_u.mutation.ResetPeakMultiplier()
+	_u.mutation.SetPeakMultiplier(v)
+	return _u
+}
+
+// SetNillablePeakMultiplier sets the "peak_multiplier" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillablePeakMultiplier(v *float64) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetPeakMultiplier(*v)
+	}
+	return _u
+}
+
+// AddPeakMultiplier adds value to the "peak_multiplier" field.
+func (_u *CreativeRunUpdateOne) AddPeakMultiplier(v float64) *CreativeRunUpdateOne {
+	_u.mutation.AddPeakMultiplier(v)
+	return _u
+}
+
+// SetDispatchPending sets the "dispatch_pending" field.
+func (_u *CreativeRunUpdateOne) SetDispatchPending(v bool) *CreativeRunUpdateOne {
+	_u.mutation.SetDispatchPending(v)
+	return _u
+}
+
+// SetNillableDispatchPending sets the "dispatch_pending" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableDispatchPending(v *bool) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetDispatchPending(*v)
+	}
+	return _u
+}
+
+// SetFundingState sets the "funding_state" field.
+func (_u *CreativeRunUpdateOne) SetFundingState(v string) *CreativeRunUpdateOne {
+	_u.mutation.SetFundingState(v)
+	return _u
+}
+
+// SetNillableFundingState sets the "funding_state" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableFundingState(v *string) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetFundingState(*v)
+	}
+	return _u
+}
+
+// SetFundingReceipt sets the "funding_receipt" field.
+func (_u *CreativeRunUpdateOne) SetFundingReceipt(v *billing.TaskFundingReceipt) *CreativeRunUpdateOne {
+	_u.mutation.SetFundingReceipt(v)
+	return _u
+}
+
+// ClearFundingReceipt clears the value of the "funding_receipt" field.
+func (_u *CreativeRunUpdateOne) ClearFundingReceipt() *CreativeRunUpdateOne {
+	_u.mutation.ClearFundingReceipt()
 	return _u
 }
 
@@ -2579,6 +2846,26 @@ func (_u *CreativeRunUpdateOne) ClearCancelledAt() *CreativeRunUpdateOne {
 	return _u
 }
 
+// SetTransientCleanedAt sets the "transient_cleaned_at" field.
+func (_u *CreativeRunUpdateOne) SetTransientCleanedAt(v time.Time) *CreativeRunUpdateOne {
+	_u.mutation.SetTransientCleanedAt(v)
+	return _u
+}
+
+// SetNillableTransientCleanedAt sets the "transient_cleaned_at" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableTransientCleanedAt(v *time.Time) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetTransientCleanedAt(*v)
+	}
+	return _u
+}
+
+// ClearTransientCleanedAt clears the value of the "transient_cleaned_at" field.
+func (_u *CreativeRunUpdateOne) ClearTransientCleanedAt() *CreativeRunUpdateOne {
+	_u.mutation.ClearTransientCleanedAt()
+	return _u
+}
+
 // Mutation returns the CreativeRunMutation object of the builder.
 func (_u *CreativeRunUpdateOne) Mutation() *CreativeRunMutation {
 	return _u.mutation
@@ -2715,6 +3002,11 @@ func (_u *CreativeRunUpdateOne) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.FundingState(); ok {
+		if err := creativerun.FundingStateValidator(v); err != nil {
+			return &ValidationError{Name: "funding_state", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.funding_state": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.UsageSource(); ok {
 		if err := creativerun.UsageSourceValidator(v); err != nil {
 			return &ValidationError{Name: "usage_source", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.usage_source": %w`, err)}
@@ -2839,11 +3131,23 @@ func (_u *CreativeRunUpdateOne) sqlSave(ctx context.Context) (_node *CreativeRun
 	if value, ok := _u.mutation.Operation(); ok {
 		_spec.SetField(creativerun.FieldOperation, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.InputCount(); ok {
+		_spec.SetField(creativerun.FieldInputCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedInputCount(); ok {
+		_spec.AddField(creativerun.FieldInputCount, field.TypeInt, value)
+	}
 	if value, ok := _u.mutation.RequestedOutputCount(); ok {
 		_spec.SetField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.AddedRequestedOutputCount(); ok {
 		_spec.AddField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ImagePricing(); ok {
+		_spec.SetField(creativerun.FieldImagePricing, field.TypeJSON, value)
+	}
+	if _u.mutation.ImagePricingCleared() {
+		_spec.ClearField(creativerun.FieldImagePricing, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.ImageSize(); ok {
 		_spec.SetField(creativerun.FieldImageSize, field.TypeString, value)
@@ -2925,8 +3229,29 @@ func (_u *CreativeRunUpdateOne) sqlSave(ctx context.Context) (_node *CreativeRun
 	if value, ok := _u.mutation.AddedBalanceRateMultiplier(); ok {
 		_spec.AddField(creativerun.FieldBalanceRateMultiplier, field.TypeFloat64, value)
 	}
-	if value, ok := _u.mutation.PlanGroupRateMultiplierEnabled(); ok {
-		_spec.SetField(creativerun.FieldPlanGroupRateMultiplierEnabled, field.TypeBool, value)
+	if value, ok := _u.mutation.EstimatedBaseAmountUsd(); ok {
+		_spec.SetField(creativerun.FieldEstimatedBaseAmountUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedEstimatedBaseAmountUsd(); ok {
+		_spec.AddField(creativerun.FieldEstimatedBaseAmountUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.PeakMultiplier(); ok {
+		_spec.SetField(creativerun.FieldPeakMultiplier, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedPeakMultiplier(); ok {
+		_spec.AddField(creativerun.FieldPeakMultiplier, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.DispatchPending(); ok {
+		_spec.SetField(creativerun.FieldDispatchPending, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.FundingState(); ok {
+		_spec.SetField(creativerun.FieldFundingState, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.FundingReceipt(); ok {
+		_spec.SetField(creativerun.FieldFundingReceipt, field.TypeJSON, value)
+	}
+	if _u.mutation.FundingReceiptCleared() {
+		_spec.ClearField(creativerun.FieldFundingReceipt, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.UsageSource(); ok {
 		_spec.SetField(creativerun.FieldUsageSource, field.TypeString, value)
@@ -3059,6 +3384,12 @@ func (_u *CreativeRunUpdateOne) sqlSave(ctx context.Context) (_node *CreativeRun
 	}
 	if _u.mutation.CancelledAtCleared() {
 		_spec.ClearField(creativerun.FieldCancelledAt, field.TypeTime)
+	}
+	if value, ok := _u.mutation.TransientCleanedAt(); ok {
+		_spec.SetField(creativerun.FieldTransientCleanedAt, field.TypeTime, value)
+	}
+	if _u.mutation.TransientCleanedAtCleared() {
+		_spec.ClearField(creativerun.FieldTransientCleanedAt, field.TypeTime)
 	}
 	_node = &CreativeRun{config: _u.config}
 	_spec.Assign = _node.assignValues

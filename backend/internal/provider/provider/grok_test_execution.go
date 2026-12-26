@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	xai "github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -26,8 +27,8 @@ import (
 // policy still applies to either credential kind before the shared transport
 // is called.
 //
-// Text responses can persist quota headers and recover or install their
-// observed windows before body-status handling. Further failure classification
+// Text responses persist quota evidence immediately. Only the caller may
+// authorize recovery after a successfully delivered probe. Failure classification
 // distinguishes free usage, recoverable billing and a payment-required
 // temporary window. Image responses instead emit previews from base64 or URL
 // entries and require at least one usable image value for success. Both
@@ -82,11 +83,7 @@ type GrokProviderTest struct {
 }
 
 // Execute runs a Grok text or image probe with the selected group and credentials.
-// It accepts prompt and test type as the first two optional arguments, maps the
-// test name, and defaults missing text identity through the platform resolver.
-// OAuth requires Tokens; API-key input requires a nonblank saved key.
-// Empty explicit image input defaults before provider mapping; empty text input
-// defaults afterward. Each model is mapped once and that final identity selects
+// OAuth requires Tokens. Each explicitly selected model is mapped once for
 // its group attributes and outgoing request. Automatic probes prefer declared
 // image output, and explicit text keeps its selected route. Attribute errors
 // stop before credential acquisition or transport.
@@ -96,34 +93,17 @@ type GrokProviderTest struct {
 // the additional body-based cooldown classification, while observed quota writes
 // may already have occurred. Successful text bodies use the shared Responses
 // event reader; every transport response on this path is closed on return.
-func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, modelID string, testArgs ...string) error {
+func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, request providercore.PreparedTestRequest) error {
 	ctx := c.Context
-	prompt := ""
-	var testTypes []string
-	if len(testArgs) > 0 {
-		prompt = testArgs[0]
-	}
-	if len(testArgs) > 1 {
-		testTypes = testArgs[1:2]
-	}
+	prompt := request.Prompt
+	request.Recovery.ObserveGrok(value)
 
 	if s.Transport == nil {
 		return (TestStreamOutput{}).Error(c, "HTTP upstream not configured")
 	}
 
-	testModelID := strings.TrimSpace(modelID)
-	requestedType, explicitType := providercore.ProviderTestTypeFromArgs(testTypes...)
-	if testModelID == "" && explicitType && requestedType == providercore.ProviderTestTypeImage {
-		testModelID = "grok-imagine-image"
-	}
-	// Image defaults participate in provider mapping, while a blank text request
-	// selects its platform default afterward. Resolve each supplied alias once so
-	// capability lookup and dispatch cannot follow different mapping hops.
-	if mapped := strings.TrimSpace(mappedTestModel(value, testModelID)); mapped != "" {
-		testModelID = mapped
-	}
-	testModelID = xai.ResolveDefaultTextModel(testModelID, xai.DefaultResponsesModel)
-	testType, capabilityErr := resolveProbeType(ctx, s.Attributes, value, c.GroupID, testModelID, "openai_responses", testTypes...)
+	testModelID := mappedTestModel(value, strings.TrimSpace(request.Model))
+	testType, capabilityErr := resolveProbeType(ctx, s.Attributes, value, c.GroupID, testModelID, "openai_responses", request.TestType)
 	if capabilityErr != nil {
 		return (TestStreamOutput{}).Error(c, capabilityErr.Error())
 	}
@@ -214,6 +194,7 @@ func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, model
 	if snapshot != nil && s.Store != nil {
 		resetAt, limited := providercore.GrokRateLimitResetAtForProvider(value, snapshot, now)
 		if limited {
+			request.Recovery.KeepGrokLimit()
 			providercore.NormalizeGrokExhaustedWindowResets(snapshot, resetAt, now)
 		}
 		_ = s.Store.UpdateExtra(ctx, value.ID, map[string]any{
@@ -221,11 +202,7 @@ func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, model
 		})
 		if limited {
 			providercore.PersistGrokRateLimit(ctx, s.Store, value, resetAt, slog.Warn)
-		} else if providercore.IsSuccessfulGrokRateLimitRecovery(value, snapshot) {
-			providercore.ClearGrokRateLimitAfterRecovery(ctx, s.Store, value, slog.Warn)
 		}
-	} else if s.Store != nil && providercore.IsSuccessfulGrokRateLimitRecovery(value, &xai.QuotaSnapshot{StatusCode: resp.StatusCode}) {
-		providercore.ClearGrokRateLimitAfterRecovery(ctx, s.Store, value, slog.Warn)
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -263,7 +240,7 @@ func (s *GrokProviderTest) Execute(c *TestRun, value *providercore.Record, model
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Grok Responses API returned %d: %s", resp.StatusCode, string(body)))
 	}
 
-	return (TestStreamOutput{}).Responses(c, resp.Body)
+	return (TestStreamOutput{}).Preview(c, resp.Body, protocol.ProtocolOpenAIResponses)
 }
 
 // executeImage calls the selected image endpoint and emits returned preview values.

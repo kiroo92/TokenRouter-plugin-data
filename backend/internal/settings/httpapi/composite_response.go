@@ -6,6 +6,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	"github.com/TokenFlux/TokenRouter/internal/settings/composite"
 	settingsdto "github.com/TokenFlux/TokenRouter/internal/settings/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/site"
+	"github.com/TokenFlux/TokenRouter/internal/site/content"
 	sitedto "github.com/TokenFlux/TokenRouter/internal/site/httpapi/dto"
 )
 
@@ -46,7 +48,7 @@ func buildSystemSettingsResponse(
 		LoginAgreementEnabled:                            settings.LoginAgreementEnabled,
 		LoginAgreementMode:                               settings.LoginAgreementMode,
 		LoginAgreementUpdatedAt:                          settings.LoginAgreementUpdatedAt,
-		LoginAgreementDocuments:                          loginAgreementDocumentsToDTO(settings.LoginAgreementDocuments),
+		LoginAgreementDocuments:                          append([]content.LoginAgreementDocument{}, settings.LoginAgreementDocuments...),
 		SMTPHost:                                         settings.SMTPHost,
 		SMTPPort:                                         settings.SMTPPort,
 		SMTPUsername:                                     settings.SMTPUsername,
@@ -145,6 +147,7 @@ func buildSystemSettingsResponse(
 		DefaultLocale:                                    settings.DefaultLocale,
 		SiteName:                                         settings.SiteName,
 		SiteLogo:                                         settings.SiteLogo,
+		SiteFaviconReady:                                 site.FaviconReady(settings.StoredValues),
 		SiteShareImage:                                   settings.SiteShareImage,
 		SiteSubtitle:                                     settings.SiteSubtitle,
 		APIBaseURL:                                       settings.APIBaseURL,
@@ -163,9 +166,9 @@ func buildSystemSettingsResponse(
 		UsageRankingShowTotalTokens:                      settings.UsageRankingShowTotalTokens,
 		UsageRankingShowRequests:                         settings.UsageRankingShowRequests,
 		UsageRankingShowActualCost:                       settings.UsageRankingShowActualCost,
-		CustomMenuItems:                                  sitedto.ParseCustomMenuItems(settings.CustomMenuItems),
-		CustomEndpoints:                                  sitedto.ParseCustomEndpoints(settings.CustomEndpoints),
-		FooterLinks:                                      sitedto.ParseFooterLinks(settings.FooterLinks),
+		CustomMenuItems:                                  content.ParseMenus(settings.CustomMenuItems),
+		CustomEndpoints:                                  content.ParseEndpoints(settings.CustomEndpoints),
+		FooterLinks:                                      content.ParseFooterGroups(settings.FooterLinks),
 		FooterText:                                       settings.FooterText,
 		HomeFeaturedModels:                               sitedto.ParseHomeFeaturedModels(settings.HomeFeaturedModels),
 		DefaultConcurrency:                               settings.DefaultConcurrency,
@@ -197,11 +200,8 @@ func buildSystemSettingsResponse(
 		USDExchangeRate:                                  settings.USDExchangeRate,
 		MarketplaceAvailabilityWindowDays:                settings.MarketplaceAvailabilityWindowDays,
 		MarketplaceAvailabilityBucketMinutes:             settings.MarketplaceAvailabilityBucketMinutes,
-		EnableModelFallback:                              settings.EnableModelFallback,
-		FallbackModelAnthropic:                           settings.FallbackModelAnthropic,
-		FallbackModelOpenAI:                              settings.FallbackModelOpenAI,
-		FallbackModelGemini:                              settings.FallbackModelGemini,
-		FallbackModelAntigravity:                         settings.FallbackModelAntigravity,
+		MarketplaceMetricsMinSamples:                     settings.MarketplaceMetricsMinSamples,
+		MarketplaceMetricsMinInputTokens:                 settings.MarketplaceMetricsMinInputTokens,
 		GrokDefaultTextModel:                             settings.GrokDefaultTextModel,
 		GrokDefaultBaseURLMode:                           settings.GrokDefaultBaseURLMode,
 		EnableIdentityPatch:                              settings.EnableIdentityPatch,
@@ -268,10 +268,10 @@ func buildSystemSettingsResponse(
 		BalanceLowNotifyThreshold:                        settings.BalanceLowNotifyThreshold,
 		BalanceLowNotifyRechargeURL:                      settings.BalanceLowNotifyRechargeURL,
 		SubscriptionExpiryNotifyEnabled:                  settings.SubscriptionExpiryNotifyEnabled,
-		ChatCostGuardEnabled:                             settings.ChatCostGuardEnabled,
-		ChatCostGuardMaxRequestCost:                      settings.ChatCostGuardMaxRequestCost,
-		ChatCostGuardOverdraftTolerance:                  settings.ChatCostGuardOverdraftTolerance,
-		ChatCostGuardEstimateMultiplier:                  settings.ChatCostGuardEstimateMultiplier,
+		APICostGuardEnabled:                              settings.APICostGuardEnabled,
+		APICostGuardMaxRequestCost:                       settings.APICostGuardMaxRequestCost,
+		APICostGuardOverdraftTolerance:                   settings.APICostGuardOverdraftTolerance,
+		APICostGuardEstimateMultiplier:                   settings.APICostGuardEstimateMultiplier,
 		ProviderQuotaNotifyEnabled:                       settings.ProviderQuotaNotifyEnabled,
 		ProviderQuotaNotifyEmails:                        identitydto.NotifyEmailEntriesFromIdentity(settings.ProviderQuotaNotifyEmails),
 		PaymentEnabled:                                   paymentCfg.Enabled,
@@ -292,6 +292,8 @@ func buildSystemSettingsResponse(
 		PaymentRechargeBonusEndsAt:                       paymentCfg.RechargeBonusEndsAt,
 		PaymentBaseCurrency:                              paymentCfg.EffectiveBaseCurrency(),
 		PaymentExchangeRates:                             paymentCfg.EffectiveExchangeRates(),
+		PaymentExchangeRateAutoCurrencies:                paymentCfg.ExchangeRateAutoCurrencies,
+		PaymentExchangeRateSyncState:                     paymentCfg.ExchangeRateSyncState,
 		PaymentSubscriptionUSDToCNYRate:                  paymentCfg.SubscriptionUSDToCNYRate,
 		PaymentRechargeFeeRate:                           paymentCfg.RechargeFeeRate,
 		PaymentMethodFees:                                paymentCfg.MethodFees,

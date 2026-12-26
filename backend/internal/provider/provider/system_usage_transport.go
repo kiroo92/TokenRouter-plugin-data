@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -19,7 +18,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -74,14 +75,16 @@ type systemUsageBody struct {
 // systemRequestMetadata holds non-content routing and pricing scalars extracted
 // from one outbound internal test or probe request before execution.
 type systemRequestMetadata struct {
-	model        string // outbound or logical model identity
-	stream       bool   // outbound streaming mode flag
-	size         string // requested image dimension tier
-	tier         string // requested service billing tier
-	effort       string // requested reasoning effort tier
-	imageModel   string // hosted image tool model identity
-	deepSeekTool string // standalone DeepSeek tool kind or empty
-	ttsChars     int    // requested DeepSeek TTS input rune count
+	quality, resolution string // Requested media SKU.
+	inputs              int    // Submitted edit sources.
+	model               string // outbound or logical model identity
+	stream              bool   // outbound streaming mode flag
+	size                string // requested image dimension tier
+	tier                string // requested service billing tier
+	effort              string // requested reasoning effort tier
+	imageModel          string // hosted image tool model identity
+	deepSeekTool        string // standalone DeepSeek tool kind or empty
+	ttsChars            int    // requested DeepSeek TTS input rune count
 }
 
 // Do executes a plain request with internal accounting when attribution exists.
@@ -156,6 +159,14 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 	if scope.GroupID > 0 {
 		row.GroupID = &scope.GroupID
 	}
+	if row.Platform == "grok" && strings.Contains(request.URL.Path, "/images/") {
+		op := "generate"
+		if strings.HasSuffix(request.URL.Path, "/edits") {
+			op = "edit"
+		}
+		row.RecordImageSelection(op, grok.ImageBillingResolution(dims.resolution), dims.quality, dims.inputs)
+		size = row.ImageUsage.Resolution
+	}
 	if size != "" {
 		row.ImageSize = &size
 	}
@@ -196,12 +207,22 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 	} else if strings.Contains(contentType, "json") {
 		body.observer.sse = false
 	}
-	body.observer.platform = value.Platform
+
 	// Cache fields also occur in OpenAI-compatible replies. Action-suffix and
 	// terminal-segment matching identify Messages endpoints without misreading
 	// cloud resource names such as GCP projects named "messages-prod".
-	body.observer.messages = isSystemMessagesPath(rawPath) ||
-		req.Header.Get("anthropic-version") != ""
+	switch {
+	case value.Platform == "qoder":
+		body.observer.wire = protocol.ProtocolQoderChat
+	case endpoint == "/v1/messages" || req.Header.Get("anthropic-version") != "":
+		body.observer.wire = protocol.ProtocolAnthropicMessages
+	case endpoint == "/v1/chat/completions":
+		body.observer.wire = protocol.ProtocolOpenAIChatCompletions
+	case endpoint == "/v1beta/models" || endpoint == "/v1internal:streamGenerateContent":
+		body.observer.wire = protocol.ProtocolGeminiGenerateContent
+	case endpoint == "/v1/responses" || endpoint == "/v1/responses/compact":
+		body.observer.wire = protocol.ProtocolOpenAIResponses
+	}
 	body.observer.image = strings.Contains(rawPath, "/images/") || imageModel != ""
 	body.observer.deepSeekTool = dims.deepSeekTool
 	if dims.deepSeekTool != "" {
@@ -408,6 +429,8 @@ func systemRequestDimensions(req *http.Request, fallback string) systemRequestMe
 		effort = gjson.GetBytes(raw, "reasoning_effort").String()
 	}
 	return systemRequestMetadata{
+		quality: gjson.GetBytes(raw, "quality").String(), resolution: gjson.GetBytes(raw, "resolution").String(),
+		inputs:       len(gjson.GetBytes(raw, "images").Array()) + len(gjson.GetBytes(raw, "image").Array()),
 		model:        model,
 		stream:       gjson.GetBytes(raw, "stream").Bool() || strings.Contains(req.URL.Path, "streamGenerateContent"),
 		size:         gjson.GetBytes(raw, "size").String(),
@@ -417,18 +440,6 @@ func systemRequestDimensions(req *http.Request, fallback string) systemRequestMe
 		deepSeekTool: deepSeekTool,
 		ttsChars:     ttsChars,
 	}
-}
-
-// systemDataPayload removes an SSE data prefix without retaining content.
-// Empty lines and other event fields are ignored by the usage observer.
-// Returned payload bytes alias the supplied line and are consumed synchronously
-// before that frame buffer is reused.
-func systemDataPayload(line []byte) []byte {
-	line = bytes.TrimSpace(line)
-	if !bytes.HasPrefix(line, []byte("data:")) {
-		return nil
-	}
-	return bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
 }
 
 // record submits an immutable observation without extending a probe's health

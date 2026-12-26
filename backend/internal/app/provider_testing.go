@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -11,17 +10,18 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/grok"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
+	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerhttp "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 	openaiws "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
@@ -57,7 +57,7 @@ func provideProviderProbeTasks(store *providerpostgres.ProviderStore, connection
 			return provideradapter.RegisterAgentIdentityTask(ctx, value, "https://auth.openai.com/api/accounts")
 		},
 		Persist: func(ctx context.Context, value *provider.Record, credentials map[string]any) error {
-			_, err := provider.PersistCredentials(ctx, store, value, credentials, slog.Warn)
+			_, err := provider.PersistCredentials(ctx, store, value, credentials)
 			return err
 		},
 		Invalidate: connections.InvalidateProvider,
@@ -68,8 +68,8 @@ func provideProviderProbeTasks(store *providerpostgres.ProviderStore, connection
 // and next-run calculation. Background execution is constructed by
 // provideScheduledTestRunner and started later through the application's
 // lifecycle registration.
-func provideScheduledTests(plans provider.ScheduledTestPlanRepository, results provider.ScheduledTestResultRepository) *provider.ScheduledTestService {
-	return provider.NewScheduledTestService(plans, results, provider.ScheduledTestOptions{Now: time.Now, NextRun: provideradapter.NextScheduledTestRun})
+func provideScheduledTests(store *providerpostgres.ProviderStore, plans provider.ScheduledTestPlanRepository, results provider.ScheduledTestResultRepository) *provider.ScheduledTestService {
+	return provider.NewScheduledTestService(plans, results, provider.ScheduledTestOptions{ReadProvider: store.GetByID, Now: time.Now, NextRun: provideradapter.NextScheduledTestRun})
 }
 
 // provideScheduledTestRunner binds periodic tests and successful-test recovery
@@ -99,7 +99,7 @@ func provideProviderTests(store *providerpostgres.ProviderStore, geminiToken *pr
 	}
 
 	urlPolicy := egress.OperatorURLPolicy{Enabled: cfg.Security.URLAllowlist.Enabled, AllowInsecureHTTP: cfg.Security.URLAllowlist.AllowInsecureHTTP, AllowPrivateHosts: cfg.Security.URLAllowlist.AllowPrivateHosts, UpstreamHosts: slices.Clone(cfg.Security.URLAllowlist.UpstreamHosts)}
-	probePolicy := &provideradapter.OpenAIProbePolicy{Available: true, ForceCLI: cfg.Gateway.OpenAI.Codex.ForceCLI, Read: store.GetByID, AllowClaudeCode: settings.IsOpenAIAllowClaudeCodeCodexPluginEnabled, BrowserUserAgent: settings.GetOpenAICodexUserAgent, DefaultBrowserUserAgent: gateway.DefaultOpenAICodexUserAgent, Routers: routers, Profiles: profiles, ManualProfiles: profiles}
+	probePolicy := &provideradapter.OpenAIProbePolicy{Available: true, ForceCLI: cfg.Gateway.OpenAI.Codex.ForceCLI, AllowClaudeCode: settings.IsOpenAIAllowClaudeCodeCodexPluginEnabled, BrowserUserAgent: settings.GetOpenAICodexUserAgent, DefaultBrowserUserAgent: clientmeta.CodexBrowserUserAgent, Routers: routers, Profiles: profiles, ManualProfiles: profiles}
 	// Assemblies that supply only a catalogue still resolve default capabilities.
 	// Production supplies the profile service so tests can load their selected group.
 	if modelAttributes == nil && catalog != nil {
@@ -114,7 +114,7 @@ func provideProviderTests(store *providerpostgres.ProviderStore, geminiToken *pr
 		if clientProtocol == "" {
 			clientProtocol = protocol
 			if value.IsQoderCosy() {
-				clientProtocol = string(capability.ProtocolOpenAIChatCompletions)
+				clientProtocol = string(protocolcore.ProtocolOpenAIChatCompletions)
 			}
 		}
 		target := value.ModelAttributeRoute(model, clientProtocol, protocol)
@@ -136,7 +136,7 @@ func provideProviderTests(store *providerpostgres.ProviderStore, geminiToken *pr
 		Jev:  &provideradapter.JevProviderTest{Attributes: probeAttributes, Transport: transport, ValidateURL: urlPolicy.Validate},
 		Read: store.GetByID, OpenAI: openaiTest, Gemini: geminiTest, Anthropic: anthropicTest,
 		Qoder:  &provideradapter.QoderProviderTest{Attributes: probeAttributes, Sessions: qoderSessions, Client: qoder.NewClient(qoder.APIBaseURL), Transport: transport, Profiles: profiles},
-		Grok:   &provideradapter.GrokProviderTest{Attributes: probeAttributes, Tokens: grokToken, Transport: transport, Store: store, OperatorValidator: urlPolicy.Validate, DefaultBaseURL: gatewayprovider.GrokDefaultBaseURLReader(settings)},
+		Grok:   &provideradapter.GrokProviderTest{Attributes: probeAttributes, Tokens: grokToken, Transport: transport, Store: store, OperatorValidator: urlPolicy.Validate, DefaultBaseURL: grok.GrokDefaultBaseURLReader(settings)},
 		Native: &provideradapter.NativeProtocolTest{Attributes: probeAttributes, Transport: transport, Profiles: profiles, Store: store, ValidateURL: urlPolicy.Validate, Responses: openaiTest},
 		Antigravity: &provideradapter.AntigravityProviderTest{Probe: func(ctx context.Context, value *provider.Record, request provider.PreparedTestRequest) (*antigravity.TestConnectionResult, error) {
 			probe := *ag
@@ -159,11 +159,7 @@ func provideProviderTests(store *providerpostgres.ProviderStore, geminiToken *pr
 }
 
 // provideProviderTestHTTP exposes the shared test service with successful-test
-// recovery. The recovery callback discards the returned recovery description
-// and returns its error for the HTTP handler to interpret.
+// recovery bound to the health window observed by that test.
 func provideProviderTestHTTP(core *provider.TestService, recovery *provider.RecoveryService) *providerhttp.TestHandler {
-	return providerhttp.NewTestHandler(core, func(ctx context.Context, id int64) error {
-		_, err := recovery.RecoverProviderAfterSuccessfulTest(ctx, id)
-		return err
-	})
+	return providerhttp.NewTestHandler(core, recovery.RecoverProviderAfterSuccessfulTest)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
 
 // marketplace.go converts routing marketplace results into JSON response
@@ -85,10 +86,12 @@ type ModelMarketplacePricing struct {
 	// ImagePrice1K, ImagePrice2K, ImagePrice4K, and ImagePrice8K retain the
 	// quote's size availability. A nil pointer omits an unavailable size; a
 	// nonnil zero encodes a known free image.
-	ImagePrice1K *float64 `json:"image_price_1k,omitempty"` // USD per 1K output image
-	ImagePrice2K *float64 `json:"image_price_2k,omitempty"` // USD per 2K output image
-	ImagePrice4K *float64 `json:"image_price_4k,omitempty"` // USD per 4K output image
-	ImagePrice8K *float64 `json:"image_price_8k,omitempty"` // USD per 8K output image
+	ImagePricesByQuality map[string]pricing.MediaPrices `json:"image_prices_by_quality,omitempty"` // Per-output prices.
+	InputPricePerImage   *float64                       `json:"input_price_per_image,omitempty"`   // Per-source price.
+	ImagePrice1K         *float64                       `json:"image_price_1k,omitempty"`          // USD per 1K output image
+	ImagePrice2K         *float64                       `json:"image_price_2k,omitempty"`          // USD per 2K output image
+	ImagePrice4K         *float64                       `json:"image_price_4k,omitempty"`          // USD per 4K output image
+	ImagePrice8K         *float64                       `json:"image_price_8k,omitempty"`          // USD per 8K output image
 	// RequestUnits exposes per-request and standalone-tool unit prices in card
 	// order, preserving zero values as explicitly free units.
 	RequestUnits []ModelMarketplaceRequestUnit `json:"request_units,omitempty"` // quoted per-request or operation unit rates
@@ -167,12 +170,13 @@ type ModelMarketplaceModel struct {
 	// Attributes contains route-aware display information when the attribute
 	// query succeeds; nil leaves capability details unknown while the model and
 	// quote remain available.
-	Attributes       *routing.EffectiveModelAttributes `json:"attributes,omitempty"`        // optional effective display attributes
-	ID               string                            `json:"id"`                          // client request model ID
-	DisplayName      string                            `json:"display_name"`                // resolved model display name
-	Pricing          ModelMarketplacePricing           `json:"pricing"`                     // public group model quote
-	InputModalities  []string                          `json:"input_modalities,omitempty"`  // legacy input modality labels
-	OutputModalities []string                          `json:"output_modalities,omitempty"` // legacy output modality labels
+	Attributes       *modelcatalog.Presentation `json:"attributes,omitempty"`        // optional effective display attributes
+	ID               string                     `json:"id"`                          // client request model ID
+	Author           string                     `json:"author,omitempty"`            // optional verified canonical author ID
+	DisplayName      string                     `json:"display_name"`                // resolved model display name
+	Pricing          ModelMarketplacePricing    `json:"pricing"`                     // public group model quote
+	InputModalities  []string                   `json:"input_modalities,omitempty"`  // legacy input modality labels
+	OutputModalities []string                   `json:"output_modalities,omitempty"` // legacy output modality labels
 	// Protocols and NativeProtocols come from the same requestable model
 	// resolution. For each client entry, NativeProtocols requires every provider
 	// contributing that entry to route it directly; Protocols also contains
@@ -276,20 +280,18 @@ type ModelMarketplaceGroup struct {
 // ModelMarketplaceRuntimeMetricsSummary contains masked weighted averages for
 // one group-model metrics window.
 type ModelMarketplaceRuntimeMetricsSummary struct {
-	AvgTTFTMs       *float64 `json:"avg_ttft_ms,omitempty"`        // weighted TTFT average in ms
-	AvgTPS          *float64 `json:"avg_tps,omitempty"`            // weighted TPS average
-	AvgCacheHitRate *float64 `json:"avg_cache_hit_rate,omitempty"` // weighted cache hit percentage
-	AvgDurationMs   *float64 `json:"avg_duration_ms,omitempty"`    // weighted total duration in ms
+	LowSampleMetrics []string `json:"low_sample_metrics,omitempty"` // only enabled, observed metrics
+	AvgTTFTMs        *float64 `json:"avg_ttft_ms,omitempty"`        // weighted TTFT average in ms
+	AvgTPS           *float64 `json:"avg_tps,omitempty"`            // weighted TPS average
+	AvgCacheHitRate  *float64 `json:"avg_cache_hit_rate,omitempty"` // weighted cache hit percentage
+	AvgDurationMs    *float64 `json:"avg_duration_ms,omitempty"`    // weighted total duration in ms
 }
 
 // ModelMarketplaceRuntimeMetricsPoint contains one local-timezone bucket's
 // masked weighted averages.
 type ModelMarketplaceRuntimeMetricsPoint struct {
-	Bucket          string   `json:"bucket"`                       // formatted local bucket timestamp
-	AvgTTFTMs       *float64 `json:"avg_ttft_ms,omitempty"`        // bucket TTFT average in ms
-	AvgTPS          *float64 `json:"avg_tps,omitempty"`            // bucket TPS average
-	AvgCacheHitRate *float64 `json:"avg_cache_hit_rate,omitempty"` // bucket cache hit percentage
-	AvgDurationMs   *float64 `json:"avg_duration_ms,omitempty"`    // bucket total duration in ms
+	Bucket                                string `json:"bucket"` // formatted local bucket timestamp
+	ModelMarketplaceRuntimeMetricsSummary        // weighted values and low-sample hints
 }
 
 // ModelMarketplaceRuntimeMetrics carries on-demand runtime metric trends for
@@ -302,7 +304,7 @@ type ModelMarketplaceRuntimeMetrics struct {
 	Granularity    string                                `json:"granularity"`     // applied bucket precision
 	Timezone       string                                `json:"timezone"`        // applied IANA timezone
 	EnabledMetrics []string                              `json:"enabled_metrics"` // enabled metric keys for group
-	LowSample      bool                                  `json:"low_sample"`      // true when 0 < samples < 10
+	LowSample      bool                                  `json:"low_sample"`      // nonempty window below the site request minimum
 	Summary        ModelMarketplaceRuntimeMetricsSummary `json:"summary"`         // period weighted averages
 	Points         []ModelMarketplaceRuntimeMetricsPoint `json:"points"`          // ordered bucket averages
 }
@@ -320,6 +322,7 @@ func ModelMarketplaceGroupsFromRouting(groups []routing.ModelMarketplaceGroup) [
 		for _, model := range group.Models {
 			models = append(models, ModelMarketplaceModel{
 				ID:                 model.ID,
+				Author:             model.Author,
 				DisplayName:        model.DisplayName,
 				Pricing:            modelMarketplacePricingFromRouting(model.Pricing),
 				InputModalities:    model.InputModalities,
@@ -404,7 +407,7 @@ func modelMarketplaceHealthFromRouting(health *routing.GroupAvailabilityHealth) 
 // modelMarketplaceCapacityFromRouting copies current capacity observations
 // into a new DTO. A nil summary remains nil so unavailable capacity can be
 // omitted, while a present summary retains zero observations.
-func modelMarketplaceCapacityFromRouting(capacity *routing.GroupCapacitySummary) *ModelMarketplaceCapacity {
+func modelMarketplaceCapacityFromRouting(capacity *accessview.GroupCapacitySummary) *ModelMarketplaceCapacity {
 	if capacity == nil {
 		return nil
 	}
@@ -496,11 +499,12 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 		ContextIntervals:               intervals,
 		MaxReasoningEffortMultiplier:   pricing.MaxReasoningEffortMultiplier,
 		TimePricing:                    modelMarketplaceTimePricingFromRouting(pricing.TimePricing),
-		ImagePrice1K:                   imagePriceValue(pricing, "1K", pricing.ImagePrice1K),
-		ImagePrice2K:                   imagePriceValue(pricing, "2K", pricing.ImagePrice2K),
-		ImagePrice4K:                   imagePriceValue(pricing, "4K", pricing.ImagePrice4K),
-		ImagePrice8K:                   imagePriceValue(pricing, "8K", pricing.ImagePrice8K),
-		RequestUnits:                   requestUnits,
+		ImagePricesByQuality:           pricing.ImagePricesByQuality, InputPricePerImage: pricing.InputPricePerImage,
+		ImagePrice1K: imagePriceValue(pricing, "1K", pricing.ImagePrice1K),
+		ImagePrice2K: imagePriceValue(pricing, "2K", pricing.ImagePrice2K),
+		ImagePrice4K: imagePriceValue(pricing, "4K", pricing.ImagePrice4K),
+		ImagePrice8K: imagePriceValue(pricing, "8K", pricing.ImagePrice8K),
+		RequestUnits: requestUnits,
 	}
 }
 
@@ -561,11 +565,8 @@ func ModelMarketplaceRuntimeMetricsFromRouting(result *routing.MarketplaceRuntim
 	points := make([]ModelMarketplaceRuntimeMetricsPoint, 0, len(result.Points))
 	for _, point := range result.Points {
 		points = append(points, ModelMarketplaceRuntimeMetricsPoint{
-			Bucket:          point.Bucket,
-			AvgTTFTMs:       point.AvgTTFTMs,
-			AvgTPS:          point.AvgTPS,
-			AvgCacheHitRate: point.AvgCacheHitRate,
-			AvgDurationMs:   point.AvgDurationMs,
+			Bucket:                                point.Bucket,
+			ModelMarketplaceRuntimeMetricsSummary: runtimeMetricsSummary(point.MarketplaceRuntimeMetricsSummary),
 		})
 	}
 	return &ModelMarketplaceRuntimeMetrics{
@@ -577,13 +578,19 @@ func ModelMarketplaceRuntimeMetricsFromRouting(result *routing.MarketplaceRuntim
 		Timezone:       result.Timezone,
 		EnabledMetrics: enabled,
 		LowSample:      result.LowSample,
-		Summary: ModelMarketplaceRuntimeMetricsSummary{
-			AvgTTFTMs:       result.Summary.AvgTTFTMs,
-			AvgTPS:          result.Summary.AvgTPS,
-			AvgCacheHitRate: result.Summary.AvgCacheHitRate,
-			AvgDurationMs:   result.Summary.AvgDurationMs,
-		},
-		Points: points,
+		Summary:        runtimeMetricsSummary(result.Summary),
+		Points:         points,
+	}
+}
+
+// runtimeMetricsSummary explicitly allowlists display fields for both time scales.
+func runtimeMetricsSummary(v routing.MarketplaceRuntimeMetricsSummary) ModelMarketplaceRuntimeMetricsSummary {
+	return ModelMarketplaceRuntimeMetricsSummary{
+		LowSampleMetrics: marketplaceRuntimeMetricNames(v.LowSampleMetrics),
+		AvgTTFTMs:        v.AvgTTFTMs,
+		AvgTPS:           v.AvgTPS,
+		AvgCacheHitRate:  v.AvgCacheHitRate,
+		AvgDurationMs:    v.AvgDurationMs,
 	}
 }
 

@@ -13,6 +13,43 @@ import type { UserSubscription } from '@/api/subscriptions.types'
 // UsageRequestType identifies the transport or execution mode recorded for a request.
 export type UsageRequestType = 'unknown' | 'sync' | 'stream' | 'ws_v2' | 'cyber' | 'live'
 
+// UsageRankingSortBy selects total tokens, request count, or deducted cost as the
+// usage-ranking order.
+export type UsageRankingSortBy = 'total_tokens' | 'requests' | 'actual_cost'
+
+// USAGE_ERROR_CATEGORIES lists the searchable server error category codes shared across
+// user and administrator error filters and icon maps.
+export const USAGE_ERROR_CATEGORIES = [
+  'auth',
+  'rate_limit',
+  'quota',
+  'invalid_request',
+  'service_unavailable',
+  'upstream',
+  'internal',
+  'cyber',
+] as const
+
+// UsageErrorCategory identifies one searchable server error category code.
+export type UsageErrorCategory = (typeof USAGE_ERROR_CATEGORIES)[number]
+
+// DistributionMetric selects token count or actual charge for distribution charts.
+export type DistributionMetric = 'tokens' | 'actual_cost'
+
+// EndpointSource selects normalized inbound, upstream, or raw-path endpoint statistics.
+export type EndpointSource = 'inbound' | 'upstream' | 'path'
+
+// ModelSource selects requested, upstream, or mapping-grouped model statistics.
+export type ModelSource = 'requested' | 'upstream' | 'mapping'
+
+// ModelStatsResponse pairs model usage aggregates with the date range returned
+// by the statistics endpoint.
+export interface ModelStatsResponse {
+  models: ModelStat[] // Model usage aggregates.
+  start_date: string // Requested start date.
+  end_date: string // Requested end date.
+}
+
 // ImageSizeSource identifies how the billed image resolution was determined for usage.
 export type ImageSizeSource = 'output' | 'input' | 'default' | 'legacy'
 
@@ -201,6 +238,11 @@ export interface UsageLogTiming {
   request_decoded_bytes?: number | null // Decoded normalized JSON bytes.
   request_compressed?: number | null // Request compression flag, zero or one.
   upstream_request_bytes?: number | null // Serialized upstream request bytes.
+  upstream_request_original_bytes?: number | null // JSON size before outbound encoding.
+  upstream_request_compressed?: number | null // One for zstd, zero for identity.
+  upstream_request_compression_status?: number | null // Persisted zstd admission or encoding outcome.
+  upstream_request_zstd_level?: number | null // Encoder preset if attempted.
+  upstream_request_compression_ms?: number | null // Time spent encoding the request.
   timing_stream?: number | null // Client streaming flag, zero or one.
   timing_admitted?: number | null // Initial admission flag, zero or one.
 
@@ -287,6 +329,7 @@ export interface TrendDataPoint {
   total_tokens: number // Total consumed tokens.
   cost: number // Standard request billing amount.
   actual_cost: number // Actual account deduction amount.
+  by_model?: Pick<ModelStat, 'model' | 'requests' | 'total_tokens' | 'actual_cost'>[] // Sparse model contributions.
 }
 
 // ModelStat groups request consumption and billing totals by requested model.
@@ -492,5 +535,5 @@ export interface CreateAdminUsageExportTaskRequest extends CreateUserUsageExport
   request_source?: string // Optional customer or system request source.
   user_id?: number // Optional acting user selector.
   provider_id?: number // Optional upstream provider selector.
-  model_filter_source?: 'requested' | 'upstream' | 'mapping' // Optional model matching dimension.
+  model_filter_source?: ModelSource // Optional model matching dimension.
 }

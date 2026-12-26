@@ -14,12 +14,13 @@ import (
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
+	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -80,7 +81,7 @@ func TestOpenAIWSTerminalFailureReturnsExplicitPolicyDecision(t *testing.T) {
 	require.Equal(t, "response.failed", terminalPolicy.TerminalEvent)
 	require.Equal(t, http.StatusUnprocessableEntity, terminalPolicy.StatusCode)
 	require.Equal(t, providercore.ErrorPolicyCustomMatched, terminalPolicy.Decision.Policy)
-	require.True(t, terminalPolicy.Decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(provider), terminalPolicy.StatusCode, false))
+	require.True(t, terminalPolicy.Decision.ShouldFailover(health.ExecutionErrorPolicy(provider), terminalPolicy.StatusCode, false))
 	require.Equal(t, 1, repo.setErrorCalls)
 }
 
@@ -113,7 +114,7 @@ func TestOpenAIWSTerminalContentPolicyBypassesProviderPolicy(t *testing.T) {
 	require.Equal(t, http.StatusBadGateway, terminalPolicy.StatusCode)
 	require.Equal(t, providercore.ErrorPolicyNone, terminalPolicy.Decision.Policy)
 	require.False(t, terminalPolicy.Decision.ShouldFailover(
-		gatewayprovider.ExecutionErrorPolicy(provider), terminalPolicy.StatusCode, openai.OpenAIStreamFailedEventShouldFailover(payload, "request blocked by policy"),
+		health.ExecutionErrorPolicy(provider), terminalPolicy.StatusCode, openai.OpenAIStreamFailedEventShouldFailover(payload, "request blocked by policy"),
 	))
 	require.Zero(t, repo.setErrorCalls)
 }
@@ -203,7 +204,7 @@ func TestOpenAIWSPoolModeErrorUsesConfiguredRetry(t *testing.T) {
 	)
 
 	require.Equal(t, providercore.ErrorPolicyPoolBypassed, decision.Policy)
-	require.True(t, decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), http.StatusBadGateway))
+	require.True(t, decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(provider), http.StatusBadGateway))
 	require.False(t, wsFixtureModelBlocked(svc, provider, "gpt-5.5"))
 }
 
@@ -240,7 +241,7 @@ func TestOpenAIWSCustomNonFailoverStatusStopsScheduling(t *testing.T) {
 
 	require.Equal(t, providercore.ErrorPolicyCustomMatched, decision.Policy)
 	require.True(t, decision.StopScheduling)
-	require.False(t, decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(provider), http.StatusUnprocessableEntity))
+	require.False(t, decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(provider), http.StatusUnprocessableEntity))
 	require.Equal(t, 1, repo.setErrorCalls)
 }
 
@@ -298,7 +299,7 @@ func TestOpenAIWSFastModePolicyContextRefreshesEachTurn(t *testing.T) {
 	updated, blocked, err := gatewayws.ApplyServiceTierFrame([]byte(`{"type":"response.create","model":"gpt-5.5"}`), "gpt-5.5", svc.Input(turnOneCtx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
-	require.Equal(t, tierpolicy.OpenAIFastTierPriority, gjson.GetBytes(updated, "service_tier").String())
+	require.Equal(t, protocolopenai.ServiceTierPriority, gjson.GetBytes(updated, "service_tier").String())
 
 	turnTwoCtx := openAIWSFastModePolicyContext(baseCtx, hooks, 2)
 	updated, blocked, err = gatewayws.ApplyServiceTierFrame([]byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`), "gpt-5.5", svc.Input(turnTwoCtx, provider, "gpt-5.5"))

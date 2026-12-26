@@ -16,11 +16,11 @@ import (
 	schedulercore "github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
-// runtime.go constructs generic, compatible, Gemini, and diagnostic selectors
+// runtime.go constructs generic, compatible, and diagnostic selectors
 // from application-owned dependencies.
 // Provider selection combines persistent group data with application-owned
 // caches and scheduling observations. Constructors bind those instances to
-// generic, compatible, Gemini, and diagnostic entry points; compatible runtimes
+// generic, compatible, and diagnostic entry points; compatible runtimes
 // also create omitted process-local health stores and sticky counters for their
 // own use.
 
@@ -49,7 +49,7 @@ type Generic struct {
 // Compatible supplies platform eligibility rules and shared state for compatible requests.
 type Compatible struct {
 	generic             *Generic                                             // Anthropic eligibility checks
-	gemini              *Gemini                                              // Gemini quota checks
+	geminiQuota         *provider.GeminiPrecheck                             // local Gemini quota precheck
 	options             Options                                              // startup compatible options
 	providerRepo        Providers                                            // database recheck reader
 	schedulerSnapshot   Snapshots                                            // cached candidate reader
@@ -72,25 +72,10 @@ type Compatible struct {
 	proxyCircuit       *egress.ProxyStreamCircuit     // proxy stream-quarantine observations
 	proxyFailOpenLogAt atomic.Int64                   // warning time in Unix nanoseconds
 	responseState      *session.OpenAIWSStateStore    // response affinity store
-	stickyMetrics      *schedulercore.StickyStats     // hash-migration observation counters
 	// pickerOnce publishes picker after its statistics are available. Selection,
 	// metrics, and diagnostics then reuse this picker for the lifetime of the compatible selector.
 	pickerOnce sync.Once    // picker publication barrier
 	picker     pickerEngine // shared advanced selector
-}
-
-// Gemini holds dependencies for slot-free Gemini and mixed-pool selection.
-type Gemini struct {
-	options             Options                   // startup Gemini options
-	providerRepo        Providers                 // Gemini provider reads
-	groupRepo           Groups                    // admitted group reads
-	schedulerSnapshot   Snapshots                 // Gemini candidate snapshots
-	cache               schedulercore.StickyCache // Gemini session bindings
-	schedulerParameters *schedulercore.Parameters // effective Gemini settings
-	// advancedProviderStats uses injected feedback or an unsynchronized lazy
-	// allocation. Callers complete that optional first initialization before concurrent Gemini selection.
-	advancedProviderStats *schedulercore.RuntimeStats // shared provider observations
-	quotaPrecheck         *provider.GeminiPrecheck    // local quota eligibility
 }
 
 // DiagnosticSource supplies records used by the scheduler to build diagnostic results.
@@ -164,15 +149,12 @@ func NewCompatible(deps CompatibleDependencies, options Options) *Compatible {
 	if deps.ProxyCircuit == nil {
 		deps.ProxyCircuit = egress.NewProxyStreamCircuit(egress.DefaultProxyStreamCircuitSettings())
 	}
-	if deps.StickyStats == nil {
-		deps.StickyStats = &schedulercore.StickyStats{}
-	}
 	var groups func(context.Context, int64) (*routing.Group, error)
 	if deps.Groups != nil {
 		groups = deps.Groups.GetByID
 	}
 	return &Compatible{
-		generic: deps.Generic, gemini: deps.Gemini,
+		generic: deps.Generic, geminiQuota: deps.GeminiQuota,
 		options:           options,
 		providerRepo:      deps.Providers,
 		schedulerSnapshot: deps.Snapshot,
@@ -193,24 +175,6 @@ func NewCompatible(deps CompatibleDependencies, options Options) *Compatible {
 		modelTransient: deps.ModelTransient,
 		proxyCircuit:   deps.ProxyCircuit,
 		responseState:  deps.Responses,
-		stickyMetrics:  deps.StickyStats,
-	}
-}
-
-// NewGemini binds supplied provider, group, cache, quota, feedback, and
-// parameter instances for Gemini selection. Options remain the caller's startup
-// values, and provider choice uses the shared slot-free Gemini scheduling core.
-func NewGemini(deps GeminiDependencies, options Options) *Gemini {
-	return &Gemini{
-		options:           options,
-		providerRepo:      deps.Providers,
-		groupRepo:         deps.Groups,
-		schedulerSnapshot: deps.Snapshot,
-		cache:             deps.Cache,
-
-		schedulerParameters:   deps.Parameters,
-		advancedProviderStats: deps.Feedback,
-		quotaPrecheck:         deps.QuotaPrecheck,
 	}
 }
 

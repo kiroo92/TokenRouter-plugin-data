@@ -97,8 +97,10 @@ type WeChatPaymentToken struct {
 // WechatPaymentOAuthContext carries encoded purchase inputs across the browser
 // OAuth redirect.
 type WechatPaymentOAuthContext struct {
-	DiscountPayPercent float64 `json:"discount_pay_percent,omitempty"` // expected percentage retained during OAuth
-	DiscountCode       string  `json:"discount_code,omitempty"`        // subscription pricing code during OAuth
+	DiscountPayPercent float64  `json:"discount_pay_percent,omitempty"` // expected percentage retained during OAuth
+	DiscountCode       string   `json:"discount_code,omitempty"`        // subscription pricing code during OAuth
+	ExpectedPayAmount  *float64 `json:"expected_pay_amount,omitempty"`  // confirmed fee-inclusive total
+	ExpectedCurrency   string   `json:"expected_currency,omitempty"`    // confirmed settlement currency
 	// PaymentType is selected from supported WeChat labels at start. An empty
 	// decoded context defaults it at callback; resume-token creation applies its
 	// own visible method normalization.
@@ -169,7 +171,18 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthStart(c *gin.Context) {
 			return
 		}
 	}
+	var expected *float64
+	if raw, ok := c.GetQuery("expected_pay_amount"); ok {
+		value, parseErr := strconv.ParseFloat(raw, 64)
+		if parseErr != nil || !payment.IsValidPaymentAmount(value) {
+			response.BadRequest(c, "Invalid expected payment amount")
+			return
+		}
+		expected = &value
+	}
 	rawContext, err := EncodeWeChatPaymentOAuthContext(WechatPaymentOAuthContext{
+		ExpectedPayAmount:  expected,
+		ExpectedCurrency:   c.Query("expected_currency"),
 		PaymentType:        paymentType,
 		Amount:             strings.TrimSpace(c.Query("amount")),
 		OrderType:          strings.TrimSpace(c.Query("order_type")),
@@ -183,7 +196,7 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthStart(c *gin.Context) {
 	}
 
 	scope := NormalizeWeChatPaymentScope(c.Query("scope"))
-	secureCookie := identityhttp.IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Publish all four browser values before building the external authorization
 	// redirect. Their shared path and lifetime let callback read the same state
 	// and purchase context after WeChat returns.
@@ -231,7 +244,7 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 		return
 	}
 
-	secureCookie := identityhttp.IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	// Code/state are present, so every subsequent exit expires the four payment
 	// cookies. Earlier provider-error and missing-parameter redirects precede
 	// this cleanup and leave them untouched.
@@ -293,14 +306,16 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 
 	resumeToken, err := h.options.Resume().CreateWeChatPaymentResumeToken(payment.WeChatPaymentResumeClaims{
 		OpenID:             openid,
+		ExpectedPayAmount:  paymentContext.ExpectedPayAmount,
+		ExpectedCurrency:   paymentContext.ExpectedCurrency,
 		PaymentType:        paymentContext.PaymentType,
 		Amount:             paymentContext.Amount,
 		OrderType:          paymentContext.OrderType,
 		PlanID:             paymentContext.PlanID,
-		DiscountCode:       paymentContext.DiscountCode,
-		DiscountPayPercent: paymentContext.DiscountPayPercent,
 		RedirectTo:         redirectTo,
 		Scope:              scope,
+		DiscountCode:       paymentContext.DiscountCode,
+		DiscountPayPercent: paymentContext.DiscountPayPercent,
 	})
 	if err != nil {
 		identityhttp.RedirectOAuthError(c, frontendCallback, "invalid_context", "failed to encode payment resume context", "")
@@ -321,7 +336,7 @@ func (h *WeChatPaymentHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 // this cleanup separately from callback's deferred deletion of the same cookie
 // names.
 func ClearWeChatPaymentCookies(c *gin.Context) {
-	secureCookie := identityhttp.IsRequestHTTPS(c)
+	secureCookie := response.IsRequestHTTPS(c)
 	WechatPaymentClearCookie(c, WechatPaymentOAuthStateName, secureCookie)
 	WechatPaymentClearCookie(c, WechatPaymentOAuthRedirect, secureCookie)
 	WechatPaymentClearCookie(c, WechatPaymentOAuthContextName, secureCookie)

@@ -8,9 +8,13 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -70,7 +74,7 @@ func (p *wsRequestAdapter) Mutate(current []byte, path, value string) ([]byte, e
 	switch path {
 	case "type", "model":
 		payload[path] = value
-	case "client_metadata." + openai.WSTurnMetadataHeader:
+	case "client_metadata." + clientmeta.CodexTurnMetadataHeader:
 		openai.SetOpenAIWSTurnMetadata(payload, value)
 	default:
 		return nil, err
@@ -98,7 +102,7 @@ func (p *wsRequestAdapter) ClassifyPrevious(id string) string {
 // TurnMetadata returns the trimmed inbound Codex turn metadata header for
 // normalization.
 func (p *wsRequestAdapter) TurnMetadata() string {
-	return strings.TrimSpace(p.request.GetHeader(openai.WSTurnMetadataHeader))
+	return strings.TrimSpace(p.request.GetHeader(clientmeta.CodexTurnMetadataHeader))
 }
 
 // ImagePolicy returns current group image permission, explicit-tool action and
@@ -108,13 +112,13 @@ func (p *wsRequestAdapter) TurnMetadata() string {
 // bridge policy.
 func (p *wsRequestAdapter) ImagePolicy(ctx context.Context, body []byte) gatewayws.ImagePolicy {
 	apiKey := gatewayhttp.GetExecutionAPIKey(p.request)
-	allowed := routing.GroupAllowsResponsesImages(gatewayprovider.APIKeyGroup(apiKey))
+	allowed := routing.GroupAllowsResponsesImages(modelinput.APIKeyGroup(apiKey))
 	explicit := providerconfig.CodexImagePolicyAllow
 	if p.isCodex {
 		explicit = gatewayprovider.ExecutionProtocolRecord(p.provider).CodexImageGenerationExplicitToolPolicy()
 	}
-	explicit = gatewayprovider.GroupResponsesExplicitToolPolicy(gatewayprovider.ResponsesPolicyGroup(ctx, gatewayprovider.APIKeyGroup(apiKey)), explicit)
-	bridge := p.isCodex && !gatewayprovider.ImageIntent().IsOpenAIResponsesLiteWebSocketPayload(body) && allowed && explicit != providerconfig.CodexImagePolicyStrip && p.service.ImageBridge.Enabled(ctx, p.provider, apiKey)
+	explicit = modelinput.GroupResponsesExplicitToolPolicy(modelinput.ResponsesPolicyGroup(ctx, modelinput.APIKeyGroup(apiKey)), explicit)
+	bridge := p.isCodex && !modelinput.ImageIntent().IsOpenAIResponsesLiteWebSocketPayload(body) && allowed && explicit != providerconfig.CodexImagePolicyStrip && p.service.ImageBridge.Enabled(ctx, p.provider, apiKey)
 	return gatewayws.ImagePolicy{Allowed: allowed, Explicit: explicit, Bridge: bridge}
 }
 
@@ -137,20 +141,29 @@ func (p *wsRequestAdapter) BridgeImages(normalized []byte) ([]byte, error) {
 	bridgeModified := false
 	// Apply tool, choice, schema and instruction changes before a single encode,
 	// keeping numeric JSON values intact and returning original bytes when all agree.
-	if gatewayprovider.EnsureOpenAIResponsesImageGenerationTool(payloadMap) {
+	if tool := openai.EnsureOpenAIResponsesImageGenerationTool(payloadMap); tool != nil {
+		ctx := p.attributeContext
+		if ctx == nil {
+			ctx = p.request.Request.Context()
+		}
+		model, err := modelinput.DefaultImageToolModel(ctx, p.provider)
+		if err != nil {
+			return nil, err
+		}
+		tool["model"] = model
 		bridgeModified = true
-		gatewayprovider.LogOpenAIWSModeInfo("ingress_ws_codex_image_tool_injected provider_id=%d", p.provider.Record.ID)
+		transport.LogOpenAIWSModeInfo("ingress_ws_codex_image_tool_injected provider_id=%d", p.provider.Record.ID)
 	}
-	if gatewayprovider.EnsureOpenAIResponsesImageGenerationToolChoiceAuto(payloadMap) {
+	if openai.EnsureOpenAIResponsesImageGenerationToolChoiceAuto(payloadMap) {
 		bridgeModified = true
-		gatewayprovider.LogOpenAIWSModeInfo("ingress_ws_codex_image_tool_choice_auto provider_id=%d", p.provider.Record.ID)
+		transport.LogOpenAIWSModeInfo("ingress_ws_codex_image_tool_choice_auto provider_id=%d", p.provider.Record.ID)
 	}
 	if openai.NormalizeOpenAIResponsesImageGenerationTools(payloadMap) {
 		bridgeModified = true
 	}
-	if gatewayprovider.ApplyCodexImageGenerationBridgeInstructions(payloadMap) {
+	if openai.ApplyCodexImageGenerationBridgeInstructions(payloadMap) {
 		bridgeModified = true
-		gatewayprovider.LogOpenAIWSModeInfo("ingress_ws_codex_image_bridge_instructions_added provider_id=%d", p.provider.Record.ID)
+		transport.LogOpenAIWSModeInfo("ingress_ws_codex_image_bridge_instructions_added provider_id=%d", p.provider.Record.ID)
 	}
 	if bridgeModified {
 		rebuilt, marshalErr := json.Marshal(payloadMap)
@@ -168,14 +181,7 @@ func (p *wsRequestAdapter) BridgeImages(normalized []byte) ([]byte, error) {
 // normalization; failures reject the turn, while an unchanged result retains
 // the request's current bytes.
 func (p *wsRequestAdapter) StripImages(body []byte) ([]byte, bool, error) {
-	return gatewayprovider.StripOpenAIImageGenerationToolsFromRawPayload(body)
-}
-
-// StripSparkImages removes incompatible image declarations for the resolved
-// Spark model. Other models return the body unchanged with false; the core has
-// already resolved provider model before selecting this check.
-func (p *wsRequestAdapter) StripSparkImages(body []byte, model string) ([]byte, bool, error) {
-	return stripCodexSparkImageGenerationToolFromRawPayload(body, model)
+	return compat.StripOpenAIImageGenerationToolsFromRawPayload(body)
 }
 
 // ImageIntent returns the routing-model inspection body with broad and
@@ -199,7 +205,7 @@ func (p *wsRequestAdapter) FeatureDenied() {
 // ImageDeniedMessage returns the fixed explanation for forbidden Responses
 // image generation.
 func (p *wsRequestAdapter) ImageDeniedMessage() string {
-	return gatewaymedia.ImageGenerationPermissionMessage
+	return gatewayimage.ImageGenerationPermissionMessage
 }
 
 // ImageBilling resolves image model, pricing tier and input size from the
@@ -215,7 +221,7 @@ func (p *wsRequestAdapter) ImageBilling(body []byte, model string) (gatewayws.Im
 	if p.service.Requests != nil && p.service.Requests.Readers != nil {
 		service = p.service.Requests.Readers.Attributes
 	}
-	result, err := gatewayprovider.ResolveResponsesImageBilling(ctx, p.provider, body, service)
+	result, err := modelinput.ResolveResponsesImageBilling(ctx, p.provider, body, service)
 	if err != nil {
 		return gatewayws.ImageBilling{}, err
 	}
@@ -236,10 +242,10 @@ func (p *wsRequestAdapter) WriteBlocked(ctx context.Context, body []byte) {
 
 // Log writes provider-specific request-normalization diagnostics to the WS
 // information logger.
-func (p *wsRequestAdapter) Log(message string) { gatewayprovider.LogOpenAIWSModeInfo("%s", message) }
+func (p *wsRequestAdapter) Log(message string) { transport.LogOpenAIWSModeInfo("%s", message) }
 
 // ModelAttributes applies turn attributes after stripping tools excluded by
-// explicit policy or Spark encoding. This ordering keeps removed declarations
+// explicit policy. This ordering keeps removed declarations
 // from requiring capabilities and leaves final injected tools to billing validation.
 func (p *wsRequestAdapter) ModelAttributes(ctx context.Context, turn int, model string, body []byte) ([]byte, error) {
 	policy := p.ImagePolicy(ctx, body)
@@ -249,10 +255,6 @@ func (p *wsRequestAdapter) ModelAttributes(ctx context.Context, turn int, model 
 		if err != nil {
 			return nil, err
 		}
-	}
-	body, _, err = p.StripSparkImages(body, model)
-	if err != nil {
-		return nil, err
 	}
 	return p.wsPassthroughAdapter.ModelAttributes(ctx, turn, model, body)
 }

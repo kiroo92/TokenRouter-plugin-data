@@ -24,7 +24,7 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/' }),
   useRouter: () => ({ push: vi.fn() }),
 }))
-vi.mock('@/stores', () => ({
+vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     cachedPublicSettings: state.settings,
     siteName: 'Test',
@@ -33,7 +33,13 @@ vi.mock('@/stores', () => ({
     docUrl: 'https://docs.example.com',
     publicSettingsLoaded: true,
   }),
+}))
+
+vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ user: state.user, isAdmin: false, logout: vi.fn() }),
+}))
+
+vi.mock('@/stores/onboarding', () => ({
   useOnboardingStore: () => ({ replay: vi.fn() }),
 }))
 vi.mock('@/stores/app', () => ({

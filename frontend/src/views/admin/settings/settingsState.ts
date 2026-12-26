@@ -6,9 +6,9 @@ import { normalizeProviderSchedulingThresholdsMap } from './settingsFormHelpers'
 import type {
   SystemSettings,
   OpenAIQuotaAutoPauseSettings,
-  UsageRankingSortBy,
   CreativeModelSetting,
 } from '@/api/admin/settings.types'
+import type { UsageRankingSortBy } from '@/api/usage.types'
 import type { NotifyEmailEntry } from '@/api/notifications.types'
 import {
   tablePageSizeDefault,
@@ -34,12 +34,14 @@ import {
  */
 export type SettingsForm = Omit<
   SystemSettings,
+  | 'payment_exchange_rate_sync_state'
   | 'responses_ws'
   | 'responses_ws_effective'
   | 'wechat_connect_open_enabled'
   | 'wechat_connect_mp_enabled'
   | 'wechat_connect_mobile_enabled'
 > & {
+  payment_exchange_rate_auto_currencies: string[] // Automatic rows including those without quotes.
   // Secret inputs are separate from server configured flags. Empty drafts are
   // omitted by serialization, and response hydration clears the relevant inputs
   // after loading or successful persistence.
@@ -136,6 +138,8 @@ export function createSettingsForm() {
     reasoning_point_rmb_unit_price: 0,
     usd_exchange_rate: 0,
     marketplace_availability_window_days: marketplaceAvailabilityWindowDaysDefault,
+    marketplace_metrics_min_samples: 5,
+    marketplace_metrics_min_input_tokens: 10_000,
     marketplace_availability_bucket_minutes: marketplaceAvailabilityBucketMinutesDefault,
     force_email_on_third_party_signup: false,
     default_user_rpm_limit: 0,
@@ -183,6 +187,7 @@ export function createSettingsForm() {
     payment_invoice_allowed_user_ids: [],
     payment_base_currency: 'CNY',
     payment_exchange_rates: {},
+    payment_exchange_rate_auto_currencies: [],
     payment_min_amount: 1,
     payment_max_amount: 10000,
     payment_daily_limit: 50000,
@@ -334,11 +339,6 @@ export function createSettingsForm() {
     google_oauth_redirect_url: '',
     google_oauth_frontend_redirect_url: '/auth/oauth/callback',
     // Model fallback
-    enable_model_fallback: false,
-    fallback_model_anthropic: 'claude-3-5-sonnet-20241022',
-    fallback_model_openai: 'gpt-4o',
-    fallback_model_gemini: 'gemini-2.5-pro',
-    fallback_model_antigravity: 'gemini-2.5-pro',
     grok_default_text_model: 'grok-4.5',
     grok_default_base_url_mode: 'cli',
     // Identity patch (Claude -> Gemini)
@@ -402,10 +402,10 @@ export function createSettingsForm() {
     balance_low_notify_threshold: 0,
     balance_low_notify_recharge_url: '',
     subscription_expiry_notify_enabled: true,
-    chat_cost_guard_enabled: true,
-    chat_cost_guard_max_request_cost: 0,
-    chat_cost_guard_overdraft_tolerance: 10,
-    chat_cost_guard_estimate_multiplier: 1,
+    api_cost_guard_enabled: true,
+    api_cost_guard_max_request_cost: 0,
+    api_cost_guard_overdraft_tolerance: 10,
+    api_cost_guard_estimate_multiplier: 1,
     provider_quota_notify_enabled: false,
     provider_quota_notify_emails: [] as NotifyEmailEntry[],
     allow_user_view_error_requests: false,

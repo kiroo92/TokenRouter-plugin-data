@@ -42,11 +42,11 @@ type systemDeepSeekCatalog struct {
 // GetModelPricing returns nil only for missing and an explicit zero-price card
 // for free. Every other fixture name receives the same nonzero input and output
 // rates so tests can distinguish model policy from arithmetic.
-func (systemPriceCatalog) GetModelPricing(model string) *billing.CatalogModelPricing {
+func (systemPriceCatalog) GetModelPricing(model string) *pricing.CatalogModelPricing {
 	if model == "missing" {
 		return nil
 	}
-	price := &billing.CatalogModelPricing{Source: "fixture", InputPricePresent: true}
+	price := &pricing.CatalogModelPricing{Source: "fixture", InputPricePresent: true}
 	if model != "free" {
 		price.InputCostPerToken = 0.01
 		price.OutputCostPerToken = 0.02
@@ -172,12 +172,33 @@ func TestSystemRecorderOperationCostWithoutTokens(t *testing.T) {
 // GetEffectiveConfigModelPricing returns an independent token card for mapped.
 // Other model identities remain unpriced, allowing the recorder test to verify
 // fallback from the actual and requested names without borrowing catalog amounts.
-func (systemMappedPrices) GetEffectiveConfigModelPricing(_ context.Context, _ int64, model string) *billing.ModelPricingEntry {
+func (systemMappedPrices) GetEffectiveConfigModelPricing(_ context.Context, _ int64, model string) *pricing.ModelPricingEntry {
 	if model != "mapped" {
 		return nil
 	}
 	input, output := 0.01, 0.02
-	return &billing.ModelPricingEntry{Models: []string{"mapped"}, InputPrice: &input, OutputPrice: &output}
+	return &pricing.ModelPricingEntry{Models: []string{"mapped"}, InputPrice: &input, OutputPrice: &output}
+}
+
+// TestSystemImageDimensions verifies that probe costs cannot persist pixels as
+// the billing tier or charge the operator's wallet.
+func TestSystemImageDimensions(t *testing.T) {
+	for _, tc := range []struct{ size, fixed, want string }{
+		{"1024x1024", "", "1K"},
+		{"", "", "2K"},
+		{"1536x1536", "1.5k", "1.5K"},
+	} {
+		row := &UsageLog{RequestID: "image", RequestSource: SourceProviderTest, ProviderID: 1, ImageCount: 1, ImageSize: &tc.size, SystemUsage: &SystemUsage{Outcome: "success"}}
+		if tc.fixed != "" {
+			row.RecordImageSelection("generate", tc.fixed, "auto", 0)
+		}
+		recorder := SystemRecorder{Save: func(_ context.Context, log *UsageLog, _ string) error {
+			require.Equal(t, tc.want, *log.ImageSize)
+			require.Zero(t, log.ActualCost)
+			return nil
+		}}
+		require.NoError(t, recorder.Record(t.Context(), row, "apikey"))
+	}
 }
 
 // TestSystemRecorderUsesMappedModelPrice keeps actual and requested identities

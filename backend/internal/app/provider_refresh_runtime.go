@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // provider_refresh_runtime.go assembles manual and background credential
@@ -79,12 +80,12 @@ func provideRefreshPlatforms(claude *provider.ClaudeAuthorization, openai *provi
 	})
 	grokRefresh := provider.NewGrokTokenRefresher(grok)
 	return providerRefreshRegistrations{
-		{Platform: provider.PlatformAnthropic, Refresher: claudeRefresh, Executor: claudeRefresh},
-		{Platform: provider.PlatformOpenAI, Refresher: openaiRefresh, Executor: openaiRefresh},
-		{Platform: provider.PlatformGemini, Refresher: geminiRefresh, Executor: geminiRefresh},
-		{Platform: provider.PlatformAntigravity, Refresher: agRefresh, Executor: agRefresh},
-		{Platform: provider.PlatformQoder, Refresher: qoderRefresh, Executor: qoderRefresh},
-		{Platform: provider.PlatformGrok, Refresher: grokRefresh, Executor: grokRefresh},
+		{Platform: capability.PlatformAnthropic, Refresher: claudeRefresh, Executor: claudeRefresh},
+		{Platform: capability.PlatformOpenAI, Refresher: openaiRefresh, Executor: openaiRefresh},
+		{Platform: capability.PlatformGemini, Refresher: geminiRefresh, Executor: geminiRefresh},
+		{Platform: capability.PlatformAntigravity, Refresher: agRefresh, Executor: agRefresh},
+		{Platform: capability.PlatformQoder, Refresher: qoderRefresh, Executor: qoderRefresh},
+		{Platform: capability.PlatformGrok, Refresher: grokRefresh, Executor: grokRefresh},
 	}
 }
 
@@ -117,7 +118,7 @@ func provideBackgroundRefresh(store *providerpostgres.ProviderStore, refresh *pr
 		PrepareFailure: prepare, ClearRefreshRequest: post.ClearRefreshRequest,
 		PostActions: post.Run, SyncCleanup: post.SyncWithCleanup,
 		Persist: func(ctx context.Context, value *provider.Record, credentials map[string]any) error {
-			_, err := provider.PersistCredentials(ctx, store, value, credentials, slog.Warn)
+			_, err := provider.PersistCredentials(ctx, store, value, credentials)
 			return err
 		},
 	}

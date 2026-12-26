@@ -101,7 +101,7 @@
                 class="btn btn-secondary shrink-0 btn-icon"
                 :title="t('admin.users.columnSettings')"
               >
-                <Icon name="columns" size="sm" class="h-4 w-4" />
+                <Icon name="grid" size="sm" />
                 <span class="hidden">{{ t('admin.users.columnSettings') }}</span>
               </button>
 
@@ -709,7 +709,7 @@
                     <tr
                       v-for="(row, i) in guideActionRows"
                       :key="i"
-                      class="border-b border-gray-100 dark:border-dark-700 last:border-0"
+                      class="border-b border-black/6 dark:border-dark-700 last:border-0"
                     >
                       <td
                         class="whitespace-nowrap bg-surface-subtle px-3 py-2 font-medium text-gray-700 dark:text-gray-300"

@@ -3,54 +3,45 @@
     <TablePageLayout>
       <template #filters>
         <div class="flex flex-col gap-2">
-          <div class="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
-            <div class="flex min-w-0 flex-1 items-center gap-2">
-              <SearchInput
-                v-model="filterSearch"
-                :placeholder="t('keys.searchPlaceholder')"
-                class="min-w-0 flex-1 sm:w-56 sm:flex-none lg:w-48 xl:w-64"
-                @search="onFilterChange"
-              />
-              <FilterDropdown
-                :active-count="activeFilterCount"
-                keep-mounted
-                @reset="resetKeyFilters"
-              >
-                <FilterField :label="t('keys.group')" icon="folder">
-                  <FilterOptions
-                    :model-value="filterGroupId"
-                    :options="groupFilterOptions"
-                    searchable
-                    @update:model-value="onGroupFilterChange"
-                  >
-                    <template #icon="{ option }">
-                      <ProviderIcon
-                        v-if="option?.brand"
-                        :brand="String(option.brand)"
-                        size="16px"
-                        hide-fallback
-                      />
-                    </template>
-                  </FilterOptions>
-                </FilterField>
-                <FilterField :label="t('common.status')" icon="checkCircle">
-                  <FilterOptions
-                    :model-value="filterStatus"
-                    :options="statusFilterOptions"
-                    @update:model-value="onStatusFilterChange"
-                  />
-                </FilterField>
-              </FilterDropdown>
-            </div>
-            <div class="flex shrink-0 justify-end gap-2">
-              <button
-                @click="loadApiKeys"
-                :disabled="loading"
-                class="btn btn-secondary shrink-0 btn-icon"
-                :title="t('common.refresh')"
-              >
-                <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
-              </button>
+          <CredentialListToolbar
+            v-model="filterSearch"
+            :placeholder="t('keys.searchPlaceholder')"
+            :active-filter-count="activeFilterCount"
+            :loading="loading"
+            :create-label="t('keys.createKey')"
+            create-tour="keys-create-btn"
+            @search="onFilterChange"
+            @reset="resetKeyFilters"
+            @refresh="loadApiKeys"
+            @create="openCreateModal"
+          >
+            <template #filters>
+              <FilterField :label="t('keys.group')" icon="folder">
+                <FilterOptions
+                  :model-value="filterGroupId"
+                  :options="groupFilterOptions"
+                  searchable
+                  @update:model-value="onGroupFilterChange"
+                >
+                  <template #icon="{ option }">
+                    <ProviderIcon
+                      v-if="option?.brand"
+                      :brand="String(option.brand)"
+                      size="16px"
+                      hide-fallback
+                    />
+                  </template>
+                </FilterOptions>
+              </FilterField>
+              <FilterField :label="t('common.status')" icon="checkCircle">
+                <FilterOptions
+                  :model-value="filterStatus"
+                  :options="statusFilterOptions"
+                  @update:model-value="onStatusFilterChange"
+                />
+              </FilterField>
+            </template>
+            <template #actions>
               <div class="relative" ref="columnDropdownRef">
                 <button
                   :aria-expanded="showColumnDropdown"
@@ -87,18 +78,12 @@
                 </MotionTransition>
               </div>
               <ScopeDropdown v-if="teamFeatureEnabled" v-model="scope" @change="onScopeChange" />
-              <button @click="openCreateModal" class="btn btn-primary" data-tour="keys-create-btn">
-                <Icon name="plus" size="sm" class="mr-2" />
-                {{ t('keys.createKey') }}
-              </button>
-            </div>
-          </div>
-          <!-- The endpoint strip belongs to the toolbar; its negative margin reduces the default table gap to match the strip's other spacing. -->
+            </template>
+          </CredentialListToolbar>
           <EndpointPopover
             v-if="
               publicSettings?.api_base_url || (publicSettings?.custom_endpoints?.length ?? 0) > 0
             "
-            class="-mb-2"
             :api-base-url="publicSettings?.api_base_url || ''"
             :custom-endpoints="publicSettings?.custom_endpoints || []"
           />
@@ -197,10 +182,8 @@
               <span
                 v-for="binding in visibleCompositeGroups(row)"
                 :key="`${row.id}-${binding.group_id}`"
-                :class="[
-                  'inline-flex min-w-0 items-center gap-1.5 rounded-compact px-2 py-0.5 text-xs leading-5',
-                  compositeGroupChipClass(binding.group?.display_brand),
-                ]"
+                class="group-tag min-w-0 gap-1.5 px-2"
+                :class="compositeGroupChipClass(binding.group?.display_brand)"
               >
                 <span class="max-w-24 truncate font-mono font-medium">{{ binding.prefix }}</span>
                 <span class="opacity-40">/</span>
@@ -210,7 +193,7 @@
               </span>
               <span
                 v-if="hiddenCompositeGroupCount(row) > 0"
-                class="inline-flex items-center rounded-compact bg-surface-subtle px-2 py-0.5 text-xs leading-5 text-gray-500 dark:text-dark-400"
+                class="group-tag bg-surface-subtle px-2 text-gray-500 dark:text-dark-400"
               >
                 {{ t('keys.composite.moreMappings', { count: hiddenCompositeGroupCount(row) }) }}
               </span>
@@ -1459,7 +1442,10 @@ import { COPY_FEEDBACK_MS } from '@/constants/ui'
 import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { usePersistedTableColumns } from '@/composables/usePersistedTableColumns'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
-import { keysAPI, authAPI, usageAPI, userGroupsAPI } from '@/api'
+import { keysAPI } from '@/api/keys'
+import { authAPI } from '@/api/auth'
+import { usageAPI } from '@/api/usage'
+import { userGroupsAPI } from '@/api/groups'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/table/DataTable.vue'
@@ -1468,13 +1454,11 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Select from '@/components/common/Select.vue'
-import FilterDropdown from '@/components/common/FilterDropdown.vue'
 import FilterField from '@/components/common/FilterField.vue'
 import FilterOptions from '@/components/common/FilterOptions.vue'
 import type { FilterOption } from '@/components/common/filterPanel'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import Toggle from '@/components/common/Toggle.vue'
-import SearchInput from '@/components/common/SearchInput.vue'
 import RuleListEditor from '@/components/common/RuleListEditor.vue'
 import ModelMappingEditor from '@/components/common/ModelMappingEditor.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -1483,6 +1467,7 @@ import { buildKeyFormPayload } from '@/components/keys/keyForm'
 import UseKeyModal from '@/components/keys/UseKeyModal.vue'
 import ModelRedirectHelp from '@/components/keys/ModelRedirectHelp.vue'
 import TfCliImportDialog from '@/components/keys/TfCliImportDialog.vue'
+import CredentialListToolbar from '@/components/keys/CredentialListToolbar.vue'
 import EndpointPopover from '@/components/keys/EndpointPopover.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
 import GroupOptionItem from '@/components/common/GroupOptionItem.vue'

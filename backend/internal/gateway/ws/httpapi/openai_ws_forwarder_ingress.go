@@ -7,8 +7,9 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	openaiprotocol "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
@@ -46,8 +47,8 @@ func openAIWSImageIntentForRoutingModel(routingModel, upstreamModel string, body
 		// aliases can make the same accepted request appear to target another model.
 		imageIntentBody = openaiprotocol.ReplaceModelInBody(body, routingModel)
 	}
-	imageIntent := gatewayprovider.ImageIntentForPlatform(media.OpenAIResponsesEndpoint, routingModel, imageIntentBody, platform)
-	explicitImageIntent := gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent(media.OpenAIResponsesEndpoint, routingModel, imageIntentBody)
+	imageIntent := modelinput.ImageIntentForPlatform(gatewayimage.OpenAIResponsesEndpoint, routingModel, imageIntentBody, platform)
+	explicitImageIntent := modelinput.ImageIntent().IsExplicitImageGenerationIntent(gatewayimage.OpenAIResponsesEndpoint, routingModel, imageIntentBody)
 	return imageIntentBody, imageIntent, explicitImageIntent
 }
 

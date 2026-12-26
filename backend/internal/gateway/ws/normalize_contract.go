@@ -96,10 +96,6 @@ type RequestPort interface {
 	// continues image-intent checks on the stripped body while errors close the
 	// turn.
 	StripImages([]byte) ([]byte, bool, error)
-	// StripSparkImages removes image declarations incompatible with the resolved
-	// Spark model. Its changed flag controls replacing the payload; the policy
-	// check uses upstreamModel after client and group mapping have been resolved.
-	StripSparkImages([]byte, string) ([]byte, bool, error)
 	// ImageIntent inspects image eligibility using the routing model while
 	// preserving the actual upstream model in returned request bytes. It
 	// separately reports image intent and explicit intent so group denial can
@@ -129,9 +125,6 @@ type RequestPort interface {
 	// returns a close instruction. The adapter owns its downstream timeout and
 	// ignores write failure, so event delivery is best effort.
 	WriteBlocked(context.Context, []byte)
-	// CloseError constructs the adapter's typed WebSocket close instruction and
-	// retained cause.
-	CloseError(int, string, error) error
 	// Log records the provider-specific normalization decisions supplied by the
 	// caller.
 	Log(string)

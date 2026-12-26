@@ -9,10 +9,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/capture"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
@@ -51,8 +51,8 @@ type contractSettlementInput struct {
 	// APIKeyService sets QuotaUpdates when its interface value is nonnil. This
 	// includes typed nil implementations because the wrapper tests the
 	// interface value and does not invoke its methods.
-	APIKeyService provider.QuotaUpdater // key quota update capability
-	Platform      string                // unused fixture platform label
+	APIKeyService completion.AuthInvalidator // key quota update capability
+	Platform      string                     // unused fixture platform label
 }
 
 // TestBuildUsageBillingCommand_BillableAmountTracksActualCost varies the
@@ -238,7 +238,7 @@ func TestBuildUsageBillingCommand_NonTokenModesKeepAllocationRates(t *testing.T)
 
 	tests := []struct {
 		name string              // subtest selection label
-		mode routing.BillingMode // resolved billing mode
+		mode pricing.BillingMode // resolved billing mode
 		// totalCost and actualCost set the breakdown's calculated amounts,
 		// while wantRate names the supplied subscription factor. Different
 		// effective ratios check that the command keeps that factor.
@@ -246,9 +246,9 @@ func TestBuildUsageBillingCommand_NonTokenModesKeepAllocationRates(t *testing.T)
 		actualCost float64 // calculated user amount USD
 		wantRate   float64 // expected subscription allocation rate
 	}{
-		{name: "image rate", mode: routing.BillingModeImage, totalCost: 0.2, actualCost: 0.2, wantRate: 0.15},
-		{name: "video rate", mode: routing.BillingModeVideo, totalCost: 0.08, actualCost: 0.02, wantRate: 0.15},
-		{name: "per request rate", mode: routing.BillingModePerRequest, totalCost: 0.4, actualCost: 0.1, wantRate: 0.15},
+		{name: "image rate", mode: pricing.BillingModeImage, totalCost: 0.2, actualCost: 0.2, wantRate: 0.15},
+		{name: "video rate", mode: pricing.BillingModeVideo, totalCost: 0.08, actualCost: 0.02, wantRate: 0.15},
+		{name: "per request rate", mode: pricing.BillingModePerRequest, totalCost: 0.4, actualCost: 0.1, wantRate: 0.15},
 	}
 
 	for _, tt := range tests {
@@ -296,7 +296,7 @@ func TestBuildUsageBillingCommand_TokenModeKeepsAllocationRates(t *testing.T) {
 		Cost: &pricing.CostBreakdown{
 			TotalCost:   1,
 			ActualCost:  0.5,
-			BillingMode: string(routing.BillingModeToken),
+			BillingMode: string(pricing.BillingModeToken),
 		},
 		User:                            &identity.User{ID: 1},
 		APIKey:                          &apikey.APIKey{ID: 2},
@@ -377,9 +377,9 @@ func projectContractSettlement(p *contractSettlementInput) *completion.Settlemen
 	}
 	return &completion.SettlementInput{
 		Cost:                            p.Cost,
-		User:                            provider.ProjectCompletionPayer(p.User),
-		APIKey:                          provider.ProjectCompletionKey(p.APIKey),
-		Provider:                        provider.ProjectCompletionProvider(provider.ExecutionCompletionRecord(p.Provider)),
+		User:                            capture.ProjectCompletionPayer(p.User),
+		APIKey:                          capture.ProjectCompletionKey(p.APIKey),
+		Provider:                        capture.ProjectCompletionProvider(provider.ExecutionCompletionRecord(p.Provider)),
 		Subscription:                    p.Subscription,
 		RequestPayloadHash:              p.RequestPayloadHash,
 		ProviderRateMultiplier:          p.ProviderRateMultiplier,

@@ -1,11 +1,16 @@
 import {
   normalizeClaudeCodeClientTypes,
   type ClaudeCodeClientType,
-  type Provider,
-  type ProviderPlatform,
-  type ProviderType,
-  type OpenAICompactMode,
-  type OpenAIOAuthClientPolicy,
+  type ResponsesImagePolicy,
+} from '@/api/groups.types'
+import type {
+  Provider,
+  ProviderPlatform,
+  ProviderType,
+  OpenAICompactMode,
+  ResponsesZstdSettings,
+  OpenAIOAuthClientPolicy,
+  UpdateProviderRequest,
 } from '@/api/admin/providers.types'
 import type { ProtocolID } from '@/api/protocols.types'
 import { nativeProtocolOptions } from '@/api/admin/protocolCapabilities'
@@ -19,11 +24,7 @@ import {
   type ResponsesWSConnectionMode,
 } from '@/utils/responsesWsConnection'
 import { normalizeLegacyOpenAIExtra } from '@/utils/openaiLegacyConfiguration'
-import {
-  applyCodexImageToolMode,
-  applyCodexImageResponsesModel,
-  type CodexImageToolMode,
-} from '@/utils/codexImageToolMode'
+import { applyCodexImageToolMode, applyCodexImageResponsesModel } from '@/utils/codexImageToolMode'
 import { applyPlanType } from '@/components/provider/form/planType'
 import {
   buildUpstreamBalanceAlert,
@@ -36,13 +37,11 @@ import {
   DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY,
   GROK_CLIENT_TOOL_CACHE_EXTRA_KEY,
   supportsClaudeCodeClientRestriction,
+  type ProviderCreateCategory,
   type ProviderFormDraft,
 } from './providerFormDraft'
 import { readUpstreamRequestIdHeader } from './providerFormHydration'
-import {
-  applyAntigravityPolicyCredentials,
-  type ProviderEditPatch,
-} from './providerFormCredentials'
+import { applyAntigravityPolicyCredentials } from './providerFormCredentials'
 
 // providerFormExtra.ts translates provider policy drafts into Extra metadata for
 // creation and editing. Builders share omission rules, percentage-to-fraction
@@ -60,7 +59,7 @@ import {
 export interface OpenAICreateExtraDraft {
   platform: ProviderPlatform // selected upstream platform
   type: ProviderType // resolved credential type
-  providerCategory: 'oauth-based' | 'apikey' | 'bedrock' | 'service_account' // selected form category
+  providerCategory: ProviderCreateCategory // selected form category
   responsesWSConnectionMode: ResponsesWSConnectionMode // persisted connection policy
   openaiPassthroughEnabled: boolean // direct forwarding toggle
   openaiFlattenNamespacesEnabled: boolean // OAuth namespace flattening
@@ -74,12 +73,13 @@ export interface OpenAICreateExtraDraft {
   tlsFingerprintProfileId: number | null // optional fingerprint profile
   tlsFingerprintRouterId: number | null // optional token router
   codexFingerprintMode: CodexFingerprintMode // Codex client fingerprint mode
-  codexImageToolMode?: CodexImageToolMode // Codex image tool mode
+  codexImageToolMode?: ResponsesImagePolicy // Codex image tool mode
   codexImageResponsesModel?: string // OAuth image responses model override
   openAICompactMode: OpenAICompactMode // first-generation compaction mode
   openAINativeCompactionV2Mode: OpenAICompactMode // second-generation compaction mode
   openAIImagesGIFEnabled?: boolean // Missing values keep GIF enabled.
   openAIImagesURLToB64JSON: boolean // API Key image URL backfill toggle
+  responsesZstd: ResponsesZstdSettings // HTTP request compression controls
   openAIResponsesContinuationSupported: boolean // API Key continuation capability
 }
 
@@ -205,6 +205,7 @@ export const buildOpenAICreateExtra = (
 
   if (draft.providerCategory === 'apikey') {
     delete extra.openai_responses_mode
+    Object.assign(extra, draft.responsesZstd)
     extra.openai_responses_continuation_supported = draft.openAIResponsesContinuationSupported
   }
 
@@ -234,7 +235,7 @@ export const buildQoderCreateExtra = (
 // AnthropicCreateExtraDraft contains the API-key policy inputs consumed by buildAnthropicCreateExtra.
 export interface AnthropicCreateExtraDraft {
   platform: ProviderPlatform // selected provider platform
-  providerCategory: 'oauth-based' | 'apikey' | 'bedrock' | 'service_account' // selected form category
+  providerCategory: ProviderCreateCategory // selected form category
   anthropicPassthroughEnabled: boolean // direct forwarding toggle
   anthropicAPIKeyAuthScheme: AnthropicAPIKeyAuthScheme // API Key authentication scheme
   webSearchEmulationMode: string // web-search emulation policy
@@ -496,7 +497,7 @@ export function withDeepSeekUserIdExtra(
 export function applyProviderExtraPatch(
   draft: ProviderFormDraft,
   provider: Provider,
-  updatePayload: ProviderEditPatch,
+  updatePayload: UpdateProviderRequest,
   writeQuotaNotifyToExtra: (extra: Record<string, unknown>, mode: 'update') => void,
 ) {
   const {
@@ -523,6 +524,7 @@ export function applyProviderExtraPatch(
     editPlanType,
     openAICompactMode,
     openAINativeCompactionV2Mode,
+    responsesZstd,
     openAIResponsesContinuationSupported,
     openAIImagesGIFEnabled,
     openAIImagesURLToB64JSON,
@@ -575,11 +577,7 @@ export function applyProviderExtraPatch(
     }
   }
 
-  if (
-    provider.platform === 'openai' &&
-    provider.type === 'oauth' &&
-    provider.parent_provider_id == null
-  ) {
+  if (provider.platform === 'openai' && provider.type === 'oauth') {
     const currentCredentials =
       (updatePayload.credentials as Record<string, unknown>) ||
       (provider.credentials as Record<string, unknown>) ||
@@ -705,6 +703,7 @@ export function applyProviderExtraPatch(
     }
     if (provider.type === 'apikey') {
       delete newExtra.openai_responses_mode
+      Object.assign(newExtra, responsesZstd.value)
       newExtra.openai_responses_continuation_supported = openAIResponsesContinuationSupported.value
     }
     if (autoPause5hThreshold.value != null && autoPause5hThreshold.value > 0) {
@@ -910,6 +909,19 @@ export function applyProviderExtraPatch(
       claudeCodeAllowedClients.value,
     )
     updatePayload.extra = newExtra
+  }
+
+  if (provider.platform === 'gemini') {
+    const enabled = draft.geminiMixedToolsEnabled.value
+    if (enabled !== (persistedExtra?.gemini_mixed_tools_enabled !== false)) {
+      updatePayload.extra = {
+        ...(updatePayload.extra ?? persistedExtra),
+        gemini_mixed_tools_enabled: enabled,
+      }
+    } else if (updatePayload.extra) {
+      // Omission preserves the latest stored choice when another editor changed it.
+      delete updatePayload.extra.gemini_mixed_tools_enabled
+    }
   }
 
   if (provider.platform === 'deepseek' && provider.type === 'apikey') {

@@ -46,16 +46,16 @@
       <!-- Row: Concurrency + Throughput -->
       <div
         v-if="opsEnabled && !(loading && !hasLoadedOnce)"
-        class="grid grid-cols-1 gap-4 lg:grid-cols-4"
+        class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
       >
-        <div class="h-[360px] lg:col-span-1">
+        <div class="h-[360px] xl:col-span-1">
           <OpsConcurrencyCard
             :platform-filter="platform"
             :group-id-filter="groupId"
             :refresh-token="dashboardRefreshToken"
           />
         </div>
-        <div class="lg:col-span-1 h-[360px]">
+        <div class="xl:col-span-1 h-[360px]">
           <OpsSwitchRateTrendChart
             :points="switchTrend?.points ?? []"
             :loading="loadingSwitchTrend"
@@ -63,7 +63,7 @@
             :fullscreen="isFullscreen"
           />
         </div>
-        <div class="lg:col-span-2 h-[360px]">
+        <div class="sm:col-span-2 h-[360px]">
           <OpsThroughputTrendChart
             :points="throughputTrend?.points ?? []"
             :by-platform="throughputTrend?.by_platform ?? []"
@@ -90,11 +90,13 @@
           @update:bucket-boundaries="onLatencyBucketBoundariesChange"
         />
         <OpsErrorDistributionChart
+          :fullscreen="isFullscreen"
           :data="errorDistribution"
           :loading="loadingErrorDistribution"
           @open-details="openErrorDetails('request')"
         />
         <OpsErrorTrendChart
+          :fullscreen="isFullscreen"
           :points="errorTrend?.points ?? []"
           :loading="loadingErrorTrend"
           :time-range="timeRange"
@@ -173,18 +175,20 @@ import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import { isAbortError } from '@/utils/abortError'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { adminAPI } from '@/api'
-import {
-  opsAPI,
-  type OpsDashboardOverview,
-  type OpsErrorDistributionResponse,
-  type OpsErrorTrendResponse,
-  type OpsLatencyHistogramResponse,
-  type OpsThroughputTrendResponse,
-  type OpsMetricThresholds,
-} from '@/api/admin/ops'
-import { useAdminSettingsStore, useAppStore } from '@/stores'
+import { adminAPI } from '@/api/admin'
+import { opsAPI } from '@/api/admin/ops'
+import type {
+  OpsDashboardOverview,
+  OpsErrorDistributionResponse,
+  OpsErrorTrendResponse,
+  OpsLatencyHistogramResponse,
+  OpsThroughputTrendResponse,
+  OpsMetricThresholds,
+} from '@/api/admin/ops.types'
+import { useAdminSettingsStore } from '@/stores/adminSettings'
+import { useAppStore } from '@/stores/app'
 import OpsDashboardHeader from './components/OpsDashboardHeader.vue'
 import OpsDashboardSkeleton from './components/OpsDashboardSkeleton.vue'
 import OpsConcurrencyCard from './components/OpsConcurrencyCard.vue'
@@ -316,10 +320,15 @@ function enterFullscreen() {
   router.replace({ query: nextQuery })
 }
 
-// handleKeydown exits fullscreen when Escape is pressed in that presentation
-// mode.
+// Leave Escape to an open editor or menu before exiting fullscreen.
 function handleKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && isFullscreen.value) {
+  if (
+    e.key === 'Escape' &&
+    isFullscreen.value &&
+    !e.defaultPrevented &&
+    !e.isComposing &&
+    !document.body.classList.contains('modal-open')
+  ) {
     exitFullscreen()
   }
 }
@@ -330,17 +339,6 @@ let dashboardFetchController: AbortController | null = null
 let dashboardFetchSeq = 0
 let latencyFetchController: AbortController | null = null
 let latencyFetchSeq = 0
-
-// isCanceledRequest recognizes the cancellation code returned by the HTTP
-// client.
-function isCanceledRequest(err: unknown): boolean {
-  return (
-    !!err &&
-    typeof err === 'object' &&
-    'code' in err &&
-    (err as Record<string, unknown>).code === 'ERR_CANCELED'
-  )
-}
 
 // abortDashboardFetch cancels the currently owned dashboard controller and
 // releases its reference. Callers advancing the refresh generation separately
@@ -877,7 +875,7 @@ async function refreshOverviewWithCancel(fetchSeq: number, signal: AbortSignal) 
   } catch (err: any) {
     // A current failed read clears the overview and reports its error;
     // obsolete or canceled work leaves displayed measurements untouched.
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
+    if (fetchSeq !== dashboardFetchSeq || isAbortError(err)) return
     overview.value = null
     appStore.showError(err?.message || t('admin.ops.failedToLoadOverview'))
   }
@@ -903,7 +901,7 @@ async function refreshSwitchTrendWithCancel(fetchSeq: number, signal: AbortSigna
   } catch (err: any) {
     // A current failed read clears the switch trend and reports its error;
     // obsolete or canceled work leaves displayed measurements untouched.
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
+    if (fetchSeq !== dashboardFetchSeq || isAbortError(err)) return
     switchTrend.value = null
     appStore.showError(err?.message || t('admin.ops.failedToLoadSwitchTrend'))
   } finally {
@@ -934,7 +932,7 @@ async function refreshThroughputTrendWithCancel(fetchSeq: number, signal: AbortS
     // A current failed read clears the throughput chart and reports its
     // error; obsolete or canceled work leaves displayed measurements
     // untouched.
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
+    if (fetchSeq !== dashboardFetchSeq || isAbortError(err)) return
     throughputTrend.value = null
     appStore.showError(err?.message || t('admin.ops.failedToLoadThroughputTrend'))
   } finally {
@@ -965,7 +963,7 @@ async function refreshCoreSnapshotWithCancel(fetchSeq: number, signal: AbortSign
     throughputTrend.value = data.throughput_trend
     errorTrend.value = data.error_trend
   } catch (err: any) {
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
+    if (fetchSeq !== dashboardFetchSeq || isAbortError(err)) return
     // Any current non-cancellation failure retries the three panels through split
     // endpoints, allowing successful panels to remain available when another fails.
     await Promise.all([
@@ -1014,7 +1012,7 @@ async function refreshLatencyHistogram() {
   } catch (err: any) {
     // A current failed read clears the histogram and reports its error;
     // obsolete or canceled work leaves displayed measurements untouched.
-    if (fetchSeq !== latencyFetchSeq || isCanceledRequest(err)) return
+    if (fetchSeq !== latencyFetchSeq || isAbortError(err)) return
     latencyHistogram.value = null
     appStore.showError(err?.message || t('admin.ops.failedToLoadLatencyHistogram'))
   } finally {
@@ -1044,7 +1042,7 @@ async function refreshErrorTrendWithCancel(fetchSeq: number, signal: AbortSignal
   } catch (err: any) {
     // A current failed read clears the error trend and reports its error;
     // obsolete or canceled work leaves displayed measurements untouched.
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
+    if (fetchSeq !== dashboardFetchSeq || isAbortError(err)) return
     errorTrend.value = null
     appStore.showError(err?.message || t('admin.ops.failedToLoadErrorTrend'))
   } finally {
@@ -1075,7 +1073,7 @@ async function refreshErrorDistributionWithCancel(fetchSeq: number, signal: Abor
     // A current failed read clears the error distribution and reports its
     // error; obsolete or canceled work leaves displayed measurements
     // untouched.
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
+    if (fetchSeq !== dashboardFetchSeq || isAbortError(err)) return
     errorDistribution.value = null
     appStore.showError(err?.message || t('admin.ops.failedToLoadErrorDistribution'))
   } finally {

@@ -34,11 +34,10 @@ import (
 // therefore have distinct effects.
 
 const (
-	// Cache operation kinds distinguish absolute balance population from
-	// committed deductions and Key usage increments; workers select the
-	// corresponding task fields when consuming a queued value.
+	// Cache operation kinds distinguish absolute balance population from Key
+	// usage increments; workers select the corresponding task fields when
+	// consuming a queued value.
 	cacheWriteSetBalance           cacheWriteKind = iota // populate absolute user balance
-	cacheWriteDeductBalance                              // subtract committed user amount
 	cacheWriteUpdateRateLimitUsage                       // add committed Key spending
 
 	// Worker and queue bounds limit asynchronous cache work. Operation deadlines
@@ -81,7 +80,7 @@ var (
 	// quotas, unavailable preferred grants and insufficient balance. Adapters and
 	// prechecks return these domain values for shared HTTP classification.
 	ErrAPIKeyNotFound                    = apperror.NotFound("API_KEY_NOT_FOUND", "api key not found")
-	ErrAPIKeyQuotaExhausted              = apperror.TooManyRequests("API_KEY_QUOTA_EXHAUSTED", "api key quota exhausted")
+	ErrAPIKeyQuotaExhausted              = apperror.TooManyRequests("API_KEY_QUOTA_EXHAUSTED", "The API key quota has been exhausted.")
 	ErrAPIKeyRateLimit1dExceeded         = apperror.TooManyRequests("API_KEY_RATE_1D_EXCEEDED", "The API key daily limit has been reached")
 	ErrAPIKeyRateLimit5hExceeded         = apperror.TooManyRequests("API_KEY_RATE_5H_EXCEEDED", "The API key five-hour limit has been reached")
 	ErrAPIKeyRateLimit7dExceeded         = apperror.TooManyRequests("API_KEY_RATE_7D_EXCEEDED", "The API key seven-day limit has been reached")
@@ -101,22 +100,22 @@ type cacheWriteKind int
 // unavailable pool states.
 type cacheWriteEnqueueResult int
 
-// cacheWriteTask carries copied scalar arguments for one queued cache
+// cacheWriteTask carries a fenced publisher or scalar arguments for one cache
 // population or increment.
 type cacheWriteTask struct {
-	// kind, userID, apiKeyID, balance and amount describe one copied task
-	// together. Population uses userID/balance, deduction uses userID/amount, and
-	// spending uses apiKeyID/amount; other arguments are ignored for that kind.
-	kind     cacheWriteKind // selected cached update operation
-	userID   int64          // user balance cache identifier
-	apiKeyID int64          // Key spending cache identifier
-	balance  float64        // USD
-	amount   float64        // USD
+	fill     BalanceFill                  // cache-miss owner captured before the database read
+	kind     cacheWriteKind               // selected cached update operation
+	userID   int64                        // user balance cache identifier
+	apiKeyID int64                        // Key spending cache identifier
+	balance  float64                      // USD
+	amount   float64                      // USD
+	anchors  APIKeyRateLimitWindowAnchors // aligned Key window anchors captured at enqueue
 }
 
 // Eligibility evaluates funding and spending prechecks and owns optional
 // cache-write workers.
 type Eligibility struct {
+	subscriptions *SubscriptionService // optional durable hold lookup on a denied precheck
 	// background is the first supplied runner and is used for Key-window
 	// maintenance. Nil runs that callback inline; cache workers use their own
 	// goroutines rather than this runner.
@@ -203,6 +202,13 @@ type billingCircuitBreaker struct {
 	// reads. Allow consumes it before mode selection; subscription-only success
 	// can leave that consumed allowance without a balance outcome.
 	halfOpenRemaining int // remaining half-open admission count
+}
+
+// walletSnapshot keeps the available and frozen amounts from one read.
+// Redis only caches available balance; a cache hit lacks freeze evidence.
+type walletSnapshot struct {
+	available, frozen float64
+	cached            bool
 }
 
 // NewEligibility retains funding/cache dependencies and samples callable
@@ -376,21 +382,15 @@ func (s *Eligibility) cacheWriteWorker(ch <-chan cacheWriteTask) {
 		ctx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
 		switch task.kind {
 		case cacheWriteSetBalance:
-			s.setBalanceCache(ctx, task.userID, task.balance)
-		case cacheWriteDeductBalance:
-			if s.cache != nil {
-				// Observe this post-charge cache failure and continue later tasks; retry
-				// and durable charge rollback are outside this worker's operation.
-				if err := s.cache.DeductUserBalance(ctx, task.userID, task.amount); err != nil {
-					s.observer.Printf("service.billing_cache", "Warning: deduct balance cache failed for user %d: %v", task.userID, err)
-				}
+			if err := task.fill(ctx, task.balance); err != nil {
+				s.observer.Printf("service.billing_cache", "Warning: populate balance cache failed for user %d: %v", task.userID, err)
 			}
 		case cacheWriteUpdateRateLimitUsage:
 			if s.cache != nil {
 				// Observe the failed cached increment without stopping the queue, leaving
 				// subsequent accepted observations eligible for their own independent
 				// operation.
-				if err := s.cache.UpdateAPIKeyRateLimitUsage(ctx, task.apiKeyID, task.amount); err != nil {
+				if err := s.updateAPIKeyRateLimitUsageCache(ctx, task.apiKeyID, task.amount, task.anchors); err != nil {
 					s.observer.Printf("service.billing_cache", "Warning: update rate limit usage cache failed for api key %d: %v", task.apiKeyID, err)
 				}
 			}
@@ -406,8 +406,6 @@ func cacheWriteKindName(kind cacheWriteKind) string {
 	switch kind {
 	case cacheWriteSetBalance:
 		return "set_balance"
-	case cacheWriteDeductBalance:
-		return "deduct_balance"
 	case cacheWriteUpdateRateLimitUsage:
 		return "update_rate_limit_usage"
 	default:
@@ -477,122 +475,62 @@ func (s *Eligibility) logCacheWriteDrop(task cacheWriteTask, reason string) {
 // can be returned even when queued population is dropped; storage failure
 // propagates, and an unexpected shared value type becomes an error.
 func (s *Eligibility) GetUserBalance(ctx context.Context, userID int64) (float64, error) {
-	// Without cache, use the caller context directly rather than the independent
-	// shared load. The database helper still requires a usable nonnil service and
-	// reader.
-	if s == nil || s.cache == nil {
-		return s.getUserBalanceFromDB(ctx, userID)
-	}
+	wallet, err := s.readWallet(ctx, userID, false)
+	return wallet.available, err
+}
 
-	balance, err := s.cache.GetUserBalance(ctx, userID)
-	if err == nil {
-		return balance, nil
+func (s *Eligibility) readWallet(ctx context.Context, userID int64, fresh bool) (walletSnapshot, error) {
+	if fresh || s.cache == nil {
+		return s.loadWallet(ctx, userID)
 	}
-
-	// Coalesce this instance's same-user cache errors under a background load
-	// budget; callers wait through Do, so their canceled request does not cancel
-	// the shared read.
+	if balance, err := s.cache.GetUserBalance(ctx, userID); err == nil {
+		return walletSnapshot{available: balance, cached: true}, nil
+	}
 	value, err, _ := s.balanceLoadSF.Do(strconv.FormatInt(userID, 10), func() (any, error) {
+		// A cache outage must not consume the independent database budget.
+		prepare, stop := context.WithTimeout(context.Background(), cacheWriteTimeout)
+		fill, fillErr := s.cache.BeginBalanceFill(prepare, userID)
+		stop()
 		loadCtx, cancel := context.WithTimeout(context.Background(), balanceLoadTimeout)
 		defer cancel()
-
-		balance, err := s.getUserBalanceFromDB(loadCtx, userID)
+		wallet, err := s.loadWallet(loadCtx, userID)
 		if err != nil {
 			return nil, err
 		}
-
-		// Population may be dropped by a full or unavailable pool. Keep the
-		// successfully loaded balance as this request's result regardless of that
-		// cache admission outcome.
-		_ = s.enqueueCacheWrite(cacheWriteTask{
-			kind:    cacheWriteSetBalance,
-			userID:  userID,
-			balance: balance,
-		})
-		return balance, nil
+		if fillErr == nil && fill != nil {
+			_ = s.enqueueCacheWrite(cacheWriteTask{kind: cacheWriteSetBalance, userID: userID, balance: wallet.available, fill: fill})
+		}
+		return wallet, nil
 	})
 	if err != nil {
-		return 0, err
+		return walletSnapshot{}, err
 	}
-	balance, ok := value.(float64)
+	wallet, ok := value.(walletSnapshot)
 	if !ok {
-		return 0, fmt.Errorf("unexpected balance type: %T", value)
+		return walletSnapshot{}, fmt.Errorf("unexpected balance type: %T", value)
 	}
-	return balance, nil
+	return wallet, nil
 }
 
-// getUserBalanceFromDB reads the supplied user's stored balance and wraps read
-// failures with their cause. It requires an initialized service, usable reader
-// and nonnil successful user result, then returns that result's Balance
-// without cache access.
-func (s *Eligibility) getUserBalanceFromDB(ctx context.Context, userID int64) (float64, error) {
+func (s *Eligibility) loadWallet(ctx context.Context, userID int64) (walletSnapshot, error) {
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
-		return 0, fmt.Errorf("get user balance: %w", err)
+		return walletSnapshot{}, fmt.Errorf("get user balance: %w", err)
 	}
-	return user.Balance, nil
+	if user == nil {
+		return walletSnapshot{}, ErrUserNotFound
+	}
+	return walletSnapshot{available: user.Balance, frozen: user.FrozenBalance}, nil
 }
 
-// setBalanceCache attempts absolute cache population and passes failures to
-// the optional observer. Nil service/cache is a no-op; it returns no write
-// result and does not retry or undo the successful storage load that supplied
-// this balance.
-func (s *Eligibility) setBalanceCache(ctx context.Context, userID int64, balance float64) {
-	if s == nil || s.cache == nil {
-		return
-	}
-	// Cache fill follows a successful storage observation. Pass its failure to
-	// optional logging, leaving the loaded value usable rather than turning
-	// population into a failed read.
-	if err := s.cache.SetUserBalance(ctx, userID, balance); err != nil {
-		s.observer.Printf("service.billing_cache", "Warning: set balance cache failed for user %d: %v", userID, err)
-	}
-}
-
-// DeductBalanceCache synchronously delegates a cached-balance subtraction
-// using the supplied context. Nil service/cache returns nil; amounts pass
-// through unchanged, and the caller decides how to handle a cache update
-// error.
-func (s *Eligibility) DeductBalanceCache(ctx context.Context, userID int64, amount float64) error {
+// reconcileBalanceCache fences both asynchronous fills and new readers
+// that would otherwise join a pre-commit database lookup.
+func (s *Eligibility) reconcileBalanceCache(ctx context.Context, id int64, before, after float64) error {
 	if s == nil || s.cache == nil {
 		return nil
 	}
-	return s.cache.DeductUserBalance(ctx, userID, amount)
-}
-
-// QueueDeductBalance admits a copied deduction task when workers are available
-// and capacity remains. Nil service/cache is a no-op; closed or unstarted
-// pools observe a drop, while full capacity attempts the deduction
-// synchronously with an independent two-second timeout.
-//
-// The synchronous operation's error is observed and then discarded, keeping
-// cache work separate from durable billing. This path is outside Stop's worker
-// wait group, so callers quiesce both enqueueing and overflow writers before
-// shutdown. The method neither validates the amount nor retries failures.
-func (s *Eligibility) QueueDeductBalance(userID int64, amount float64) {
-	if s == nil || s.cache == nil {
-		return
-	}
-	task := cacheWriteTask{
-		kind:   cacheWriteDeductBalance,
-		userID: userID,
-		amount: amount,
-	}
-	switch s.tryEnqueueCacheWrite(task) {
-	case cacheWriteEnqueued:
-		return
-	case cacheWriteQueueClosed:
-		s.logCacheWriteDrop(task, "closed")
-		return
-	}
-	// Capacity overflow performs this committed deduction synchronously with an
-	// independent deadline; it is outside the worker wait group and failures
-	// remain optional observations.
-	ctx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
-	defer cancel()
-	if err := s.DeductBalanceCache(ctx, userID, amount); err != nil {
-		s.observer.Printf("service.billing_cache", "Warning: deduct balance cache fallback failed for user %d: %v", userID, err)
-	}
+	defer s.balanceLoadSF.Forget(strconv.FormatInt(id, 10))
+	return s.cache.ReconcileUserBalance(ctx, id, before, after)
 }
 
 // InvalidateUserBalance removes the user's cached amount using the supplied
@@ -606,6 +544,7 @@ func (s *Eligibility) InvalidateUserBalance(ctx context.Context, userID int64) e
 	// Remove this observation before a subsequent precheck can reuse it; a
 	// returned invalidation error lets the caller report that the cached value
 	// may remain.
+	defer s.balanceLoadSF.Forget(strconv.FormatInt(userID, 10))
 	if err := s.cache.InvalidateUserBalance(ctx, userID); err != nil {
 		s.observer.Printf("service.billing_cache", "Warning: invalidate balance cache failed for user %d: %v", userID, err)
 		return err
@@ -718,64 +657,57 @@ func (s *Eligibility) checkAPIKeyRateLimits(ctx context.Context, apiKey *KeySnap
 
 // evaluateRateLimits checks five-hour, daily and weekly usage in that error
 // precedence after locally treating absent/elapsed anchors as zero use. It
-// requests maintenance whenever any anchor expires, even for a disabled
-// ceiling. Positive ceilings reject usage at equality; nonpositive ceilings do
+// requests maintenance only when an enabled dimension (limit > 0) has a
+// non-nil expired anchor, avoiding empty resets for unconfigured or nil
+// windows. Positive ceilings reject usage at equality; nonpositive ceilings do
 // not constrain the result.
 //
 // Maintenance runs through the injected runner or inline, with an independent
-// timeout. A supported ResetRateLimitWindows is attempted before cache
-// invalidation, which still runs after reset failure; both errors are observed
-// and discarded. That best-effort work does not turn this local snapshot check
-// into persisted reset confirmation.
+// timeout. A supported ResetRateLimitWindowsAt (or legacy ResetRateLimitWindows)
+// is attempted before cache invalidation, which still runs after reset failure;
+// both errors are observed and discarded. That best-effort work does not turn
+// this local snapshot check into persisted reset confirmation.
 func (s *Eligibility) evaluateRateLimits(ctx context.Context, apiKey *KeySnapshot, usage5h, usage1d, usage7d float64, w5h, w1d, w7d *time.Time) error {
+	dates := s.dateRuntime()
+	now := dates.now()
 	needsReset := false
 
 	// Absent or elapsed anchors make only these copied usage values zero for
-	// admission. Persisted counters are handled separately, so this precheck does
-	// not confirm a database reset.
-	if IsWindowExpired(w5h, RateLimitWindow5h) {
+	// admission. Only enabled windows with a recorded expired anchor schedule a
+	// persisted reset so disabled or never-started dimensions do not trigger
+	// redundant database writes and cache deletions.
+	if IsWindowExpiredAt(w5h, RateLimitWindow5h, now) {
 		usage5h = 0
-		needsReset = true
+		if apiKey.RateLimit5h > 0 && w5h != nil {
+			needsReset = true
+		}
 	}
-	if IsWindowExpired(w1d, RateLimitWindow1d) {
+	if IsWindowExpiredAt(w1d, RateLimitWindow1d, now) {
 		usage1d = 0
-		needsReset = true
+		if apiKey.RateLimit1d > 0 && w1d != nil {
+			needsReset = true
+		}
 	}
-	if IsWindowExpired(w7d, RateLimitWindow7d) {
+	if IsWindowExpiredAt(w7d, RateLimitWindow7d, now) {
 		usage7d = 0
-		needsReset = true
+		if apiKey.RateLimit7d > 0 && w7d != nil {
+			needsReset = true
+		}
 	}
 
-	// Request best-effort maintenance after any elapsed anchor. Capture the Key
-	// ID for later execution; a missing runner instead performs the callback
-	// inline before limit comparison.
+	// Request best-effort maintenance after any enabled elapsed anchor. Capture
+	// the Key ID and aligned anchors for later execution; a missing runner
+	// instead performs the callback inline before limit comparison.
 	if needsReset {
 		keyID := apiKey.ID
+		anchors := APIKeyRateLimitAnchors(now, dates.calendar())
 		s.runBackground("service/billing_cache_service.go:evaluateRateLimits", func() {
 			// Maintenance receives an independent two-second budget because local
 			// admission has already selected its snapshot; request cancellation does
 			// not undo that observed reset decision.
 			resetCtx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
 			defer cancel()
-			if s.apiKeyRateLimitLoader != nil {
-				// A loader may expose reset persistence in addition to reads. Attempt that
-				// supported operation first, then continue to invalidation even if reset
-				// returned an error.
-				if loader, ok := s.apiKeyRateLimitLoader.(interface {
-					// ResetRateLimitWindows attempts persisted maintenance for this Key using
-					// the supplied independent context. evaluateRateLimits observes errors
-					// and still attempts cache invalidation, so success is not required for
-					// its local usage comparison.
-					ResetRateLimitWindows(ctx context.Context, id int64) error
-				}); ok {
-					// A failed optional persisted reset is observed but does not prevent
-					// cache invalidation; the local usage decision remains independent of
-					// maintenance success.
-					if err := loader.ResetRateLimitWindows(resetCtx, keyID); err != nil {
-						s.observer.Printf("service.billing_cache", "Warning: reset rate limit windows failed for api key %d: %v", keyID, err)
-					}
-				}
-			}
+			s.resetRateLimitWindows(resetCtx, keyID, anchors)
 			// Attempt invalidation after optional reset handling so a later request can
 			// reload persisted windows; failure is observed and leaves that reload
 			// unconfirmed.
@@ -814,10 +746,13 @@ func (s *Eligibility) QueueUpdateAPIKeyRateLimitUsage(apiKeyID int64, cost float
 	if s == nil || s.cache == nil {
 		return
 	}
+	dates := s.dateRuntime()
+	anchors := APIKeyRateLimitAnchors(dates.now(), dates.calendar())
 	task := cacheWriteTask{
 		kind:     cacheWriteUpdateRateLimitUsage,
 		apiKeyID: apiKeyID,
 		amount:   cost,
+		anchors:  anchors,
 	}
 	switch s.tryEnqueueCacheWrite(task) {
 	case cacheWriteEnqueued:
@@ -831,9 +766,44 @@ func (s *Eligibility) QueueUpdateAPIKeyRateLimitUsage(apiKeyID int64, cost float
 	// request-context cancellation.
 	ctx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
 	defer cancel()
-	if err := s.cache.UpdateAPIKeyRateLimitUsage(ctx, apiKeyID, cost); err != nil {
+	if err := s.updateAPIKeyRateLimitUsageCache(ctx, apiKeyID, cost, anchors); err != nil {
 		s.observer.Printf("service.billing_cache", "Warning: update rate limit usage cache fallback failed for api key %d: %v", apiKeyID, err)
 	}
+}
+
+// resetRateLimitWindows invokes anchored window reset on the optional loader
+// when supported, falling back to the unanchored ResetRateLimitWindows method.
+func (s *Eligibility) resetRateLimitWindows(ctx context.Context, keyID int64, anchors APIKeyRateLimitWindowAnchors) {
+	if s.apiKeyRateLimitLoader == nil {
+		return
+	}
+	var err error
+	switch loader := s.apiKeyRateLimitLoader.(type) {
+	case interface {
+		ResetRateLimitWindowsAt(ctx context.Context, id int64, anchors APIKeyRateLimitWindowAnchors) error
+	}:
+		err = loader.ResetRateLimitWindowsAt(ctx, keyID, anchors)
+	case interface {
+		ResetRateLimitWindows(ctx context.Context, id int64) error
+	}:
+		err = loader.ResetRateLimitWindows(ctx, keyID)
+	default:
+		return
+	}
+	if err != nil {
+		s.observer.Printf("service.billing_cache", "Warning: reset rate limit windows failed for api key %d: %v", keyID, err)
+	}
+}
+
+// updateAPIKeyRateLimitUsageCache forwards aligned window anchors to caches
+// that support UpdateAPIKeyRateLimitUsageAt, falling back to the legacy method.
+func (s *Eligibility) updateAPIKeyRateLimitUsageCache(ctx context.Context, apiKeyID int64, cost float64, anchors APIKeyRateLimitWindowAnchors) error {
+	if anchored, ok := s.cache.(interface {
+		UpdateAPIKeyRateLimitUsageAt(ctx context.Context, keyID int64, cost float64, anchors APIKeyRateLimitWindowAnchors) error
+	}); ok {
+		return anchored.UpdateAPIKeyRateLimitUsageAt(ctx, apiKeyID, cost, anchors)
+	}
+	return s.cache.UpdateAPIKeyRateLimitUsage(ctx, apiKeyID, cost)
 }
 
 // CheckBillingEligibility combines Key source policy, selected grant windows,
@@ -896,12 +866,23 @@ func (s *Eligibility) CheckBillingEligibility(ctx context.Context, user *UserSum
 			if !IsSubscriptionQuotaExceeded(err) {
 				return err
 			}
-			if err := s.checkBalanceEligibility(ctx, user.ID); err != nil {
+			subscription = nil
+		}
+	}
+	if subscription == nil {
+		if err := s.checkBalanceEligibility(ctx, user); err != nil {
+			if !errors.Is(err, ErrInsufficientBalance) {
 				return err
 			}
-		}
-	} else {
-		if err := s.checkBalanceEligibility(ctx, user.ID); err != nil {
+			if billingMode == APIKeyBillingModeAuto && group != nil {
+				pending, lookupErr := s.subscriptions.HasReservedSubscriptionCapacity(ctx, user.ID, group.ID)
+				if lookupErr != nil {
+					return ErrBillingServiceUnavailable.WithCause(lookupErr)
+				}
+				if pending {
+					return ErrConcurrentCostLimitExceeded
+				}
+			}
 			return err
 		}
 	}
@@ -1003,8 +984,16 @@ func (s *Eligibility) BalanceBelowEligibilityThreshold(balance float64) bool {
 // this funding check. Cache and direct/coalesced storage behavior come from
 // GetUserBalance; subscription-only paths bypassing balance skip these outcome
 // callbacks altogether.
-func (s *Eligibility) checkBalanceEligibility(ctx context.Context, userID int64) error {
-	balance, err := s.GetUserBalance(ctx, userID)
+func (s *Eligibility) checkBalanceEligibility(ctx context.Context, payer *UserSummary) error {
+	userID := payer.ID
+	wallet, err := s.readWallet(ctx, userID, false)
+	if err == nil && wallet.cached && s.BalanceBelowEligibilityThreshold(wallet.available) {
+		if s.userRepo != nil {
+			wallet, err = s.loadWallet(ctx, userID)
+		} else {
+			wallet.frozen = payer.FrozenBalance
+		}
+	}
 	if err != nil {
 		if s.circuitBreaker != nil {
 			s.circuitBreaker.OnFailure(err)
@@ -1016,7 +1005,10 @@ func (s *Eligibility) checkBalanceEligibility(ctx context.Context, userID int64)
 		s.circuitBreaker.OnSuccess()
 	}
 
-	if s.BalanceBelowEligibilityThreshold(balance) {
+	if s.BalanceBelowEligibilityThreshold(wallet.available) {
+		if wallet.frozen > 0 && !s.BalanceBelowEligibilityThreshold(wallet.available+wallet.frozen) {
+			return ErrConcurrentCostLimitExceeded
+		}
 		return ErrInsufficientBalance
 	}
 

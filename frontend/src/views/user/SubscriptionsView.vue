@@ -67,7 +67,7 @@
           aria-hidden="true"
         >
           <header
-            class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-end sm:justify-between sm:px-6"
+            class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"
           >
             <div class="min-w-0 flex-1 space-y-2">
               <div class="flex items-center gap-2">
@@ -130,7 +130,7 @@
           class="card flex flex-col overflow-hidden"
         >
           <header
-            class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-end sm:justify-between sm:px-6"
+            class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6"
           >
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
@@ -248,7 +248,7 @@
                 <span
                   v-for="group in card.plan.applicable_groups"
                   :key="group.id"
-                  class="rounded-compact bg-surface-badge px-2 py-0.5 text-xs text-gray-700 dark:text-dark-200"
+                  class="group-tag bg-surface-badge px-2 text-gray-700 dark:text-dark-200"
                 >
                   {{ group.name || `#${group.id}` }}
                 </span>
@@ -312,7 +312,7 @@
                     window.window_start ? formatUsageWindow(card.active, window) : ''
                   }}</span>
                   <span class="tabular-nums">{{
-                    getUsagePercentLabel(window.used, window.limit)
+                    formatQuotaUsagePercent(window.used, window.limit)
                   }}</span>
                 </div>
               </div>
@@ -392,7 +392,7 @@ import subscriptionsAPI, {
   type SubscriptionResetCard,
 } from '@/api/subscriptions'
 import type { SubscriptionPlan } from '@/api/payment.types'
-import type { UserSubscription } from '@/api/subscriptions.types'
+import type { SubscriptionListItem, UserSubscription } from '@/api/subscriptions.types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -400,10 +400,10 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { formatDateOnly, formatDateTimeToMinute } from '@/utils/format'
 import {
+  formatQuotaUsagePercent,
   getExpirationDateRelation,
   getRemainingDurationParts,
   isOneTimeDailyQuota,
-  highestQuotaExhausted,
   type RemainingDurationParts,
 } from '@/utils/subscriptionQuota'
 
@@ -430,7 +430,7 @@ type SubscriptionCard = {
   expires_at: string // Exclusive subscription expiry timestamp.
   // active supplies usage and revocation controls only for an active grant.
   // Queued records keep their saved start date and show no current quota usage.
-  active?: UserSubscription // Active quota-bearing grant.
+  active?: SubscriptionListItem // Active quota-bearing grant.
 
   expiration: {
     primary: string // Relative expiration summary text.
@@ -446,9 +446,9 @@ const appStore = useAppStore()
 const subscriptionStore = useSubscriptionStore()
 const { formatBalanceAmount } = useBalanceDisplay()
 
-// subscriptions retains fetched subscription records; loading tracks list retrieval while
-// revokeTarget and revoking own the exhausted-subscription confirmation flow.
-const subscriptions = ref<UserSubscription[]>([])
+// subscriptions retains fetched plan records; loading tracks list retrieval while
+// revokeTarget and revoking own the self-revocation confirmation flow.
+const subscriptions = ref<SubscriptionListItem[]>([])
 const loading = ref(true)
 const revokeTarget = ref<SubscriptionCard | null>(null)
 const revoking = ref(false)
@@ -633,13 +633,12 @@ function usageWindows(subscription: UserSubscription) {
   ].filter((window) => window.limit != null && window.limit > 0)
 }
 
-// canRevokeSubscription checks whether an active grant has exhausted its
-// highest configured quota and can show the self-revocation action.
+// canRevokeSubscription uses the server decision for each independent grant.
+// Remaining weekly benefits also hide the action until the owner spends them.
 function canRevokeSubscription(card: SubscriptionCard): boolean {
   return (
-    card.active != null &&
-    !(card.active.reset_credit_usd && card.active.reset_credit_usd > 0) &&
-    highestQuotaExhausted(card.active)
+    Boolean(card.active?.can_self_revoke) &&
+    !(card.active?.reset_credit_usd && card.active.reset_credit_usd > 0)
   )
 }
 
@@ -682,7 +681,7 @@ function closeRevokeDialog() {
   revokeTarget.value = null
 }
 
-// confirmRevoke revokes the selected exhausted active subscription and coordinates
+// confirmRevoke revokes the selected active subscription and coordinates
 // subsequent list and store refreshes. A mutation failure closes the target, reports
 // failure, and reloads the list to reflect current server eligibility. Success reports the
 // returned replacement information before reloading records and refreshing active
@@ -697,7 +696,7 @@ async function confirmRevoke() {
   try {
     let result: RevokeSubscriptionResponse
     try {
-      result = await subscriptionsAPI.revokeExhaustedSubscription(subscriptionID)
+      result = await subscriptionsAPI.revokeOwnSubscription(subscriptionID)
     } catch (error) {
       console.error('Failed to revoke subscription:', error)
       revokeTarget.value = null
@@ -741,15 +740,6 @@ function getProgressWidth(used: number, limit: number | null): string {
   if (!limit || limit === 0) return '0%'
   // Clamp over-limit usage so the bar stays inside its track.
   return `${Math.min((used / limit) * 100, 100)}%`
-}
-
-// getUsagePercentLabel returns the floored quota percentage capped at one hundred. Missing
-// or zero limits omit the text label, matching the card's treatment of unconfigured usage
-// windows.
-function getUsagePercentLabel(used: number, limit: number | null): string {
-  if (!limit || limit === 0) return ''
-  // Floor the capped percentage to avoid rounding nearly full usage upward.
-  return `${Math.floor(Math.min((used / limit) * 100, 100))}%`
 }
 
 // getProgressBarClass colors quota usage by seventy and ninety percent thresholds. Missing

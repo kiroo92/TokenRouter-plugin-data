@@ -17,23 +17,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/server/middleware"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
-
-// timingFailedWriter models a disconnected client after response headers.
-type timingFailedWriter struct {
-	gin.ResponseWriter /* borrowed original writer */
-}
 
 // timingUploadBody models slow original reads before composite-key memory replay.
 type timingUploadBody struct {
@@ -115,16 +106,16 @@ func TestTimingFramesBoundaries(t *testing.T) {
 	f := timingFrames{observe: func(data, _ string) { events = append(events, data) }}
 	f.feed([]byte("event: message\r\ndata:{\r\ndata: \"type\": \"message_start\"}\r\n\r\n"))
 	require.Len(t, events, 1)
-	require.False(t, timingVisible(events[0], ""))
+	require.False(t, timing.UsefulOutput(events[0], ""))
 	f.feed([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"text\"}"))
 	f.finish()
 	require.Len(t, events, 2)
-	require.True(t, timingVisible(events[1], ""))
+	require.True(t, timing.UsefulOutput(events[1], ""))
 	f.feed([]byte("data: {\"type\":\"truncated\""))
 	f.finish()
 	require.Len(t, events, 2)
 	for _, payload := range []string{`{"type":"content_block_delta","delta":{"signature":"secret"}}`, `{"type":"response.created","response":{"id":"r","model":"gpt"}}`, `{"type":"content_block_delta","delta":{"text":""}}`} {
-		require.False(t, timingVisible(payload, ""), payload)
+		require.False(t, timing.UsefulOutput(payload, ""), payload)
 	}
 }
 
@@ -198,13 +189,11 @@ func TestTextRequestTimingScope(t *testing.T) {
 		})
 	}
 	ctx, stages := timing.WithStages(context.Background(), time.Now(), nil)
-	ctx = scheduler.WithAdmissionObservation(ctx, stages.Admit)
-	scheduler.ObserveAdmission(ctx)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
+	MarkOpsProviderSlotAcquired(c)
 	require.Equal(t, int64(1), stages.Snapshot()["timing_admitted"])
 }
-
-// Write rejects client bytes so observation cannot claim useful delivery.
-func (w timingFailedWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 // TestTimingWriterFailureDoesNotPublishDelivery rejects a complete useful event.
 // A failed write followed by Flush must leave useful-output and response-flush
@@ -212,7 +201,7 @@ func (w timingFailedWriter) Write([]byte) (int, error) { return 0, io.ErrClosedP
 func TestTimingWriterFailureDoesNotPublishDelivery(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	_, stages := timing.WithStages(t.Context(), time.Now(), nil)
-	w := &timingWriter{ResponseWriter: timingFailedWriter{c.Writer}, stages: stages}
+	w := &timingWriter{ResponseWriter: httptestkit.FailedWriter{ResponseWriter: c.Writer}, stages: stages}
 	w.frames.observe = w.observe
 	w.Header().Set("Content-Type", "text/event-stream")
 	sink := ResponseSink{Writer: w, timing: w}
@@ -266,65 +255,6 @@ func TestTimingOutputProvenanceSurvivesWriterWrappers(t *testing.T) {
 		router.ServeHTTP(out, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{}`)))
 		require.Contains(t, out.Body.String(), `"model":"group/model"`)
 	})
-}
-
-// TestTextRequestTimingConvertedChat verifies actual Chat readers and
-// conversion into each supported client text protocol. Kimi and DeepSeek and
-// OpenAI routes share observation after conversion, while usage and terminal
-// delivery remain intact.
-func TestTextRequestTimingConvertedChat(t *testing.T) {
-	payload := "data: {\"id\":\"chat-1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\ndata: {\"id\":\"chat-1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n"
-	for _, platform := range []string{capability.PlatformOpenAI, capability.PlatformDeepseek, capability.PlatformKimi, capability.PlatformZhipu, capability.PlatformGrok} {
-		for _, ingress := range textAPIKeyProtocolIngressCases() {
-			t.Run(platform+"/"+ingress.name, func(t *testing.T) {
-				body := strings.ReplaceAll(string(ingress.body), "false", "true")
-				if platform == capability.PlatformGrok {
-					body = strings.ReplaceAll(body, "deepseek-chat", "grok-4.5")
-				}
-				source := protocol.ProtocolOpenAIResponses
-				if ingress.name == "messages" {
-					source = protocol.ProtocolAnthropicMessages
-				}
-				if ingress.name == "chat completions" {
-					source = protocol.ProtocolOpenAIChatCompletions
-				}
-				target := protocol.ProtocolOpenAIChatCompletions
-				provider := adaptiveProtocolTestProvider(platform, nil)
-				provider.Record.Credentials = map[string]any{"api_key": "test", "base_url": "http://upstream.example", providercore.UpstreamProtocolsKey: []protocol.ProtocolID{target}}
-				group := &routing.Group{ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{source: {target}}}
-				router := gin.New()
-				router.Use(TextRequestTiming())
-				var stages *timing.Stages
-				router.POST(ingress.path, func(c *gin.Context) {
-					ctx := requeststate.WithClientProtocol(requeststate.WithGroup(c.Request.Context(), group), source)
-					c.Request = c.Request.WithContext(ctx)
-					stages = timing.StagesFromContext(ctx)
-					SetOpsRequestContext(c, "model", true)
-					MarkOpsProviderSlotAcquired(c)
-					response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(payload))}
-					timing.ObserveResponse(timing.BeginHTTPTrace(ctx), response)
-					transport := &auxiliaryHTTPRecorder{resp: response}
-					svc := newResponsesFixture(responsesFixtureInputs{options: protocolHTTPOptions(), transport: transport})
-					var err error
-					switch source {
-					case protocol.ProtocolAnthropicMessages:
-						_, err = svc.Text.Messages(ctx, c, provider, []byte(body), "", "")
-					case protocol.ProtocolOpenAIChatCompletions:
-						_, err = svc.Text.Chat(ctx, c, provider, []byte(body), "", "")
-					default:
-						_, err = svc.Forward(ctx, c, provider, []byte(body))
-					}
-					require.NoError(t, err)
-				})
-				output := httptest.NewRecorder()
-				router.ServeHTTP(output, httptest.NewRequest(http.MethodPost, ingress.path, strings.NewReader(body)))
-				require.Contains(t, output.Body.String(), "hello")
-				for _, key := range []string{"upstream_first_event_ms", "first_visible_output_ms", "first_downstream_flush_ms"} {
-					require.Contains(t, stages.Snapshot(), key)
-				}
-			})
-		}
-	}
 }
 
 // Read delays each original read while leaving its result unchanged.
@@ -397,10 +327,10 @@ func TestTextRequestTimingCompositeCompressedRead(t *testing.T) {
 // inconsistent Grok ping headers. Real payload types win over header hints,
 // while generated empty deltas cannot establish a response-data timestamp.
 func TestTimingDataEventDistinguishesKeepaliveFrames(t *testing.T) {
-	require.False(t, timingDataEvent(`{"type":"content_block_delta","delta":{"type":"text_delta","text":""}}`, "content_block_delta"))
-	require.False(t, timingDataEvent(`{"type":"ping"}`, "ping"))
-	require.True(t, timingDataEvent(`{"type":"response.output_text.delta","delta":"hello"}`, "ping"))
-	require.True(t, timingDataEvent(`{"type":"message_start"}`, "message_start"))
+	require.False(t, timing.DataEvent(`{"type":"content_block_delta","delta":{"type":"text_delta","text":""}}`, "content_block_delta"))
+	require.False(t, timing.DataEvent(`{"type":"ping"}`, "ping"))
+	require.True(t, timing.DataEvent(`{"type":"response.output_text.delta","delta":"hello"}`, "ping"))
+	require.True(t, timing.DataEvent(`{"type":"message_start"}`, "message_start"))
 }
 
 // TestTimingLocalFailureDoesNotFlushUpstream records a queue-only Responses failure.

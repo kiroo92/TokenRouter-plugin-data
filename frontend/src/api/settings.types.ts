@@ -1,4 +1,5 @@
 import type { LocalizedUpdate } from '@/i18n/content'
+import type { UsageRankingSortBy } from '@/api/usage.types'
 
 // settings.types.ts defines public feature settings and localized site content consumed
 // during application initialization. Older injected settings can omit newer switches, so
@@ -104,6 +105,7 @@ export interface PublicSettings {
   aliyun_captcha_region?: string // Aliyun verification service region.
   site_name: string // Site display name.
   site_logo: string // Site logo resource.
+  site_favicon_ready?: boolean // A PNG is published for the custom logo.
   site_share_title?: string // Resolved sharing title.
   site_share_description?: string // Resolved sharing description.
   site_share_image_url?: string // Public cover resource path.
@@ -133,7 +135,7 @@ export interface PublicSettings {
   // public settings. Callers disable the ranking or its corresponding field only when
   // that switch is false.
   usage_ranking_enabled?: boolean // Usage ranking page availability.
-  usage_ranking_sort_by?: 'total_tokens' | 'requests' | 'actual_cost' // Ranking ordering metric.
+  usage_ranking_sort_by?: UsageRankingSortBy // Ranking ordering metric.
   usage_ranking_show_total_tokens?: boolean // Token total column visibility.
   usage_ranking_show_requests?: boolean // Request count column visibility.
   usage_ranking_show_actual_cost?: boolean // Actual spending column visibility.

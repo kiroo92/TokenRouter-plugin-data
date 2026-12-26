@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -14,7 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -40,7 +41,7 @@ func (w geminiShortWriter) Write(p []byte) (int, error) {
 // The sink must stop heartbeats using accepted event metadata, without retaining
 // an unbounded JSON prefix or adding bytes after the terminal frame.
 func TestGeminiSSETerminalMetadata(t *testing.T) {
-	runSSEKeepaliveTest(t, protocol.ProtocolGeminiGenerateContent, "", true, 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolGeminiGenerateContent, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		output := upstream.NewOutputContext(NewResponseSink(c))
 		output.Header("Content-Type", "text/event-stream")
 		payload := "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"" + strings.Repeat("x", 5000) + "\"}]},\"finishReason\":\"STOP\"}]}\n\n"
@@ -50,7 +51,7 @@ func TestGeminiSSETerminalMetadata(t *testing.T) {
 		output.Writer.Flush()
 		time.Sleep(25 * time.Millisecond)
 		synctest.Wait()
-		require.Equal(t, payload, readKeepaliveBody(t, c, rec))
+		require.Equal(t, payload, rec.Text())
 		require.Zero(t, StreamHeartbeatBytes(c))
 	})
 }
@@ -59,13 +60,13 @@ func TestGeminiSSETerminalMetadata(t *testing.T) {
 // Native SDK-compatible padding must remain outside the retry commitment and
 // must not introduce a comment or synthetic generation event.
 func TestGeminiSSEQueueAccounting(t *testing.T) {
-	runSSEKeepaliveTest(t, protocol.ProtocolGeminiGenerateContent, "", true, 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolGeminiGenerateContent, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		started := false
 		observer := WaitObserver(c, SSEPingFormatGemini, time.Second, true, &started, true)
 		require.NoError(t, observer.Begin())
 		require.NoError(t, observer.Heartbeat())
 		require.True(t, started)
-		require.Equal(t, "\n\n", readKeepaliveBody(t, c, rec))
+		require.Equal(t, "\n\n", rec.Text())
 		require.Equal(t, 2, StreamHeartbeatBytes(c))
 		require.Equal(t, -1, HeartbeatAdjustedWrittenSize(c))
 	})
@@ -76,7 +77,7 @@ func TestGeminiSSEQueueAccounting(t *testing.T) {
 // must preserve the intended Google status inside a data-only JSON event.
 func TestGeminiSSEFinalError(t *testing.T) {
 	for _, heartbeat := range []bool{false, true} {
-		runSSEKeepaliveTest(t, protocol.ProtocolGeminiGenerateContent, "", true, 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+		httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolGeminiGenerateContent, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 			if heartbeat {
 				writer, ok := c.Writer.(*sseKeepaliveWriter)
 				require.True(t, ok)
@@ -86,9 +87,10 @@ func TestGeminiSSEFinalError(t *testing.T) {
 			}
 			WriteGoogleError(c, http.StatusBadGateway, "fixture failure")
 			WriteGoogleError(c, http.StatusInternalServerError, "duplicate failure")
+			require.Equal(t, heartbeat, TerminalSSEDelivered(c))
 			time.Sleep(25 * time.Millisecond)
 			synctest.Wait()
-			body := readKeepaliveBody(t, c, rec)
+			body := rec.Text()
 			require.NotContains(t, body, "duplicate failure")
 			require.NotContains(t, body, "event:")
 			if heartbeat {
@@ -102,7 +104,7 @@ func TestGeminiSSEFinalError(t *testing.T) {
 				require.Equal(t, http.StatusBadGateway, rec.Code)
 			}
 			require.Equal(t, int64(502), gjson.Get(body, "error.code").Int())
-			require.Equal(t, HTTPStatusToGoogleStatus(http.StatusBadGateway), gjson.Get(body, "error.status").String())
+			require.Equal(t, httpx.HTTPStatusToGoogleStatus(http.StatusBadGateway), gjson.Get(body, "error.status").String())
 		})
 	}
 }
@@ -111,13 +113,13 @@ func TestGeminiSSEFinalError(t *testing.T) {
 // SDKs require numeric codes and string statuses; a string code or null status
 // must not turn an intended API error into another decoder failure.
 func TestGeminiSSEErrorEnvelopeTypes(t *testing.T) {
-	runSSEKeepaliveTest(t, protocol.ProtocolGeminiGenerateContent, "", true, 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolGeminiGenerateContent, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		c.Header("Content-Type", "text/event-stream")
 		_, err := c.Writer.WriteString("\n\n")
 		require.NoError(t, err)
 		c.Writer.Flush()
-		writeGoogleErrorBody(c, http.StatusTooManyRequests, []byte(`{"error":{"code":"429","status":null,"message":"quota","details":[{"reason":"retry"}]}}`))
-		body := strings.TrimSpace(strings.TrimPrefix(strings.TrimLeft(readKeepaliveBody(t, c, rec), "\n"), "data: "))
+		WriteGoogleErrorBody(c, http.StatusTooManyRequests, []byte(`{"error":{"code":"429","status":null,"message":"quota","details":[{"reason":"retry"}]}}`))
+		body := strings.TrimSpace(strings.TrimPrefix(strings.TrimLeft(rec.Text(), "\n"), "data: "))
 		require.Equal(t, gjson.Number, gjson.Get(body, "error.code").Type)
 		require.Equal(t, int64(429), gjson.Get(body, "error.code").Int())
 		require.Equal(t, "RESOURCE_EXHAUSTED", gjson.Get(body, "error.status").String())
@@ -129,7 +131,7 @@ func TestGeminiSSEErrorEnvelopeTypes(t *testing.T) {
 // Partial acceptance must return io.ErrShortWrite and must not publish successful
 // terminal delivery even when the writer reports no underlying transport error.
 func TestGeminiSSETerminalShortWrite(t *testing.T) {
-	runSSEKeepaliveTest(t, protocol.ProtocolGeminiGenerateContent, "", true, 0, func(t *testing.T, c *gin.Context, rec *httptest.ResponseRecorder) {
+	httptestkit.RunStream(t, "/v1/messages", protocol.ProtocolGeminiGenerateContent, "", true, TextRequestTiming(), DownstreamSSEKeepalive(10*time.Millisecond, 0), func(t *testing.T, c *gin.Context, rec *httptestkit.StreamRecorder) {
 		writer, ok := c.Writer.(*sseKeepaliveWriter)
 		require.True(t, ok)
 		c.Writer = geminiShortWriter{ResponseWriter: c.Writer}

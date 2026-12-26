@@ -181,11 +181,18 @@ export function importViolation(importer, target) {
   return null
 }
 
-/** checkImports reports forbidden static dependencies from parsed module references. */
+/**
+ * checkImports reports forbidden static dependencies from parsed module references.
+ * The parser accepts the original filename, while ownership rules and relative
+ * target resolution both require project-relative paths with forward slashes.
+ */
 export function checkImports(text, filename) {
+  // Match the same declared page owners on Windows and POSIX without exempting
+  // any sibling or changing the filename used for syntax diagnostics.
+  const importer = filename.replaceAll('\\', '/')
   return parseSource(text, filename).imports.flatMap((reference) => {
-    const target = localTarget(filename, reference.value)
-    const message = target && importViolation(filename, target)
+    const target = localTarget(importer, reference.value)
+    const message = target && importViolation(importer, target)
     return message
       ? [{ ...sourceLocation(text, reference.offset), message: `${message} (${reference.value})` }]
       : []

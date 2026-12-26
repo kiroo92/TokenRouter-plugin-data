@@ -6,10 +6,13 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewayimage "github.com/TokenFlux/TokenRouter/internal/gateway/image"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -78,9 +81,6 @@ type (
 	// candidatePolicyKey separates compatible eligibility state from other request
 	// context values.
 	candidatePolicyKey struct{}
-	// imageModelRequiredKey marks selection requests requiring a mapped
-	// image-generation model identity.
-	imageModelRequiredKey struct{}
 	// preferredProvidersKey stores the group model-routing provider subset for one
 	// selection pass.
 	preferredProvidersKey struct{}
@@ -119,8 +119,7 @@ type (
 //
 // Configuration-read failures outrank unknown declarations, which outrank known
 // rejection. The mutex preserves that priority when candidate checks complete
-// concurrently, and the state belongs to one selection including its native-to-
-// basic protocol retry.
+// concurrently, and the state belongs to one selection.
 func (s *capabilitySelectionState) observe(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -225,7 +224,7 @@ func (s *Compatible) withCandidatePolicy(ctx context.Context, groupID *int64, se
 // candidateEligibilityReason returns the first compatible candidate rejection,
 // or an empty string when its checks pass. Protocol and model eligibility run
 // first, followed by preferred-provider membership, admitted group membership,
-// OAuth requirements, and final-route output capabilities.
+// and final-route output capabilities. CompatibleEligibilityReason already checks account requirements.
 //
 // The captured sticky provider controls Anthropic window-cost and RPM reserve
 // eligibility. Generic quota and scheduling thresholds apply before Gemini's
@@ -233,7 +232,7 @@ func (s *Compatible) withCandidatePolicy(ctx context.Context, groupID *int64, se
 // gate that rejected this candidate so fresh and database checks can reuse the
 // same decision inputs.
 func (s *Compatible) candidateEligibilityReason(ctx context.Context, value *gatewayadapter.ExecutionProvider, platform, model string, compact bool, required provider.OpenAIEndpointCapability) string {
-	if reason := gatewayadapter.CompatibleEligibilityReason(ctx, value, platform, model, compact, required); reason != "" {
+	if reason := CompatibleEligibilityReason(ctx, value, platform, model, compact, required); reason != "" {
 		return reason
 	}
 	if preferred, configured := ctx.Value(preferredProvidersKey{}).(map[int64]struct{}); configured {
@@ -245,10 +244,6 @@ func (s *Compatible) candidateEligibilityReason(ctx context.Context, value *gate
 	if state.groupID != nil && !openAIStickyProviderMatchesGroup(value, state.groupID) {
 		return "group_mismatch"
 	}
-	group, _ := requeststate.GroupFromContext(ctx)
-	if group != nil && group.RequireOAuthOnly && !value.View().IsOAuth() {
-		return "oauth_required"
-	}
 	if reason := candidateOutputEligibility(ctx, value, model); reason != "" {
 		return reason
 	}
@@ -256,24 +251,27 @@ func (s *Compatible) candidateEligibilityReason(ctx context.Context, value *gate
 		if !s.generic.isProviderSchedulableForQuota(value) {
 			return "quota_exceeded"
 		}
-		if !s.generic.isProviderSchedulableForWindowCost(ctx, value, value.Record.ID == state.stickyID) {
-			return "window_cost_exceeded"
-		}
-		if !s.generic.isProviderSchedulableForRPM(ctx, value, value.Record.ID == state.stickyID) {
-			return "rpm_exceeded"
+		if reason := windowCostAndRPMRejection(ctx, s.generic, value, value.Record.ID == state.stickyID); reason != "" {
+			return reason
 		}
 		if s.generic.isProviderBlockedBySchedulingThreshold(ctx, value) {
 			return "scheduling_threshold"
 		}
 	}
-	if s.gemini != nil && value.Record.Platform == capability.PlatformGemini && !s.gemini.passesRateLimitPreCheckWithCache(ctx, value, model, nil) {
-		return "gemini_quota_exhausted"
+	if s.geminiQuota != nil && value.Record.Platform == capability.PlatformGemini && model != "" {
+		ok, err := s.geminiQuota.PreCheckUsage(ctx, gatewayadapter.ExecutionRecord(value), model)
+		if err != nil {
+			logging.LegacyPrintf("gateway.gemini", "[Gemini PreCheck] Provider %d precheck error: %v", value.Record.ID, err)
+		}
+		if !ok {
+			return "gemini_quota_exhausted"
+		}
 	}
 	return ""
 }
 
 // basicCandidateEligibilityReason retains the basic scheduler's ordinary
-// checks. A Chat tool observation also needs the group, runtime and parent
+// checks. A Chat tool observation also needs the group and runtime
 // gates that the basic scheduler normally evaluates after this callback.
 func (s *Compatible) basicCandidateEligibilityReason(ctx context.Context, value *gatewayadapter.ExecutionProvider, platform, model string, compact bool, required provider.OpenAIEndpointCapability) string {
 	reason := s.candidateEligibilityReason(ctx, value, platform, model, compact, required)
@@ -283,11 +281,6 @@ func (s *Compatible) basicCandidateEligibilityReason(ctx context.Context, value 
 	state, _ := ctx.Value(candidatePolicyKey{}).(candidatePolicy)
 	if !s.openAIProviderPassesPrivacyRequirement(ctx, state.groupID, value) {
 		return "privacy_not_set"
-	}
-	if !s.shadowProtocolsAllowed(ctx, value) || !provider.ParentHealthyForShadow(gatewayadapter.ExecutionRecord(value), func(id int64) *provider.Record {
-		return gatewayadapter.ExecutionRecord(s.parentProviderLookup(ctx)(id))
-	}) {
-		return "shadow_parent_unhealthy"
 	}
 	if s.isOpenAIProviderRequestRuntimeBlocked(ctx, value, model) {
 		return "runtime_blocked"
@@ -317,7 +310,7 @@ func (s *Compatible) chatToolEligibilityReason(ctx context.Context, value *gatew
 		return "protocol_unavailable"
 	}
 	finalModel := gatewayadapter.ExecutionModelPolicy(target).UpstreamModel(ctx, model)
-	err = gatewayadapter.CheckNativeChatFunctionTools(ctx, target, finalModel)
+	err = modelinput.CheckNativeChatFunctionTools(ctx, target, finalModel)
 	if state, ok := ctx.Value(capabilitySelectionKey{}).(*capabilitySelectionState); ok {
 		state.observeChatTools(value.Record.ID, chatToolObservation{stage: stage, qualified: true, err: err})
 	}
@@ -351,30 +344,54 @@ func withCapabilitySelection(ctx context.Context) (context.Context, *capabilityS
 // validate their own identities unless preparation removes those tools. Chat
 // and Messages reject image-only output while mixed output remains eligible.
 func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.ExecutionProvider, model string) string {
-	imageRequired, _ := ctx.Value(imageModelRequiredKey{}).(bool)
-	tools := media.ResponsesImageSelectionFromContext(ctx)
+	intent := requeststate.ImageIntentFromContext(ctx)
+	tools := gatewayimage.ResponsesImageSelectionFromContext(ctx)
 	source, _ := requeststate.ClientProtocolFromContext(ctx)
-	textOnly := source == capability.ProtocolOpenAIChatCompletions || source == capability.ProtocolAnthropicMessages
-	if !imageRequired && !textOnly && len(tools.Models) == 0 && !requeststate.ResponsesFeatures(ctx).Native() {
+	textOnly := source == protocol.ProtocolOpenAIChatCompletions || source == protocol.ProtocolAnthropicMessages
+	imageRequired := intent.Explicit || source == protocol.ProtocolImagesGenerations || source == protocol.ProtocolImagesEdits
+	if !imageRequired && !intent.Infer && !textOnly && len(tools.Models) == 0 && !requeststate.ResponsesFeatures(ctx).Native() {
 		return ""
+	}
+	if intent.Infer {
+		if plan, ok := requeststate.RoutePlanFromContext(ctx); !ok || plan.Models().RequestedModel == "" {
+			group, _ := requeststate.GroupFromContext(ctx)
+			ctx = requeststate.WithRoutePlan(ctx, gatewayadapter.RoutePlanForMapping(ctx, group, nil, model, routing.GroupMappingResult{MappedModel: model}))
+		}
 	}
 	target, err := gatewayadapter.ProviderForProtocolAttempt(ctx, value)
 	if err != nil {
+		if imageRequired || intent.Infer {
+			if state, ok := ctx.Value(capabilitySelectionKey{}).(*capabilitySelectionState); ok {
+				if !routing.IsModelAttributeError(err) {
+					err = apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "no image route can preserve the requested operation")
+				}
+				state.observe(err)
+			}
+		}
 		return "protocol_unavailable"
+	}
+	imageRequired = imageRequired || target.Route.Operation().IsImage()
+	if imageRequired && target.View().IsGrok() && !SupportsRequestCapability(ctx, target, provider.OpenAIEndpointCapabilityGrokMediaGeneration) {
+		return "capability_mismatch"
 	}
 	model = gatewayadapter.ExecutionModelPolicy(target).UpstreamModel(ctx, model)
 	resolution, err := gatewayadapter.ResolveModelAttributes(ctx, target, model, nil)
 	if err == nil {
-		err = gatewayadapter.CheckResolvedResponsesFeatures(ctx, target, resolution)
+		err = modelinput.CheckResolvedResponsesFeatures(ctx, target, resolution)
 	}
 	if err == nil {
 		if imageRequired {
-			err = routing.RequireImageOutput(resolution.Attributes)
+			err = routing.RequireImageOperation(resolution.Attributes, source, intent)
+			if err == nil && intent.Preview && target.Route.Protocol() == source && target.View().IsOpenAI() {
+				if mode, modeErr := target.Record.ImageStreamMode(source); modeErr != nil || mode == protocol.ImageModeNonStreaming {
+					err = apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the image endpoint cannot provide partial images")
+				}
+			}
 		} else if textOnly && resolution.Attributes.OutputOnly("image") {
 			err = apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model route produces only images")
 		}
 	}
-	if err == nil && media.ImageGIFRequired(ctx) {
+	if err == nil && intent.GIF {
 		err = gatewayadapter.RequireImageGIF(target, source, resolution.Attributes)
 	}
 	if err == nil && len(tools.Models) > 0 {
@@ -383,27 +400,30 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 		if tools.Codex {
 			explicit = value.View().CodexImageGenerationExplicitToolPolicy()
 		}
-		explicit = gatewayadapter.GroupResponsesExplicitToolPolicy(gatewayadapter.ResponsesPolicyGroup(ctx, group), explicit)
-		protocol := target.Route.Protocol()
+		explicit = modelinput.GroupResponsesExplicitToolPolicy(modelinput.ResponsesPolicyGroup(ctx, group), explicit)
+		routeProtocol := target.Route.Protocol()
 		// Grok and non-Responses converters remove hosted image tools. Provider or
-		// group stripping and model execution rules likewise remove the declared operation.
-		retained := target.Record.Platform != capability.PlatformGrok && (protocol == "" || protocol == capability.ProtocolOpenAIResponses || protocol == capability.ProtocolResponsesWebSocket)
-		disabled := resolution.Rules.ImageGenerationTool != nil && !*resolution.Rules.ImageGenerationTool
-		if retained && explicit != provider.CodexImagePolicyStrip && !disabled {
+		// group stripping likewise removes the declared operation.
+		retained := target.Record.Platform != capability.PlatformGrok && (routeProtocol == "" || routeProtocol == protocol.ProtocolOpenAIResponses || routeProtocol == protocol.ProtocolResponsesWebSocket)
+		if retained && explicit != provider.CodexImagePolicyStrip {
 			models := tools.Models
 			// Managed HTTP conversion moves an image-only main model into the first
 			// unspecified tool before applying the hosted default to any remaining tools.
-			if source == capability.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") && models[0] == "" {
+			if source == protocol.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") && models[0] == "" {
 				models = slices.Clone(models)
 				models[0] = model
 			}
-			err = gatewayadapter.ValidateResponsesImageModels(ctx, target, models, nil)
+			err = modelinput.ValidateResponsesImageModels(ctx, target, models, nil)
 			if err == nil {
 				for _, gifModel := range tools.GIFModels {
 					if gifModel == "" {
-						gifModel = "gpt-image-2"
-						if source == capability.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") {
+						if source == protocol.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") {
 							gifModel = model
+						} else {
+							gifModel, err = modelinput.DefaultImageToolModel(ctx, target)
+							if err != nil {
+								break
+							}
 						}
 					}
 					gifResolution, resolveErr := gatewayadapter.ResolveModelAttributes(ctx, target, gifModel, nil)

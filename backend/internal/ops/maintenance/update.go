@@ -14,23 +14,17 @@ import (
 // only the selected asset metadata to its installer. Local previous-binary rollback
 // is a separate installer operation that performs no release-candidate lookup.
 
-// ErrNoUpdateAvailable follows a false update flag, including a remote failure
-// without usable cache. ErrRollbackVersionNotAllowed rejects malformed or
-// unmatched candidate targets before installer work starts.
+// Only a successful release lookup can establish that no update is needed.
 var (
 	ErrNoUpdateAvailable         = infraerrors.Conflict("ALREADY_UP_TO_DATE", "no update available; current version is latest")
+	ErrReleaseInfoUnavailable    = infraerrors.New(infraerrors.CategoryBadGateway, "RELEASE_INFO_UNAVAILABLE", "Could not verify the latest release. Check GitHub access and try again.")
 	ErrRollbackVersionNotAllowed = infraerrors.BadRequest("ROLLBACK_VERSION_NOT_ALLOWED", "version is not in the allowed rollback list")
-)
-
-type (
-	// Asset carries the release download metadata consumed by the binary installer.
-	Asset = ops.Asset
-	// GitHubRelease carries candidate tags and assets returned by release query selection.
-	GitHubRelease = ops.GitHubRelease
 )
 
 // ReleaseQueries provides current update information and eligible rollback release selection.
 type ReleaseQueries interface {
+	// FetchLatestRelease never returns a display fallback after a failed lookup.
+	FetchLatestRelease(context.Context) (*ops.UpdateInfo, error)
 	// CheckUpdate returns a nonnil comparison view on success. HasUpdate records
 	// version ordering independently of ReleaseInfo presence; the shared query can
 	// accept cached data with absent metadata. Force controls the initial cache
@@ -75,35 +69,26 @@ type UpdateService struct {
 // dependencies without starting maintenance work. Release queries remain embedded,
 // so callers also use that instance for update and rollback display information.
 func NewUpdateService(query ReleaseQueries, installer Installer) *UpdateService {
-	return &UpdateService{query, installer}
+	return &UpdateService{ReleaseQueries: query, installer: installer}
 }
 
-// Rollback delegates previous-executable restoration to the retained installer.
-// It does not select a release version or accept cancellation itself; callers
-// use the maintenance operation wrapper for admission and its pre-call cancellation check.
-func (s *UpdateService) Rollback() error { return s.installer.Rollback() }
+// Rollback restores the previous executable without contacting GitHub.
+func (s *UpdateService) Rollback() error {
+	return s.installer.Rollback()
+}
 
-// PerformUpdate requests forced update information and forwards release assets
-// to the installer when HasUpdate is true. It propagates query errors and
-// returns ErrNoUpdateAvailable when that flag is false.
-//
-// Force can still select cached data after a remote fetch failure. This method
-// checks HasUpdate before reading ReleaseInfo.Assets and has no nil metadata
-// guard. A cached view with a true flag and nil ReleaseInfo panics at that
-// dereference before installer Apply runs.
+// PerformUpdate must not install a stale release or report an outage as success.
 func (s *UpdateService) PerformUpdate(ctx context.Context) error {
-	info, err := s.CheckUpdate(ctx, true)
+	info, err := s.FetchLatestRelease(ctx)
 	if err != nil {
-		return err
+		return ErrReleaseInfoUnavailable.WithCause(err)
 	}
-
+	if info == nil || info.ReleaseInfo == nil {
+		return ErrReleaseInfoUnavailable
+	}
 	if !info.HasUpdate {
 		return ErrNoUpdateAvailable
 	}
-
-	// Argument evaluation reads the metadata slice before invoking Apply. A nil
-	// pointer therefore fails here before installer asset validation or error
-	// handling can run.
 	return s.installer.Apply(ctx, info.ReleaseInfo.Assets)
 }
 
@@ -112,7 +97,7 @@ func (s *UpdateService) PerformUpdate(ctx context.Context) error {
 // unmatched targets return ErrRollbackVersionNotAllowed before installation; supported
 // prefixes and version validation come from ops.NormalizeRollbackVersion.
 func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) error {
-	target, ok := normalizeRollbackVersion(version)
+	target, ok := ops.NormalizeRollbackVersion(version)
 	if !ok {
 		return ErrRollbackVersionNotAllowed
 	}
@@ -122,11 +107,11 @@ func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) e
 		return err
 	}
 
-	var match *GitHubRelease
+	var match *ops.GitHubRelease
 	for _, r := range releases {
 		// Candidate tags use the same normalizer as the requested target. An unusable
 		// tag produces an empty candidate and cannot match the already validated nonempty target.
-		candidateVersion, _ := normalizeRollbackVersion(r.TagName)
+		candidateVersion, _ := ops.NormalizeRollbackVersion(r.TagName)
 		if candidateVersion == target {
 			match = r
 			break
@@ -136,9 +121,9 @@ func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) e
 		return ErrRollbackVersionNotAllowed
 	}
 
-	assets := make([]Asset, len(match.Assets))
+	assets := make([]ops.Asset, len(match.Assets))
 	for i, a := range match.Assets {
-		assets[i] = Asset{
+		assets[i] = ops.Asset{
 			Name:        a.Name,
 			DownloadURL: a.BrowserDownloadURL,
 			Size:        a.Size,
@@ -149,11 +134,6 @@ func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) e
 }
 
 // fetchRollbackCandidates returns the retained query instance's allowed release records.
-func (s *UpdateService) fetchRollbackCandidates(ctx context.Context) ([]*GitHubRelease, error) {
+func (s *UpdateService) fetchRollbackCandidates(ctx context.Context) ([]*ops.GitHubRelease, error) {
 	return s.FetchRollbackCandidates(ctx)
 }
-
-// normalizeRollbackVersion delegates rollback spelling and validation to the Ops query rule.
-// Callers use its boolean result to reject malformed requested versions, and
-// compare accepted values with candidates normalized by that same function.
-func normalizeRollbackVersion(raw string) (string, bool) { return ops.NormalizeRollbackVersion(raw) }

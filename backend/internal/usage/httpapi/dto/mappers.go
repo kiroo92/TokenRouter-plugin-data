@@ -5,6 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billinghttpapi "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -182,7 +183,7 @@ func FromUsageAdmin(l *usage.UsageLog) *AdminUsageLog {
 // anomaly metadata for a usage record. Pre-upgrade historical rows whose TTL
 // buckets were omitted or disagreed with CacheCreationTokens are normalized on
 // read so user responses never expose untagged cache-write counts.
-func resolveDTOCacheWrite(l *usage.UsageLog) (int, int, int, *int, *int, *billing.CacheWriteAnomaly) {
+func resolveDTOCacheWrite(l *usage.UsageLog) (int, int, int, *int, *int, *pricing.CacheWriteAnomaly) {
 	anomaly := usage.CloneCacheWriteAnomaly(l.CacheWriteAnomaly)
 	if l.CacheCreationTokens == 0 && l.CacheCreation5mTokens == 0 && l.CacheCreation1hTokens == 0 &&
 		l.CacheCreation30mTokens == nil && l.CacheCreation12hTokens == nil {
@@ -199,7 +200,7 @@ func resolveDTOCacheWrite(l *usage.UsageLog) (int, int, int, *int, *int, *billin
 		l.CacheCreation5mTokens == 0 && l.CacheCreation1hTokens == 0 {
 		return l.CacheCreationTokens, 0, 0, new(*l.CacheCreation30mTokens), new(*l.CacheCreation12hTokens), anomaly
 	}
-	settled := billing.SettleCacheWrite(billing.CacheWriteRates{}, billing.UsageTokens{
+	settled := pricing.SettleCacheWrite(pricing.CacheWriteRates{}, pricing.UsageTokens{
 		CacheCreationTokens:    l.CacheCreationTokens,
 		CacheCreation5mTokens:  l.CacheCreation5mTokens,
 		CacheCreation1hTokens:  l.CacheCreation1hTokens,
@@ -214,20 +215,20 @@ func resolveDTOCacheWrite(l *usage.UsageLog) (int, int, int, *int, *int, *billin
 
 // defaultDTOCacheWriteFamily infers the default TTL family for historical usage
 // rows that recorded only an untagged aggregate cache-creation count.
-func defaultDTOCacheWriteFamily(l *usage.UsageLog) billing.CacheWriteFamily {
+func defaultDTOCacheWriteFamily(l *usage.UsageLog) pricing.CacheWriteFamily {
 	switch strings.ToLower(strings.TrimSpace(l.Platform)) {
 	case "openai", "grok":
-		return billing.CacheWriteFamilyOpenAI
+		return pricing.CacheWriteFamilyOpenAI
 	}
 	for _, candidate := range []string{l.Model, l.RequestedModel} {
 		normalized := strings.ToLower(strings.TrimSpace(candidate))
 		for _, prefix := range []string{"gpt-", "chatgpt-", "o1", "o3", "o4", "codex"} {
 			if strings.HasPrefix(normalized, prefix) {
-				return billing.CacheWriteFamilyOpenAI
+				return pricing.CacheWriteFamilyOpenAI
 			}
 		}
 	}
-	return billing.CacheWriteFamilyClaude
+	return pricing.CacheWriteFamilyClaude
 }
 
 // CleanupFromUsage builds a cleanup-task response, returning nil for a nil
@@ -408,49 +409,54 @@ func TimingFromUsage(log *usage.UsageLog) *UsageLogTiming {
 		return &result
 	}
 	return &UsageLogTiming{
-		UpstreamStream:                 p.Stream,
-		UpstreamComplete:               p.Complete,
-		UsageComplete:                  p.UsageComplete,
-		UpstreamFinishedMs:             value("upstream_finished_ms"),
-		UpstreamStartedMs:              value("upstream_started_ms"),
-		UpstreamFirstOutputMs:          value("upstream_first_output_ms"),
-		UpstreamLastOutputMs:           value("upstream_last_output_ms"),
-		UpstreamCompletedMs:            value("upstream_completed_ms"),
-		AttemptNumber:                  value("attempt_number"),
-		RequestContentLength:           value("request_content_length"),
-		RequestRawBytes:                value("request_raw_bytes"),
-		RequestDecodedBytes:            value("request_decoded_bytes"),
-		RequestCompressed:              value("request_compressed"),
-		UpstreamRequestBytes:           value("upstream_request_bytes"),
-		TimingStream:                   value("timing_stream"),
-		TimingAdmitted:                 value("timing_admitted"),
-		RequestBodyReadMs:              value("request_body_read_ms"),
-		RequestBodyDecodeMs:            value("request_body_decode_ms"),
-		PreprocessMs:                   value("preprocess_ms"),
-		IngressValidateMs:              value("ingress_validate_ms"),
-		BootstrapMs:                    value("bootstrap_ms"),
-		ModerationExtractMs:            value("moderation_extract_ms"),
-		ModerationExternalMs:           value("moderation_external_ms"),
-		SessionMs:                      value("session_ms"),
-		SchedulerSelectMs:              value("scheduler_select_ms"),
-		ProviderPrepareMs:              value("provider_prepare_ms"),
-		UserSlotWaitMs:                 value("user_slot_wait_ms"),
-		ProviderSlotWaitMs:             value("provider_slot_wait_ms"),
-		RetryProviderSlotWaitMs:        value("retry_provider_slot_wait_ms"),
-		ProviderSlotAcquiredMs:         value("provider_slot_acquired_ms"),
-		UpstreamGetConnMs:              value("upstream_get_conn_ms"),
-		UpstreamGotConnMs:              value("upstream_got_conn_ms"),
-		UpstreamWroteRequestMs:         value("upstream_wrote_request_ms"),
-		UpstreamFirstResponseByteMs:    value("upstream_first_response_byte_ms"),
-		UpstreamFirstEventMs:           value("upstream_first_event_ms"),
-		FirstVisibleOutputMs:           value("first_visible_output_ms"),
-		FirstDownstreamFlushMs:         value("first_downstream_flush_ms"),
-		UpstreamGetConnCount:           value("upstream_get_conn_count"),
-		UpstreamGotConnCount:           value("upstream_got_conn_count"),
-		UpstreamAttemptCount:           value("upstream_attempt_count"),
-		UpstreamFirstResponseByteCount: value("upstream_first_response_byte_count"),
-		UpstreamConnectionReused:       flag("upstream_connection_reused"),
-		UpstreamWroteRequestError:      flag("upstream_wrote_request_error"),
+		UpstreamStream:                   p.Stream,
+		UpstreamComplete:                 p.Complete,
+		UsageComplete:                    p.UsageComplete,
+		UpstreamFinishedMs:               value("upstream_finished_ms"),
+		UpstreamStartedMs:                value("upstream_started_ms"),
+		UpstreamFirstOutputMs:            value("upstream_first_output_ms"),
+		UpstreamLastOutputMs:             value("upstream_last_output_ms"),
+		UpstreamCompletedMs:              value("upstream_completed_ms"),
+		AttemptNumber:                    value("attempt_number"),
+		RequestContentLength:             value("request_content_length"),
+		RequestRawBytes:                  value("request_raw_bytes"),
+		RequestDecodedBytes:              value("request_decoded_bytes"),
+		RequestCompressed:                value("request_compressed"),
+		UpstreamRequestBytes:             value("upstream_request_bytes"),
+		UpstreamRequestOriginalBytes:     value("upstream_request_original_bytes"),
+		UpstreamRequestCompressed:        value("upstream_request_compressed"),
+		UpstreamRequestCompressionStatus: value("upstream_request_compression_status"),
+		UpstreamRequestZstdLevel:         value("upstream_request_zstd_level"),
+		UpstreamRequestCompressionMs:     value("upstream_request_compression_ms"),
+		TimingStream:                     value("timing_stream"),
+		TimingAdmitted:                   value("timing_admitted"),
+		RequestBodyReadMs:                value("request_body_read_ms"),
+		RequestBodyDecodeMs:              value("request_body_decode_ms"),
+		PreprocessMs:                     value("preprocess_ms"),
+		IngressValidateMs:                value("ingress_validate_ms"),
+		BootstrapMs:                      value("bootstrap_ms"),
+		ModerationExtractMs:              value("moderation_extract_ms"),
+		ModerationExternalMs:             value("moderation_external_ms"),
+		SessionMs:                        value("session_ms"),
+		SchedulerSelectMs:                value("scheduler_select_ms"),
+		ProviderPrepareMs:                value("provider_prepare_ms"),
+		UserSlotWaitMs:                   value("user_slot_wait_ms"),
+		ProviderSlotWaitMs:               value("provider_slot_wait_ms"),
+		RetryProviderSlotWaitMs:          value("retry_provider_slot_wait_ms"),
+		ProviderSlotAcquiredMs:           value("provider_slot_acquired_ms"),
+		UpstreamGetConnMs:                value("upstream_get_conn_ms"),
+		UpstreamGotConnMs:                value("upstream_got_conn_ms"),
+		UpstreamWroteRequestMs:           value("upstream_wrote_request_ms"),
+		UpstreamFirstResponseByteMs:      value("upstream_first_response_byte_ms"),
+		UpstreamFirstEventMs:             value("upstream_first_event_ms"),
+		FirstVisibleOutputMs:             value("first_visible_output_ms"),
+		FirstDownstreamFlushMs:           value("first_downstream_flush_ms"),
+		UpstreamGetConnCount:             value("upstream_get_conn_count"),
+		UpstreamGotConnCount:             value("upstream_got_conn_count"),
+		UpstreamAttemptCount:             value("upstream_attempt_count"),
+		UpstreamFirstResponseByteCount:   value("upstream_first_response_byte_count"),
+		UpstreamConnectionReused:         flag("upstream_connection_reused"),
+		UpstreamWroteRequestError:        flag("upstream_wrote_request_error"),
 	}
 }
 

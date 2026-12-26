@@ -10,7 +10,7 @@
 //
 // File groups:
 //   - ops_dashboard_handler.go and ops_snapshot_v2_handler.go: dashboard windows and combined snapshots.
-//   - ops_realtime_handler.go, ops_ws_handler.go, and ops_auth_cache_health_handler.go: current concurrency, traffic, and authentication cache health.
+//   - ops_realtime_handler.go and ops_auth_cache_health_handler.go: current concurrency, traffic, and authentication cache health.
 //   - ops_alerts_handler.go and ops_settings_handler.go: alert administration and persisted monitoring settings.
 //   - ops_ingress_reject_handler.go and ops_system_log_handler.go: ingress rejection and system log queries.
 //   - monitor*.go: passive channel reads, configuration, scope, and registered management operations.

@@ -6,11 +6,9 @@ import (
 	"errors"
 	"time"
 
-	coderws "github.com/coder/websocket"
-
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -27,25 +25,25 @@ import (
 // Callers initialize every callback used by their selected bridge or pool path;
 // the methods call those callbacks directly while the core owns recovery order.
 type wsIngressAdapter struct {
-	RecoverAcquireFn func(context.Context) error                                                                                                         // Agent Identity recovery operation
-	ParseFn          func(raw []byte, replace bool, turn int) (gatewayws.ClientPayload, error)                                                           // client turn normalization operation
-	ReadFn           func() ([]byte, error)                                                                                                              // next client frame read operation
-	GenerateHashFn   func(body []byte) string                                                                                                            // session affinity hash operation
-	StoreDisabledFn  func(body []byte) bool                                                                                                              // disabled-store affinity policy operation
-	ShouldBridgeFn   func(payload gatewayws.ClientPayload) bool                                                                                          // HTTP bridge transport selection
-	InvalidFn        func(groupID int64, hash string) map[string]struct{}                                                                                // rejected ciphertext digest lookup
-	StripFn          func(body []byte, digests map[string]struct{}, key string, id int64, turn int) ([]byte, int)                                        // current ciphertext stripping operation
-	BridgeIdentityFn func(body []byte, model string, turn int) (string, error)                                                                           // Grok per-turn cache identity resolver
-	BridgeFn         func(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*forwardcore.OpenAIResult, error) // one HTTP bridge turn executor
-	SetStateFn       func(state, hash string)                                                                                                            // request turn-state publication operation
-	OpenPoolFn       func(payload gatewayws.ClientPayload) error                                                                                         // initial handshake and pool preparation
-	AcquireFn        func(turn int, preferred string, force bool, forceNew bool, allowRecovery bool) (gatewayws.ConnLease, error)                        // provider pool lease acquisition
-	RelayFn          func(turn int, lease gatewayws.ConnLease, payload gatewayws.ClientPayload) (*forwardcore.OpenAIResult, error)                       // one pooled turn frame relay
-	PinFn            func(id int64, conn string) bool                                                                                                    // disabled-store connection reservation operation
-	UnpinFn          func(id int64, conn string)                                                                                                         // connection reservation cleanup operation
-	HeaderFn         func(key string) string                                                                                                             // current handshake diagnostic header reader
-	UpdateHeadersFn  func(payload gatewayws.ClientPayload, state string)                                                                                 // next acquisition handshake update
-	BindOwnerFn      func(ctx context.Context, responseID string)                                                                                        // pooled response ownership observation
+	RecoverAcquireFn func(context.Context) error                                                                                                             // Agent Identity recovery operation
+	ParseFn          func(raw []byte, replace bool, turn int) (gatewayws.ClientPayload, error)                                                               // client turn normalization operation
+	ReadFn           func() ([]byte, error)                                                                                                                  // next client frame read operation
+	GenerateHashFn   func(body []byte) string                                                                                                                // session affinity hash operation
+	StoreDisabledFn  func(body []byte) bool                                                                                                                  // disabled-store affinity policy operation
+	ShouldBridgeFn   func(payload gatewayws.ClientPayload) bool                                                                                              // HTTP bridge transport selection
+	InvalidFn        func(groupID int64, hash string) map[string]struct{}                                                                                    // rejected ciphertext digest lookup
+	StripFn          func(body []byte, digests map[string]struct{}, key string, id int64, turn int) ([]byte, int)                                            // current ciphertext stripping operation
+	BridgeIdentityFn func(body []byte, model string, turn int) (string, error)                                                                               // Grok per-turn cache identity resolver
+	BridgeFn         func(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*gatewayexecution.Observation, error) // one HTTP bridge turn executor
+	SetStateFn       func(state, hash string)                                                                                                                // request turn-state publication operation
+	OpenPoolFn       func(payload gatewayws.ClientPayload) error                                                                                             // initial handshake and pool preparation
+	AcquireFn        func(turn int, preferred string, force bool, forceNew bool, allowRecovery bool) (gatewayws.ConnLease, error)                            // provider pool lease acquisition
+	RelayFn          func(turn int, lease gatewayws.ConnLease, payload gatewayws.ClientPayload) (*gatewayexecution.Observation, error)                       // one pooled turn frame relay
+	PinFn            func(id int64, conn string) bool                                                                                                        // disabled-store connection reservation operation
+	UnpinFn          func(id int64, conn string)                                                                                                             // connection reservation cleanup operation
+	HeaderFn         func(key string) string                                                                                                                 // current handshake diagnostic header reader
+	UpdateHeadersFn  func(payload gatewayws.ClientPayload, state string)                                                                                     // next acquisition handshake update
+	BindOwnerFn      func(ctx context.Context, responseID string)                                                                                            // pooled response ownership observation
 }
 
 // wsIngressLease exposes pool lease operations to the core while the adapter retains transport access.
@@ -113,7 +111,7 @@ func (p *wsIngressAdapter) BridgeIdentity(body []byte, model string, turn int) (
 // cache identity. The bound operation returns gateway result metadata and any
 // failure; the core attaches current-turn replay when replacement-provider
 // selection is needed.
-func (p *wsIngressAdapter) Bridge(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*forwardcore.OpenAIResult, error) {
+func (p *wsIngressAdapter) Bridge(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*gatewayexecution.Observation, error) {
 	return p.BridgeFn(ctx, input, body, identity, turn)
 }
 
@@ -140,7 +138,7 @@ func (p *wsIngressAdapter) Acquire(turn int, preferred string, force bool, force
 // Relay executes this turn's payload over its held lease and returns
 // observations or classified failure. The lease belongs to ingress, which
 // chooses recovery and release after the bound relay completes.
-func (p *wsIngressAdapter) Relay(turn int, lease gatewayws.ConnLease, payload gatewayws.ClientPayload) (*forwardcore.OpenAIResult, error) {
+func (p *wsIngressAdapter) Relay(turn int, lease gatewayws.ConnLease, payload gatewayws.ClientPayload) (*gatewayexecution.Observation, error) {
 	return p.RelayFn(turn, lease, payload)
 }
 
@@ -179,49 +177,43 @@ func (p *wsIngressAdapter) BindOwner(ctx context.Context, responseID string) {
 // IsDisconnect recognizes client transport errors accepted as a clean ingress
 // read exit.
 func (*wsIngressAdapter) IsDisconnect(err error) bool {
-	return gatewayprovider.IsOpenAIWSClientDisconnectError(err)
+	return transport.IsOpenAIWSClientDisconnectError(err)
 }
 
 // IsFailover recognizes a nonnil upstream failover marker in the error chain.
 func (*wsIngressAdapter) IsFailover(err error) bool {
-	var value *forwardcore.UpstreamFailoverError
+	var value *failover.UpstreamFailoverError
 	return errors.As(err, &value) && value != nil
-}
-
-// CloseError constructs an HTTP WS close instruction retaining the supplied
-// status and cause.
-func (*wsIngressAdapter) CloseError(status int, reason string, err error) error {
-	return gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusCode(status), reason, err)
 }
 
 // Log sends an ingress session diagnostic to the configured WS information
 // logger.
-func (*wsIngressAdapter) Log(message string) { gatewayprovider.LogOpenAIWSModeInfo("%s", message) }
+func (*wsIngressAdapter) Log(message string) { transport.LogOpenAIWSModeInfo("%s", message) }
 
 // NormalizeLog trims diagnostic text and applies the provider helper's fixed
 // substring substitutions. Blank input returns "-"; nonblank input rewrites
 // lowercase error, fallback, warning and failed to their diagnostic labels.
 func (*wsIngressAdapter) NormalizeLog(value string) string {
-	return gatewayprovider.NormalizeOpenAIWSLogValue(value)
+	return transport.NormalizeOpenAIWSLogValue(value)
 }
 
 // TruncateLog normalizes diagnostic text and retains at most limit source bytes
 // before adding an ellipsis. Nonpositive limits keep normalized text intact;
 // byte truncation can split a UTF-8 encoding.
 func (*wsIngressAdapter) TruncateLog(value string, limit int) string {
-	return gatewayprovider.TruncateOpenAIWSLogValue(value, limit)
+	return transport.TruncateOpenAIWSLogValue(value, limit)
 }
 
 // SummarizeClose returns status and reason labels from an upstream frame read
 // error.
 func (*wsIngressAdapter) SummarizeClose(err error) (string, string) {
-	return gatewayprovider.SummarizeOpenAIWSReadCloseError(err)
+	return transport.SummarizeOpenAIWSReadCloseError(err)
 }
 
 // BindWarning logs a failed response-provider affinity binding with its group
 // and identifiers.
 func (*wsIngressAdapter) BindWarning(group, provider int64, response string, err error) {
-	gatewayprovider.LogOpenAIWSBindResponseProviderWarn(group, provider, response, err)
+	transport.LogOpenAIWSBindResponseProviderWarn(group, provider, response, err)
 }
 
 // ConnID returns the connection identifier retained by the wrapped pool lease.
@@ -416,7 +408,7 @@ func wsIngressHooks(h *gatewayws.OpenAIIngressHooks) *gatewayws.IngressHooks {
 
 // Debug sends detailed ingress diagnostics through the configured WS debug
 // logger.
-func (*wsIngressAdapter) Debug(message string) { gatewayprovider.LogOpenAIWSModeDebug("%s", message) }
+func (*wsIngressAdapter) Debug(message string) { transport.LogOpenAIWSModeDebug("%s", message) }
 
 // RecoverAcquire invokes the bound credential repair under the supplied
 // control context. Ingress marks its single recovery attempt before calling

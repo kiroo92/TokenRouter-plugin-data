@@ -177,6 +177,7 @@ export default {
       actualCost: '实际费用：{cost}',
       estimatedUsage: '按估算用量结算',
       tokenUsage: '输入 {input} · 输出 {output} tokens',
+      downloading: '下载图片中',
       missing: '素材缺失',
     },
     history: {
@@ -260,6 +261,18 @@ export default {
         IMAGE_DOWNLOAD_FAILED: {
           title: '结果图片拉取失败',
           hint: '上游返回的图片地址无法下载，本次未扣费，请重新提交生成。',
+        },
+        IMAGE_RESPONSE_TOO_LARGE: {
+          title: '上游图片响应超过平台大小限制',
+          hint: '本次未扣费。请降低分辨率，或选择模型支持的压缩格式。',
+        },
+        IMAGE_OUTPUT_TOO_LARGE: {
+          title: '生成的图片文件过大',
+          hint: '单张图片超过文件大小限制，本次未扣费。请降低分辨率或改用压缩格式。',
+        },
+        INVALID_IMAGE_RESPONSE: {
+          title: '上游图片响应格式异常',
+          hint: '无法从响应中读取图片结果，本次未扣费。若多次出现，请联系管理员。',
         },
         INVALID_IMAGE_OUTPUT: {
           title: '上游返回的图片数据损坏',

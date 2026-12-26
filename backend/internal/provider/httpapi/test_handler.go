@@ -34,7 +34,7 @@ type TestHandler struct {
 	tests *provider.TestService // borrowed connection test service
 	// recover runs only after a nil test result. Nil skips maintenance; errors
 	// are attached to Gin after streaming and cannot replace the emitted response.
-	recover func(context.Context, int64) error // optional successful-test recovery callback
+	recover func(context.Context, int64, provider.TestRecovery) (*provider.SuccessfulTestRecovery, error) // optional successful-test recovery callback
 }
 
 // TestProviderRequest carries structured decision input and provider-specific
@@ -46,8 +46,7 @@ type TestProviderRequest struct {
 	// SystemOne retains the supplied JSON bytes for decision preparation.
 	// TestService restricts any nonempty value to providers with native SystemOne support.
 	SystemOne json.RawMessage `json:"systemone" jsonschema:"Optional raw SystemOne decision request JSON payload (accepted only for providers with native SystemOne support)."` // structured decision test input
-	// ModelID is forwarded to the selected target for mapping and default model
-	// selection. Blank input therefore follows that platform's test-model rule.
+	// ModelID is required except for standalone DeepSeek tools.
 	ModelID string `json:"model_id"` // requested test model identifier
 	// Prompt is forwarded to the selected target, whose text or image executor
 	// chooses its empty-prompt payload. OpenAI compaction modes construct fixed
@@ -78,12 +77,12 @@ type TestProviderRequest struct {
 // recovery callback. Keep both dependencies available through mounted requests;
 // nil recovery skips post-test maintenance while the test service remains
 // required.
-func NewTestHandler(tests *provider.TestService, recover func(context.Context, int64) error) *TestHandler {
+func NewTestHandler(tests *provider.TestService, recover func(context.Context, int64, provider.TestRecovery) (*provider.SuccessfulTestRecovery, error)) *TestHandler {
 	return &TestHandler{tests: tests, recover: recover}
 }
 
 // Test binds a decimal provider ID and optional JSON body before synchronous
-// SSE execution. EOF admits platform defaults, bodies exceeding 16 MiB return
+// SSE execution. EOF submits an empty selection, bodies exceeding 16 MiB return
 // 413, malformed JSON returns 400, and a nonempty test_type takes precedence
 // over test_mode. A failed test returns before recovery.
 //
@@ -107,7 +106,7 @@ func (h *TestHandler) Test(c *gin.Context) {
 	}
 
 	var req TestProviderRequest
-	// EOF leaves the request at its zero values for platform default selection.
+	// EOF leaves the request at its zero values for shared validation.
 	// Other binding failures stop before the service can prepare an upstream target.
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		if _, exceeded := errors.AsType[*http.MaxBytesError](err); exceeded {
@@ -128,14 +127,21 @@ func (h *TestHandler) Test(c *gin.Context) {
 	if subject, ok := authctx.GetAuthSubjectFromContext(c); ok {
 		operatorID = &subject.UserID
 	}
-	if err := h.tests.Test(c.Request.Context(), provider.TestRequest{OperatorUserID: operatorID, GroupID: req.GroupID, SystemOne: req.SystemOne, SystemOneImages: c.GetHeader(systemone.ImagesHeader), DeepSeekTool: req.DeepSeekTool, ProviderID: providerID, Model: req.ModelID, Prompt: req.Prompt, Mode: req.Mode, Type: &testType, Protocol: req.Protocol, UserAgent: c.GetHeader("User-Agent"), Originator: c.GetHeader("originator")}, NewTestEventSink(c.Writer)); err != nil {
+	var observed provider.TestRecovery
+	request := provider.TestRequest{
+		ProviderID: providerID, OperatorUserID: operatorID, GroupID: req.GroupID,
+		Model: req.ModelID, Prompt: req.Prompt, Mode: req.Mode, Type: &testType, Protocol: req.Protocol,
+		SystemOne: req.SystemOne, SystemOneImages: c.GetHeader(systemone.ImagesHeader), DeepSeekTool: req.DeepSeekTool,
+		UserAgent: c.GetHeader("User-Agent"), Originator: c.GetHeader("originator"), Recovery: &observed,
+	}
+	if err := h.tests.Test(c.Request.Context(), request, NewTestEventSink(c.Writer)); err != nil {
 		// A failed test cannot justify restoring provider health. Return before
 		// recovery even when the service has already emitted partial output or a failure event.
 		return
 	}
 
 	if h.recover != nil {
-		if err := h.recover(c.Request.Context(), providerID); err != nil {
+		if _, err := h.recover(c.Request.Context(), providerID, observed); err != nil {
 			// Streaming has already produced the response. Attach the recovery failure
 			// for Gin observers; Error returns the registered object and offers no failure result.
 			_ = c.Error(err)

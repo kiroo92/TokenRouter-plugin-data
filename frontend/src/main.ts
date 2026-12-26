@@ -4,6 +4,7 @@ import App from './App.vue'
 import router from './router'
 import i18n, { initI18n, getLocale } from './i18n'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
 import { initTheme } from '@/composables/useTheme'
 import { updateFavicon } from '@/utils/branding'
 import { isIOSDevice } from '@/utils/device'
@@ -52,13 +53,16 @@ async function bootstrap() {
   const pinia = createPinia()
   app.use(pinia)
   const appStore = useAppStore()
+  // Instantiate the auth store early so the HTTP client routes session-invalid 401
+  // cleanup through authStore.clearAuth before startup requests run.
+  useAuthStore()
   // Read injected settings after Pinia installation and before router installation,
   // allowing initial navigation and branding to observe startup configuration.
   appStore.initFromInjectedConfig()
   if (appStore.siteName && appStore.siteName !== 'TokenRouter') {
     document.title = `${appStore.siteName} - AI API Gateway`
   }
-  updateFavicon(appStore.siteLogo)
+  updateFavicon(appStore.siteLogo, appStore.cachedPublicSettings?.site_favicon_ready)
 
   // Complete language initialization before checking configuration freshness; settings
   // translated for another locale are refreshed before the initial route starts.

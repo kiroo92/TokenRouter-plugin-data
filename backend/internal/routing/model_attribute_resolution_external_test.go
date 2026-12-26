@@ -7,12 +7,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	gatewaycatalogue "github.com/TokenFlux/TokenRouter/internal/gateway/provider/catalogue"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // Gemini resource IDs can carry a models/ prefix while an administrator's
@@ -43,7 +43,7 @@ func (r previewAttributeRepo) ForGroup(context.Context, int64) (*routing.ModelAt
 func TestModelAttributePreviewMatchesRuntimeForResourceID(t *testing.T) {
 	ctx := context.Background()
 	record := provider.Record{ID: 1, Platform: "gemini", Type: "apikey", Credentials: map[string]any{"model_mapping": map[string]any{"alias": "models/gemini-2.5-flash"}}}
-	providers := gatewayprovider.CatalogueProviders([]provider.Record{record})
+	providers := gatewaycatalogue.CatalogueProviders([]provider.Record{record})
 	temperature := false
 	config := &routing.ModelAttributeConfig{Status: "active", Rules: []routing.ModelAttributeRule{{Models: []string{"gemini-2.5-flash"}, Attributes: modelcatalog.Attributes{Temperature: &temperature}}}}
 	svc := &routing.ModelAttributeService{Repo: previewAttributeRepo{config: config}, Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView, Candidates: func() func(string) []string { return pricing.BuildModelIdentityCandidates }}}
@@ -65,10 +65,10 @@ func TestModelAttributePreviewMatchesRuntimeForResourceID(t *testing.T) {
 // capability filtering; saving the same declaration admits the next query.
 func TestPreviewDeclaresUnknownImageBeforeCatalogueAdmission(t *testing.T) {
 	groupID := int64(1)
-	group := &routing.Group{ID: groupID, AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations}}
+	group := &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations}}
 	policies := &countedCataloguePolicies{PricingConfigService: routing.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil }})}
 	record := provider.Record{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"canvas"}}}
-	providers := gatewayprovider.CatalogueProviders([]provider.Record{record})
+	providers := gatewaycatalogue.CatalogueProviders([]provider.Record{record})
 	repo := &previewAttributeRepo{}
 	service := &routing.ModelAttributeService{Repo: repo, Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
 	catalogue := &routing.RequestableCatalogue{Read: func(context.Context, *int64) ([]routing.CatalogueProvider, error) { return providers, nil }, Resolver: routing.RequestableResolver{GroupPolicies: policies, Attributes: service}}
@@ -77,7 +77,7 @@ func TestPreviewDeclaresUnknownImageBeforeCatalogueAdmission(t *testing.T) {
 	require.Empty(t, before.Models)
 	image := []string{"image"}
 	draft := &routing.ModelAttributeConfig{Status: "active", Rules: []routing.ModelAttributeRule{{Models: []string{"canvas"}, Attributes: modelcatalog.Attributes{OutputModalities: &image}}}}
-	targets, err := catalogue.AttributeTargets(context.Background(), groupID, "canvas", string(capability.ProtocolImagesGenerations))
+	targets, err := catalogue.AttributeTargets(context.Background(), groupID, "canvas", string(protocol.ProtocolImagesGenerations))
 	require.NoError(t, err)
 	require.Len(t, targets, 1)
 	preview, err := service.Preview(context.Background(), groupID, targets, draft)

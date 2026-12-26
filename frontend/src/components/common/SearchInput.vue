@@ -7,6 +7,7 @@
       :value="modelValue"
       type="text"
       class="input input-has-icon"
+      :aria-label="ariaLabel"
       :placeholder="placeholder"
       @input="handleInput"
     />
@@ -14,7 +15,7 @@
 </template>
 
 <script setup lang="ts">
-import { useDebounceFn } from '@vueuse/core'
+import { useTimeoutFn } from '@vueuse/core'
 import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
 import Icon from '@/components/icons/Icon.vue'
 
@@ -27,6 +28,7 @@ import Icon from '@/components/icons/Icon.vue'
 const props = withDefaults(
   defineProps<{
     modelValue: string // Parent-owned current field value.
+    ariaLabel?: string // Accessible name for the input inside the icon wrapper.
     placeholder?: string // Empty field placeholder text.
     debounceMs?: number // Search notification delay milliseconds.
   }>(),
@@ -45,11 +47,12 @@ const emit = defineEmits<{
   (e: 'search', value: string): void
 }>()
 
-// debouncedEmitSearch schedules the separate search notification using debounceMs
-// captured during setup while model updates remain immediate.
-const debouncedEmitSearch = useDebounceFn((value: string) => {
-  emit('search', value)
-}, props.debounceMs)
+// Restart the delay on edits and cancel pending searches when the input unmounts.
+const { start: debouncedEmitSearch } = useTimeoutFn(
+  (value: string) => emit('search', value),
+  props.debounceMs,
+  { immediate: false },
+)
 
 // handleInput publishes the typed string before scheduling the debounced search. Model
 // listeners receive every edit, while the separate search event follows the delay

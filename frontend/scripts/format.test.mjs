@@ -71,7 +71,13 @@ test('CLI check mode is read-only and write mode respects repository exclusions'
   context.after(() => rmSync(directory, { recursive: true, force: true }))
   copyFileSync(join(frontendRoot, '.prettierignore'), join(directory, '.prettierignore'))
   copyFileSync(join(frontendRoot, 'prettier.config.mjs'), join(directory, 'prettier.config.mjs'))
-  symlinkSync(join(frontendRoot, 'scripts'), join(directory, 'scripts'))
+  // Directory junctions let Windows load the real formatter plugin from a
+  // temporary checkout without requiring the symbolic-link creation privilege.
+  symlinkSync(
+    join(frontendRoot, 'scripts'),
+    join(directory, 'scripts'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  )
   mkdirSync(join(directory, 'src/assets'), { recursive: true })
   const files = new Map([
     ['src/example.ts', 'const value={first:1,second:2};'],

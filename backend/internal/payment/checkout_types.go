@@ -14,8 +14,10 @@ import "time"
 type CreateOrderRequest struct {
 	// Invoice is supplied only by the authenticated invoice application use case.
 	// Public checkout input cannot set it or create an arbitrary service payment.
-	Invoice *InvoiceInput
-	UserID  int64 // checkout buyer identity
+	Invoice           *InvoiceInput
+	UserID            int64    // checkout buyer identity
+	ExpectedPayAmount *float64 // optional buyer-confirmed charge including fees
+	ExpectedCurrency  string   // currency of the confirmed charge
 	// Amount supplies the original balance principal before campaign benefits,
 	// fees and the recharge multiplier. Subscription checkout takes the selected plan
 	// price instead, so this request field is not its authoritative price.
@@ -40,9 +42,8 @@ type CreateOrderRequest struct {
 	PlanID             int64   // selected subscription plan
 	DiscountCode       string  `json:"discount_code,omitempty"`        // optional subscription pricing code
 	DiscountPayPercent float64 `json:"discount_pay_percent,omitempty"` // expected quoted payable percentage
-	// BillingInfo is normalized and validated for Stripe checkout with
-	// the buyer email as a possible fallback. Other selected providers
-	// discard this invoice input before their create-payment call.
+	// BillingInfo is validated for invoiced Stripe orders. All other
+	// checkouts discard it before persistence and provider invocation.
 	BillingInfo *BillingInfo // supplied invoice identity
 	Locale      string       // requested display language
 }

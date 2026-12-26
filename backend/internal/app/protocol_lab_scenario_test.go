@@ -32,7 +32,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/bedrock"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -42,10 +41,10 @@ import (
 // protocol selection, streaming conversion wrappers, pre-first-byte failover,
 // mid-stream disconnects, client error envelopes, usage settlement, and
 // multi-turn provider switching across http_routes.go, gateway_middleware.go,
-// gateway_selection.go, gateway_openai_text_http.go,
-// gateway_openai_text_execution.go, gateway_openai_attempts.go,
-// gateway_response_output.go, gateway_messages_http.go,
-// gateway_messages_execution.go, gateway_message_attempts.go,
+// gateway_selection.go, gateway_text_http.go,
+// gateway_openai_text_execution.go, gateway_text_attempts.go,
+// gateway_response_output.go,
+// gateway_messages_execution.go, gateway_attempt_services.go,
 // gateway_google.go, qoder_runtime.go, gateway_count_tokens.go,
 // gateway_openai_tokens.go, gateway_openai_ws_http.go, gateway_ws_connections.go,
 // and gateway_models.go. Sending real HTTP and WebSocket requests through
@@ -5233,6 +5232,10 @@ func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
 				if prov.Credentials == nil {
 					prov.Credentials = make(map[string]any)
 				}
+				if provSpec.platform == capability.PlatformGemini {
+					prov.Credentials["provider_type"] = "third_party"
+					prov.Extra = map[string]any{provider.GeminiMixedToolsEnabledExtraKey: false}
+				}
 				prov.Credentials["effort_model_mapping"] = map[string]any{
 					"gpt-5": map[string]any{"high": provSpec.upstreamModel},
 				}
@@ -5244,6 +5247,9 @@ func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
 				defer gwSrv.Close()
 
 				turn1Req := []byte(`{"model":"gpt-5","stream":true,"reasoning":{"effort":"high"},"input":[{"type":"message","role":"user","content":"verify order 9007199254740993"}],"tools":[{"type":"function","name":"lookup","parameters":{"type":"object","properties":{"order_id":{"type":"integer"}}}}]}`)
+				if provSpec.platform == capability.PlatformGemini {
+					turn1Req = bytes.Replace(turn1Req, []byte(`"tools":[`), []byte(`"tools":[{"type":"web_search"},`), 1)
+				}
 				st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], turn1Req)
 				require.Equal(t, http.StatusOK, st1)
 				require.Contains(t, string(resp1), "trc1:gemini:")
@@ -5281,6 +5287,15 @@ func TestProtocolLabIRGeminiUpstreamMatrix(t *testing.T) {
 				captured := slices.Clone(bodies)
 				mu.Unlock()
 				require.Len(t, captured, 4)
+
+				// Rebuilding the payload for a signature repair must not restore
+				// hosted search alongside the retained client function.
+				if provSpec.platform == capability.PlatformGemini {
+					for _, attempt := range captured {
+						require.Equal(t, int64(1), gjson.GetBytes(attempt, "tools.#").Int())
+						require.Equal(t, "lookup", gjson.GetBytes(attempt, "tools.0.functionDeclarations.0.name").String())
+					}
+				}
 
 				// Attempt 1 of Turn 2 sent unpacked CpEB signatures and explicit CallMemory IDs.
 				require.Contains(t, string(captured[1]), `"CpEBCgIIAxgB"`)
@@ -6761,9 +6776,10 @@ func runAntigravityTimeoutAndErrorPolicySuite(t *testing.T, clients []labClientS
 					body = []byte(`{"model":"gpt-4o","stream":false,"messages":[{"role":"user","content":"gate"}]}`)
 				}
 				st, _, respBytes := sendLabClientRequest(t, gwSrv, client, body)
-				require.Equal(t, http.StatusBadRequest, st, "%s: %s", client.slug, string(respBytes))
+				require.Equal(t, http.StatusTooManyRequests, st, "%s: %s", client.slug, string(respBytes))
 				require.True(t, hasClientErrorEnvelope(client.protocol, respBytes), "%s: %s", client.slug, string(respBytes))
-				require.Contains(t, string(respBytes), "Upstream request failed", client.slug)
+				require.Contains(t, string(respBytes), mappedMsg, client.slug)
+				require.Equal(t, "rate_limit_error", gjson.GetBytes(respBytes, "error.type").String(), client.slug)
 			}
 		})
 
@@ -6962,8 +6978,7 @@ func runAntigravityClientValidationSuite(t *testing.T, clients []labClientSpec, 
 
 // runAntigravityRecoveryPipelinesSuite exercises RecoverClaudeIR (thinking-only,
 // thinking+tools, and non-adaptive budget rectification) and RecoverGemini
-// (same-model signature cleanup, 404 fallback model switch with two-turn
-// CallMemory persistence, and cross-family 404 fallback carrier sealing). All
+// (signature cleanup targeting the same model). All
 // recovery retries run end to end through the assembled gateway router.
 func runAntigravityRecoveryPipelinesSuite(t *testing.T, agSpecs []labProviderKindSpec) {
 	t.Helper()
@@ -7230,128 +7245,6 @@ func runAntigravityRecoveryPipelinesSuite(t *testing.T, agSpecs []labProviderKin
 			logs := lab.UsageLogs()
 			require.Len(t, logs, 1)
 			require.Equal(t, final.Attempts[1].ProtocolConversion, logs[0].ProtocolConversion)
-		})
-
-		t.Run("model_404_fallback_switches_exchange_and_persists_two_turn_call_memory", func(t *testing.T) {
-			var mu sync.Mutex
-			var envs []protocolLabAntigravityRequest
-			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				raw, rErr := io.ReadAll(r.Body)
-				require.NoError(t, rErr)
-				captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
-				require.NoError(t, envErr)
-				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, captured.InnerBody, agSpecs[1].validation))
-
-				mu.Lock()
-				idx := len(envs)
-				envs = append(envs, captured)
-				mu.Unlock()
-
-				if captured.Model == "gemini-3.1-pro-high" {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusNotFound)
-					_, _ = io.WriteString(w, `{"error":{"code":404,"message":"Model gemini-3.1-pro-high was not found","status":"NOT_FOUND"}}`)
-					return
-				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				if idx == 1 {
-					_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_fb_t1\",\"modelVersion\":\"gemini-2.5-pro\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"up_fb_call_1\",\"name\":\"lookup_order\",\"args\":{\"order\":\"A1\"}},\"thoughtSignature\":\"CpEBCgIIAxgB\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"candidatesTokenCount\":6,\"totalTokenCount\":20}}}\n\n")
-					return
-				}
-				_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_fb_t2\",\"modelVersion\":\"gemini-2.5-pro\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Order A1 shipped via fallback\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":26,\"candidatesTokenCount\":5,\"totalTokenCount\":31}}}\n\n")
-			}))
-			defer upSrv.Close()
-
-			prov := makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[1])
-			prov.Models = []string{"gemini-3.1-pro-high", "gemini-2.5-pro"}
-			prov.ModelMapping["gemini-3.1-pro-high"] = "gemini-3.1-pro-high"
-			lab := newProtocolLabRouter(t, labOptions{
-				Providers: []labProvider{prov},
-				Settings: map[string]string{
-					routing.SettingKeyEnableModelFallback:      "true",
-					routing.SettingKeyFallbackModelAntigravity: "gemini-2.5-pro",
-				},
-			})
-			gwSrv := httptest.NewServer(lab)
-			defer gwSrv.Close()
-
-			t1Req := []byte(`{"model":"gemini-3.1-pro-high","stream":true,"tools":[{"type":"function","name":"lookup_order","parameters":{"type":"object","properties":{"order":{"type":"string"}}}}],"input":"Check order A1"}`)
-			st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], t1Req)
-			require.Equal(t, http.StatusOK, st1, string(resp1))
-			frames1, err := readAllSSEFrames(resp1)
-			require.NoError(t, err)
-
-			t2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
-				PrevRequest:              t1Req,
-				ResponseFrames:           frames1,
-				SynthesizeMissingOutputs: true,
-				FollowUpUserText:         "confirm shipment",
-			})
-			require.NoError(t, err)
-			st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, t2Raw))
-			require.Equal(t, http.StatusOK, st2, string(resp2))
-			require.Contains(t, string(resp2), "Order A1 shipped via fallback")
-
-			mu.Lock()
-			gotEnvs := slices.Clone(envs)
-			mu.Unlock()
-			require.Len(t, gotEnvs, 4)
-			require.Equal(t, "gemini-3.1-pro-high", gotEnvs[0].Model)
-			require.Equal(t, "gemini-2.5-pro", gotEnvs[1].Model)
-			require.Equal(t, "gemini-3.1-pro-high", gotEnvs[2].Model)
-			require.Equal(t, "gemini-2.5-pro", gotEnvs[3].Model)
-			// Turn 2's fallback attempt on gemini-2.5-pro must recall up_fb_call_1 and CpEBCgIIAxgB from fbScope CallMemory.
-			require.Equal(t, "up_fb_call_1", gjson.GetBytes(gotEnvs[3].InnerBody, "contents.1.parts.0.functionCall.id").String())
-			require.Equal(t, "CpEBCgIIAxgB", gjson.GetBytes(gotEnvs[3].InnerBody, "contents.1.parts.0.thoughtSignature").String())
-			require.Len(t, lab.UsageLogs(), 2)
-		})
-
-		t.Run("model_404_cross_family_fallback_to_claude_seals_antigravity_claude_carrier", func(t *testing.T) {
-			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				raw, rErr := io.ReadAll(r.Body)
-				require.NoError(t, rErr)
-				captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
-				require.NoError(t, envErr)
-
-				if captured.Model == "gemini-3.1-pro-high" {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusNotFound)
-					_, _ = io.WriteString(w, `{"error":{"code":404,"message":"Model gemini-3.1-pro-high was not found","status":"NOT_FOUND"}}`)
-					return
-				}
-				require.Equal(t, "claude-sonnet-4-5", captured.Model)
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_cf_ok\",\"modelVersion\":\"claude-sonnet-4-5\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"claude fallback reasoning\",\"thought\":true,\"thoughtSignature\":\"sig_claude_fb_1\"},{\"text\":\"cross-family-fallback-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":15,\"candidatesTokenCount\":5,\"thoughtsTokenCount\":3,\"totalTokenCount\":23}}}\n\n")
-			}))
-			defer upSrv.Close()
-
-			prov := makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[1])
-			prov.Models = []string{"gemini-3.1-pro-high", "claude-sonnet-4-5"}
-			prov.ModelMapping["gemini-3.1-pro-high"] = "gemini-3.1-pro-high"
-			lab := newProtocolLabRouter(t, labOptions{
-				Providers: []labProvider{prov},
-				Settings: map[string]string{
-					routing.SettingKeyEnableModelFallback:      "true",
-					routing.SettingKeyFallbackModelAntigravity: "claude-sonnet-4-5",
-				},
-			})
-			gwSrv := httptest.NewServer(lab)
-			defer gwSrv.Close()
-
-			st, _, respBytes := sendLabClientRequest(
-				t,
-				gwSrv,
-				protocolLabClients[1],
-				[]byte(`{"model":"gemini-3.1-pro-high","stream":false,"input":"cross family fallback"}`),
-			)
-			require.Equal(t, http.StatusOK, st, string(respBytes))
-			require.Contains(t, string(respBytes), "cross-family-fallback-ok")
-			carrierStr := gjson.GetBytes(respBytes, "output.0.encrypted_content").String()
-			parsed, ok := ir.ParseCarrier(carrierStr)
-			require.True(t, ok, "expected valid trc1 carrier, got %q", carrierStr)
-			require.Equal(t, ir.SchemeAntigravityClaude, parsed.Scheme)
-			require.Equal(t, "sig_claude_fb_1", parsed.Data)
-			require.Equal(t, "claude fallback reasoning", parsed.Text)
 		})
 	})
 }
@@ -8619,4 +8512,93 @@ func runAstraDelta(t *testing.T, mode string) {
 		labels = append(labels, *row.ReasoningEffort)
 	}
 	require.ElementsMatch(t, []string{"low", "persistent", "persistent"}, labels)
+}
+
+// TestProtocolLabGeminiMixedTools sends the same Responses declaration to
+// different relay accounts. Each attempt must rebuild tool policy before the
+// first HTTP call, including when the primary fails before sending any data.
+func TestProtocolLabGeminiMixedTools(t *testing.T) {
+	body, err := testkit.DefaultCorpus().ReadFile("wire/openai_responses/request/tools_mixed_search.json")
+	require.NoError(t, err)
+	spec := findLabProviderKind("gemini")
+	spec.upstreamModel = "gemini-4-carbon"
+	client := labClientSpec{protocol: protocol.ProtocolOpenAIResponses}
+	for _, tc := range []struct {
+		name                     string
+		stream, failover, forced bool
+	}{
+		{name: "json"},
+		{name: "sse", stream: true},
+		{name: "failover", stream: true, failover: true},
+		{name: "explicit_search", forced: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var primaryCalls, relayCalls atomic.Int32
+			relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				relayCalls.Add(1)
+				wire, readErr := io.ReadAll(r.Body)
+				violations := testkit.ValidateGeminiRequest(wire, testkit.RequestValidationOptions{DialectRules: []string{"gemini-search-only"}})
+				if readErr != nil || len(violations) != 0 || gjson.GetBytes(wire, "tools.0.functionDeclarations.0.name").String() != "read_file" || gjson.GetBytes(wire, "toolConfig.includeServerSideToolInvocations").Exists() {
+					t.Errorf("invalid relay request: %s, %v, %v", wire, violations, readErr)
+					http.Error(w, "Google Search cannot be combined with other tools", http.StatusBadRequest)
+					return
+				}
+				const reply = `{"responseId":"gem_mixed","modelVersion":"gemini-4-carbon","candidates":[{"content":{"role":"model","parts":[{"text":"relay-ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":16,"candidatesTokenCount":5,"totalTokenCount":21}}`
+				if tc.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "data: "+reply+"\n\n")
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, reply)
+			}))
+			defer relay.Close()
+			target := makeLabProviderSpec(102, 1, relay.URL, spec)
+			target.Credentials = map[string]any{"provider_type": "third_party"}
+			target.Extra = map[string]any{provider.GeminiMixedToolsEnabledExtraKey: false}
+			providers := []labProvider{target}
+			if tc.failover {
+				primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					primaryCalls.Add(1)
+					wire, _ := io.ReadAll(r.Body)
+					if !gjson.GetBytes(wire, "tools.0.google_search").Exists() || gjson.GetBytes(wire, "toolConfig.functionCallingConfig.mode").String() != "VALIDATED" {
+						t.Errorf("expected mixed search on primary: %s", wire)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = io.WriteString(w, `{"error":{"code":401,"message":"expired","status":"UNAUTHENTICATED"}}`)
+				}))
+				defer primary.Close()
+				providers = append([]labProvider{makeLabProviderSpec(101, 0, primary.URL, spec)}, providers...)
+			}
+			lab := newProtocolLabRouter(t, labOptions{Providers: providers})
+			gw := httptest.NewServer(lab)
+			defer gw.Close()
+			request := body
+			if tc.stream {
+				request = bytes.Replace(body, []byte(`"model":`), []byte(`"stream":true,"model":`), 1)
+			}
+			if tc.forced {
+				request = bytes.Replace(body, []byte(`"auto"`), []byte(`{"type":"web_search"}`), 1)
+			}
+			status, _, result := sendLabClientRequest(t, gw, client, request)
+			if tc.forced {
+				require.Equal(t, http.StatusBadRequest, status, string(result))
+				require.Contains(t, string(result), "tool_choice")
+				require.Zero(t, relayCalls.Load())
+				require.Empty(t, lab.UsageLogs())
+				return
+			}
+			require.Equal(t, http.StatusOK, status, string(result))
+			require.Contains(t, string(result), "relay-ok")
+			require.Equal(t, int32(1), relayCalls.Load())
+			if tc.failover {
+				require.Equal(t, int32(1), primaryCalls.Load())
+			}
+			logs := lab.UsageLogs()
+			require.Len(t, logs, 1)
+			require.NotNil(t, logs[0].ProtocolConversion)
+			require.Equal(t, 1, logs[0].ProtocolConversion.LossCounts[string(ir.LossHostedToolDropped)])
+		})
+	}
 }

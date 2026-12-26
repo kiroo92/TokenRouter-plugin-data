@@ -5,11 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
@@ -17,18 +20,25 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 )
+
+// entry_bindings_test.go checks upgraded turn authorization, pricing and completion.
 
 // turnAuthentication supplies current Key results and records later admission
 // inputs.
@@ -88,7 +98,7 @@ func TestAuthorizeTurn(t *testing.T) {
 			current.RateLimit5h = 1
 			auth := &turnAuthentication{key: current}
 			if name == "deleted" {
-				auth.err = apikey.ErrAPIKeyNotFound
+				auth.err = billing.ErrAPIKeyNotFound
 			}
 			if name == "subscription_missing" {
 				current.BillingMode = billing.APIKeyBillingModeSubscription
@@ -105,7 +115,7 @@ func TestAuthorizeTurn(t *testing.T) {
 				}
 				return nil
 			}}}
-			adapter.call.ClientIP = "192.0.2.1"
+			adapter.clientIP = "192.0.2.1"
 			err := adapter.AuthorizeTurn(context.Background())
 			if name == "allowed" {
 				require.NoError(t, err)
@@ -225,7 +235,7 @@ func (r *entryKeyReader) GetByKey(context.Context, string) (*apikey.APIKey, erro
 // unexpected eager identity lookup.
 func (r *entryKeyReader) Reauthenticate(context.Context, *apikey.APIKey, apikey.AuthenticationInput) (*apikey.APIKey, error) {
 	r.calls++
-	return nil, apikey.ErrAPIKeyNotFound
+	return nil, billing.ErrAPIKeyNotFound
 }
 
 // AcquireRequest returns the supplied context with a no-op release, zero wait
@@ -241,16 +251,17 @@ func (r *entryKeyReader) AcquireRequest(ctx context.Context, _ *apikey.APIKey) (
 // the Key map unchanged and effort storage is distinct.
 func TestEntryAccessKeepsProjectionIndependentAndLazy(t *testing.T) {
 	reader := &entryKeyReader{}
-	key := &apikey.APIKey{ID: 9, UserID: 7, Key: "fixture-key", ModelMapping: map[string]string{"alias": "original"}, Group: &routing.Group{ReasoningEffortMappings: []routing.ReasoningEffortMapping{{}}}} // returned current authenticated Key
+	key := &apikey.APIKey{ID: 9, UserID: 7, Key: "fixture-key", ModelMapping: map[string]string{"alias": "original"}, Group: &routing.Group{ReasoningEffortMappings: []accessview.ReasoningEffortMapping{{}}}} // returned current authenticated Key
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Set(string(keyhttp.ContextKeyAPIKey), key)
-	view, ok := (openAIWSHTTPBackend{bindings: Bindings{Keys: reader}}).Access(c)
+	admitted, ok := keyhttp.GetAPIKeyFromContext(c)
 	require.True(t, ok)
+	view := (&ResponsesWSHandler{bindings: Bindings{Keys: reader}}).entryKey(admitted)
 	require.True(t, view.RefreshFastPolicy)
 	require.Zero(t, reader.calls)
 	view.ModelMapping["alias"] = "changed"
 	require.Equal(t, "original", key.ModelMapping["alias"])
-	require.NotSame(t, &key.Group.ReasoningEffortMappings[0], &view.Group.ReasoningEffortMappings[0])
+	require.NotSame(t, &key.Group.ReasoningEffortMappings[0], &view.Group.EffortPolicy.Mappings[0])
 }
 
 // TestWSTurnPricing alternates a zero-priced model with an unpriced model in
@@ -259,7 +270,7 @@ func TestEntryAccessKeepsProjectionIndependentAndLazy(t *testing.T) {
 // that does not report provider health.
 func TestWSTurnPricing(t *testing.T) {
 	zero := 0.0
-	prices := &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, billing.NewCalculator(nil, billing.CalculatorOptions{}), []routing.ModelPricingEntry{{
+	prices := &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, billing.NewCalculator(nil, billing.CalculatorOptions{}), []pricing.ModelPricingEntry{{
 		Models: []string{"priced-review"}, BillingMode: pricing.BillingModePerRequest, PerRequestPrice: &zero,
 	}})}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -306,11 +317,12 @@ func TestWSTurnCostGuardUsesCurrentAutoGrant(t *testing.T) {
 		},
 	}
 	settings := billing.NewCostGuardSettingsRuntime(nil, nil)
-	cfg := billing.DefaultChatCostGuardSettings()
+	cfg := billing.DefaultAPICostGuardSettings()
 	cfg.MaxRequestCost = 2
+	cfg.BalanceUnitName = "积分"
 	settings.Publish(cfg)
 	model := "auto-turn"
-	prices := testkit.ResolverWithCards(t, billing.NewCalculator(nil, billing.CalculatorOptions{}), []routing.ModelPricingEntry{{
+	prices := testkit.ResolverWithCards(t, billing.NewCalculator(nil, billing.CalculatorOptions{}), []pricing.ModelPricingEntry{{
 		Models:          []string{model},
 		BillingMode:     pricing.BillingModePerRequest,
 		PerRequestPrice: new(1.0),
@@ -328,7 +340,7 @@ func TestWSTurnCostGuardUsesCurrentAutoGrant(t *testing.T) {
 		subscription: original,
 		bindings: Bindings{
 			Pricing:       &admission.ModelPricing{Resolver: prices},
-			CostGuard:     admission.NewChatCostGuard(nil, settings),
+			CostGuard:     admission.NewAPICostGuard(nil, settings),
 			Subscriptions: turnSubscriptions{current: current},
 			ResolveRouting: func(_ context.Context, _ *int64, _ *gatewayprovider.ExecutionProvider, model string, _ provider.OpenAIEndpointCapability) (string, error) {
 				return model, nil
@@ -339,8 +351,40 @@ func TestWSTurnCostGuardUsesCurrentAutoGrant(t *testing.T) {
 		root:     adapter,
 		provider: gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: "openai", Type: "apikey"}),
 	}
-	_, err := target.ResolveRouting(t.Context(), model, false, nil)
-	require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded)
+	// Exercise a real upgraded connection. The full cost explanation is too
+	// long for a close control frame even when the unit is a short label.
+	rejected := make(chan error, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := coderws.Accept(w, r, nil)
+		if err != nil {
+			rejected <- err
+			return
+		}
+		adapter.conn = conn
+		_, err = target.ResolveRouting(r.Context(), model, false, nil)
+		rejected <- err
+		adapter.Close(1008, gatewayws.EntryLocalRoutingErrorReason(model, err))
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	require.NoError(t, err)
+	defer func() { _ = client.CloseNow() }()
+	kind, payload, err := client.Read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, coderws.MessageText, kind)
+	require.JSONEq(t, `{
+		"event_id":"evt_request_cost_limit_exceeded","type":"error","status":400,
+		"error":{"type":"invalid_request_error","code":"request_cost_limit_exceeded",
+		"message":"Estimated request cost (3.00 积分) exceeds the per-request limit (2.00 积分). Please shorten your conversation or use a less expensive model. No charges were incurred."}
+	}`, string(payload))
+	_, _, err = client.Read(ctx)
+	var closed coderws.CloseError
+	require.ErrorAs(t, err, &closed)
+	require.Equal(t, coderws.StatusPolicyViolation, closed.Code)
+	require.Equal(t, "request_cost_limit_exceeded. No charges were incurred.", closed.Reason)
+	require.ErrorIs(t, <-rejected, billing.ErrRequestCostLimitExceeded)
 	require.Same(t, original, adapter.subscription)
 }
 
@@ -353,12 +397,12 @@ func TestPrepareCompletionKeepsTurnIdentity(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil).WithContext(root)
 	target := &openAIWSEntryTarget{
-		root:     &openAIWSEntryAdapter{bindings: Bindings{Common: openaiattempt.Bindings{Support: &openaiattempt.Support{}}}, c: c, key: &apikey.APIKey{ID: 1, UserID: 2, User: &identity.User{ID: 2}}},
+		root:     &openAIWSEntryAdapter{bindings: Bindings{Resources: &gatewayhttp.AttemptResources{}}, c: c, key: &apikey.APIKey{ID: 1, UserID: 2, User: &identity.User{ID: 2}}},
 		provider: &gatewayprovider.ExecutionProvider{Record: provider.Record{ID: 3, Platform: "openai"}},
 	}
 	for _, id := range []string{"first-turn", "second-turn"} {
 		ctx := telemetry.WithChildRequest(root, telemetry.RequestRecord{RequestID: id, State: "running", StartedAt: time.Now()})
-		result := &forward.OpenAIResult{RequestID: "response-" + id, Model: "model", OpenAIWSMode: true}
+		result := &gatewayexecution.Observation{RequestID: "response-" + id, ModelIdentity: gatewayexecution.ModelIdentity{Model: "model"}, ConversationResult: gatewayexecution.ConversationResult{OpenAIWSMode: true}}
 		input := target.PrepareCompletion(ctx, result, gatewayws.TurnCapture{Turn: 1, StartedAt: time.Now()}, "model", routing.GroupMappingResult{}, nil, false)
 		require.Equal(t, id, input.RequestID)
 		require.Equal(t, "response-"+id, input.BillingKey)
@@ -383,4 +427,64 @@ func TestAuthorizeTurnPersistentRevocation(t *testing.T) {
 	ctx := requeststate.WithResponsesFeatures(t.Context(), openai.ResponsesFeatures{Persistent: true})
 	require.ErrorIs(t, adapter.AuthorizeTurn(ctx), gatewayws.ErrPersistentReasoningDisabled)
 	require.NoError(t, adapter.AuthorizeTurn(t.Context()))
+}
+
+// TestFailoverPresentationAndEntryErrorPassthrough verifies GC-10 and GC-13
+// WS bindings. Error classification preserves Platform/ResponseBody, entry
+// binds ErrorPassthroughService, Failover propagates Policy and IsProviderFault,
+// and MappedModel reads the supplied turn context.
+func TestFailoverPresentationAndEntryErrorPassthrough(t *testing.T) {
+	upstreamErr := &failover.UpstreamFailoverError{
+		Platform:     "openai",
+		StatusCode:   502,
+		ResponseBody: []byte(`{"error":"bad"}`),
+		Stage:        failover.GatewayFailureStageInference,
+		Scope:        failover.GatewayFailureScopeProvider,
+	}
+	policy := upstreamErr.RetryFailure()
+	require.NotNil(t, policy)
+	require.True(t, failover.IsProviderFault(upstreamErr, upstreamErr.StatusCode))
+	reqScoped := &failover.UpstreamFailoverError{StatusCode: 502, Scope: failover.GatewayFailureScopeRequest}
+	require.False(t, failover.IsProviderFault(reqScoped, reqScoped.StatusCode))
+
+	rule := gatewaytestkit.NonFailoverRule(502, "bad", 422, "reduced")
+	rule.Platforms = []string{"openai"}
+	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
+	t.Cleanup(rules.Stop)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	handler := ResponsesWSHandler{bindings: Bindings{
+		Resources: &gatewayhttp.AttemptResources{Rules: rules},
+	}}
+	entry := handler.entry(c, nil, authctx.AuthSubject{}, nil, zap.NewNop(), "", "")
+	entry.CloseFailover(upstreamErr)
+	observed, ok := gatewayhttp.GetOpsStreamError(c)
+	require.True(t, ok)
+	require.Equal(t, 422, observed.IntendedStatus)
+	require.Equal(t, "reduced", observed.Message)
+	require.Equal(t, "openai", upstreamErr.Platform)
+	require.Equal(t, []byte(`{"error":"bad"}`), upstreamErr.ResponseBody)
+	require.Same(t, rules, gatewayhttp.BoundErrorPassthroughService(c))
+
+	target := &openAIWSEntryTarget{
+		root: &openAIWSEntryAdapter{c: c},
+		provider: &gatewayprovider.ExecutionProvider{
+			Record: provider.Record{
+				ID:           1,
+				Platform:     "openai",
+				LoadLocation: time.LoadLocation,
+				Credentials: map[string]any{
+					"model_mapping": map[string]any{
+						"gpt-5": "gpt-5-default",
+					},
+					provider.EffortModelMappingCredentialKey: map[string]any{
+						"gpt-5": map[string]any{"high": "gpt-5-high-mapped"},
+					},
+				},
+			},
+		},
+	}
+	highCtx := requeststate.WithRoutingReasoningEffort(context.Background(), "high")
+	require.Equal(t, "gpt-5-high-mapped", target.MappedModel(highCtx, "gpt-5"))
+	require.Equal(t, "gpt-5-default", target.MappedModel(context.Background(), "gpt-5"))
 }

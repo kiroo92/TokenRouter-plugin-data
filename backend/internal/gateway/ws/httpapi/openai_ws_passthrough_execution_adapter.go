@@ -9,20 +9,24 @@ import (
 	"strings"
 	"time"
 
-	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
+	gatewayexecution "github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/compat"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/health"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelinput"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/transport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	openaicore "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -82,7 +86,7 @@ func (p *wsPassthroughAdapter) ModelAttributes(ctx context.Context, turn int, mo
 		ctx = routing.WithModelAttributes(ctx, service)
 	}
 	p.attributeContext = ctx
-	return gatewayprovider.PrepareModelAttributeParameters(ctx, p.provider, model, body, service)
+	return modelinput.PrepareModelAttributeParameters(ctx, p.provider, model, body, service)
 }
 
 // ResolveNativeReplayDialect builds the target convert.Dialect for native
@@ -91,9 +95,9 @@ func (p *wsPassthroughAdapter) ModelAttributes(ctx context.Context, turn int, mo
 // rules under the openai_responses wire family so protocol-scoped rules do not
 // fall back to Chat Completions, and specializes conditional attributes against
 // body before constructing the dialect.
-func (p *wsPassthroughAdapter) ResolveNativeReplayDialect(ctx context.Context, model string, body []byte) (convert.Dialect, error) {
+func (p *wsPassthroughAdapter) ResolveNativeReplayDialect(ctx context.Context, model string, body []byte) (ir.Dialect, error) {
 	if p == nil || p.provider == nil {
-		return convert.Dialect{}, nil
+		return ir.Dialect{}, nil
 	}
 	resolvedCtx := p.attributeContext
 	if resolvedCtx == nil {
@@ -114,10 +118,10 @@ func (p *wsPassthroughAdapter) ResolveNativeReplayDialect(ctx context.Context, m
 	}
 	result, err := gatewayprovider.ResolveModelAttributes(resolvedCtx, p.provider, model, service, string(protocol.ProtocolOpenAIResponses))
 	if err != nil {
-		return convert.Dialect{}, err
+		return ir.Dialect{}, err
 	}
-	resolved := result.ForRequest(gatewayprovider.ModelRequestState(body))
-	return gatewayprovider.ConversionDialect(resolvedCtx, p.provider, resolved, protocol.ProtocolResponsesWebSocket), nil
+	resolved := result.ForRequest(modelinput.ModelRequestState(body))
+	return modelinput.ConversionDialect(resolvedCtx, p.provider, resolved, protocol.ProtocolResponsesWebSocket), nil
 }
 
 // StripOutboundEffort removes wire reasoning effort fields from an outbound
@@ -157,7 +161,7 @@ func (p *wsPassthroughAdapter) StripOutboundEffort(ctx context.Context, routingM
 
 // IsLite reports whether this client frame requests Responses Lite handling.
 func (p *wsPassthroughAdapter) IsLite(body []byte) bool {
-	return gatewayprovider.ImageIntent().IsOpenAIResponsesLiteWebSocketPayload(body)
+	return modelinput.ImageIntent().IsOpenAIResponsesLiteWebSocketPayload(body)
 }
 
 // NormalizeLite returns provider-specific Responses Lite fields and any
@@ -165,7 +169,7 @@ func (p *wsPassthroughAdapter) IsLite(body []byte) bool {
 // caller replaces the result directly after success rather than deciding
 // replacement from that flag.
 func (p *wsPassthroughAdapter) NormalizeLite(body []byte) ([]byte, error) {
-	value, _, err := gatewayprovider.NormalizeResponsesLiteForProvider(p.provider.View(), body)
+	value, _, err := compat.NormalizeResponsesLiteForProvider(p.provider.View(), body)
 	return value, err
 }
 
@@ -204,7 +208,7 @@ func (p *wsPassthroughAdapter) AliasTools(body []byte) ([]byte, error) {
 // protocol and Lite flag. Its changed result controls replacement in the
 // caller; errors reject the local frame before upstream execution.
 func (p *wsPassthroughAdapter) Compatibility(body []byte, lite bool) ([]byte, bool, error) {
-	return gatewayprovider.NormalizeOpenAIResponsesWebSocketCompatibilityBody(body, gatewayprovider.ExecutionProtocolRecord(p.provider), lite)
+	return compat.NormalizeOpenAIResponsesWebSocketCompatibilityBody(body, gatewayprovider.ExecutionProtocolRecord(p.provider), lite)
 }
 
 // ScopeIdentity applies Key and provider namespace to Codex client metadata
@@ -283,8 +287,8 @@ func (p *wsPassthroughAdapter) PrepareDial(ctx context.Context, body []byte, pro
 	// This parse supplies diagnostic labels after endpoint preparation; a failure
 	// keeps placeholders while the prepared dial URL remains available for execution.
 	if parsedURL, parseErr := url.Parse(wsURL); parseErr == nil && parsedURL != nil {
-		wsHost = gatewayprovider.NormalizeOpenAIWSLogValue(parsedURL.Host)
-		wsPath = gatewayprovider.NormalizeOpenAIWSLogValue(parsedURL.Path)
+		wsHost = transport.NormalizeOpenAIWSLogValue(parsedURL.Host)
+		wsPath = transport.NormalizeOpenAIWSLogValue(parsedURL.Path)
 	}
 	logOpenAIWSV2Passthrough(
 		"relay_dial_start provider_id=%d ws_host=%s ws_path=%s proxy_enabled=%v",
@@ -296,7 +300,7 @@ func (p *wsPassthroughAdapter) PrepareDial(ctx context.Context, body []byte, pro
 
 	isCodexCLI := false
 	if p.request != nil {
-		isCodexCLI = openai.IsCodexOfficialClientByHeaders(p.request.GetHeader("User-Agent"), p.request.GetHeader("originator"))
+		isCodexCLI = clientmeta.IsCodexOfficialClientByHeaders(p.request.GetHeader("User-Agent"), p.request.GetHeader("originator"))
 	}
 	if p.service.Options != nil && p.service.Requests.Options.ForceCLI {
 		isCodexCLI = true
@@ -304,8 +308,8 @@ func (p *wsPassthroughAdapter) PrepareDial(ctx context.Context, body []byte, pro
 	turnState := ""
 	turnMetadata := ""
 	if p.request != nil {
-		turnState = strings.TrimSpace(p.request.GetHeader(openAIWSTurnStateHeader))
-		turnMetadata = strings.TrimSpace(p.request.GetHeader(openai.WSTurnMetadataHeader))
+		turnState = strings.TrimSpace(p.request.GetHeader(openaicore.CodexTurnStateHeader))
+		turnMetadata = strings.TrimSpace(p.request.GetHeader(clientmeta.CodexTurnMetadataHeader))
 	}
 	headers, _, buildHdrErr := p.service.buildOpenAIWSHeaders(
 		ctx,
@@ -372,7 +376,7 @@ func (p *wsPassthroughAdapter) DialOnce(ctx context.Context) (gatewayws.DialResu
 		return gatewayws.DialResult{PreparationError: true}, errors.New("openai ws passthrough upstream connection does not support frame relay")
 	}
 	result.Conn = openAIWSCoreFrames{frames}
-	logOpenAIWSV2Passthrough("relay_dial_ok provider_id=%d status_code=%d upstream_request_id=%s", p.provider.Record.ID, status, gatewayprovider.OpenAIWSHeaderValueForLog(handshake, "x-request-id"))
+	logOpenAIWSV2Passthrough("relay_dial_ok provider_id=%d status_code=%d upstream_request_id=%s", p.provider.Record.ID, status, transport.OpenAIWSHeaderValueForLog(handshake, "x-request-id"))
 	return result, nil
 }
 
@@ -404,14 +408,14 @@ func (p *wsPassthroughAdapter) Recover(ctx context.Context) error {
 // after its credential-recovery opportunity, so the selected presentation
 // describes the final initial dial failure.
 func (p *wsPassthroughAdapter) DialFailure(ctx context.Context, model string, result gatewayws.DialResult, err error) error {
-	logOpenAIWSV2Passthrough("relay_dial_failed provider_id=%d status_code=%d err=%s", p.provider.Record.ID, result.Status, gatewayprovider.TruncateOpenAIWSLogValue(err.Error(), gatewayprovider.OpenAIWSLogValueMaxLen))
+	logOpenAIWSV2Passthrough("relay_dial_failed provider_id=%d status_code=%d err=%s", p.provider.Record.ID, result.Status, transport.TruncateOpenAIWSLogValue(err.Error(), transport.OpenAIWSLogValueMaxLen))
 	failure := &openai.WSDialError{StatusCode: result.Status, ResponseHeaders: upstreamcore.CloneHeader(result.Headers), ResponseBody: result.Body, Err: err}
 	decision := p.service.handleOpenAIWSDialTransientFailure(ctx, p.provider, model, failure)
 	if result.Status != 0 && decision.ShouldReturnGenericError() {
 		return openAIWSGenericPolicyCloseError(result.Status)
 	}
-	if result.Status != 0 && decision.ShouldFailoverWithDefaults(gatewayprovider.ExecutionErrorPolicy(p.provider), result.Status, result.Status == http.StatusTooManyRequests, p.service.shouldFailoverOpenAIWSError(p.provider, result.Status, result.Body)) {
-		return gatewayprovider.NewOpenAIUpstreamFailure(result.Status, result.Headers, result.Body, upstreamcore.ExtractErrorMessage(result.Body), decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(p.provider), result.Status))
+	if result.Status != 0 && decision.ShouldFailoverWithDefaults(health.ExecutionErrorPolicy(p.provider), result.Status, result.Status == http.StatusTooManyRequests, p.service.shouldFailoverOpenAIWSError(p.provider, result.Status, result.Body)) {
+		return health.NewOpenAIUpstreamFailure(p.provider, result.Status, result.Headers, result.Body, upstreamcore.ExtractErrorMessage(result.Body), decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(p.provider), result.Status))
 	}
 	return p.service.mapOpenAIWSPassthroughDialError(err, result.Status, result.Headers)
 }
@@ -466,18 +470,18 @@ func (p *wsPassthroughAdapter) NormalizeTerminal(event string) string {
 // completion. It follows ResponseObserver's accepted labels, maps fast to
 // priority, and returns empty for absent or unrecognized tier evidence.
 func (p *wsPassthroughAdapter) NormalizeTier(tier string) string {
-	return forwardcore.NormalizeObservedOpenAIServiceTier(tier)
+	return requeststate.NormalizeObservedOpenAIServiceTier(tier)
 }
 
 // Warning returns copied-body observations for error, failed and incomplete
 // event frames. Other labels or empty bytes return nil; callers retain the
 // warning before any later client model or capacity-code presentation.
-func (p *wsPassthroughAdapter) Warning(event string, body []byte) *forwardcore.UpstreamWarning {
+func (p *wsPassthroughAdapter) Warning(event string, body []byte) *gatewayexecution.UpstreamWarning {
 	warning := buildOpenAIWSUpstreamWarning(event, body)
 	if warning == nil {
 		return nil
 	}
-	return &forwardcore.UpstreamWarning{StatusCode: warning.StatusCode, Message: warning.Message, ResponseBody: warning.ResponseBody}
+	return &gatewayexecution.UpstreamWarning{StatusCode: warning.StatusCode, Message: warning.Message, ResponseBody: warning.ResponseBody}
 }
 
 // BeforeWrite inspects provider failure policy before a relay frame is
@@ -504,17 +508,19 @@ func (p *wsPassthroughAdapter) BeforeWrite(ctx context.Context, routingModel str
 			return openAIWSGenericPolicyCloseError(terminalPolicy.StatusCode)
 		}
 		if !wroteDownstream && terminalPolicy.Decision.ShouldFailoverWithDefaults(
-			gatewayprovider.ExecutionErrorPolicy(p.provider),
+			health.ExecutionErrorPolicy(p.provider),
 			terminalPolicy.StatusCode,
 			false,
 			p.service.shouldFailoverOpenAIWSError(p.provider, terminalPolicy.StatusCode, payload),
 		) {
-			return gatewayprovider.NewOpenAIUpstreamFailure(
+			p.observeFailover(terminalPolicy.StatusCode, payload)
+			return health.NewOpenAIUpstreamFailure(
+				p.provider,
 				terminalPolicy.StatusCode,
 				handshakeHeaders,
 				payload,
 				openai.ExtractOpenAISSEErrorMessage(payload),
-				terminalPolicy.Decision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(p.provider), terminalPolicy.StatusCode),
+				terminalPolicy.Decision.RetryableOnSameProvider(health.ExecutionErrorPolicy(p.provider), terminalPolicy.StatusCode),
 			)
 		}
 	}
@@ -532,7 +538,7 @@ func (p *wsPassthroughAdapter) BeforeWrite(ctx context.Context, routingModel str
 		}
 		defaultFailover := p.service.shouldFailoverOpenAIWSError(p.provider, errorStatus, payload)
 		if errorStatus == 0 || !errorDecision.ShouldFailoverWithDefaults(
-			gatewayprovider.ExecutionErrorPolicy(p.provider),
+			health.ExecutionErrorPolicy(p.provider),
 			errorStatus,
 			errorStatus == http.StatusTooManyRequests,
 			defaultFailover,
@@ -542,14 +548,16 @@ func (p *wsPassthroughAdapter) BeforeWrite(ctx context.Context, routingModel str
 		logOpenAIWSV2Passthrough(
 			"relay_error_failover provider_id=%d status=%d err_code=%s err_type=%s err_message=%s",
 			p.provider.Record.ID,
-			errorStatus, gatewayprovider.TruncateOpenAIWSLogValue(errCodeRaw, gatewayprovider.OpenAIWSLogValueMaxLen), gatewayprovider.TruncateOpenAIWSLogValue(errTypeRaw, gatewayprovider.OpenAIWSLogValueMaxLen), gatewayprovider.TruncateOpenAIWSLogValue(errMsgRaw, gatewayprovider.OpenAIWSLogValueMaxLen),
+			errorStatus, transport.TruncateOpenAIWSLogValue(errCodeRaw, transport.OpenAIWSLogValueMaxLen), transport.TruncateOpenAIWSLogValue(errTypeRaw, transport.OpenAIWSLogValueMaxLen), transport.TruncateOpenAIWSLogValue(errMsgRaw, transport.OpenAIWSLogValueMaxLen),
 		)
-		return gatewayprovider.NewOpenAIUpstreamFailure(
+		p.observeFailover(errorStatus, payload)
+		return health.NewOpenAIUpstreamFailure(
+			p.provider,
 			errorStatus,
 			handshakeHeaders,
 			append([]byte(nil), payload...),
 			errMsgRaw,
-			errorDecision.RetryableOnSameProvider(gatewayprovider.ExecutionErrorPolicy(p.provider), errorStatus),
+			errorDecision.RetryableOnSameProvider(health.ExecutionErrorPolicy(p.provider), errorStatus),
 		)
 	}
 	return nil
@@ -562,12 +570,6 @@ func (p *wsPassthroughAdapter) BeforeWrite(ctx context.Context, routingModel str
 func (p *wsPassthroughAdapter) RelayClose(exit gatewayws.RelayExit, completed int) (int, string, bool) {
 	status, reason, ok := openAIWSPassthroughRelayClientClose(openaiwsv2.RelayExit{Stage: exit.Stage, Err: exit.Err, Graceful: exit.Graceful, WroteDownstream: exit.WroteDownstream}, completed)
 	return int(status), reason, ok
-}
-
-// CloseError constructs the HTTP adapter's WS close instruction around the
-// supplied cause.
-func (p *wsPassthroughAdapter) CloseError(status int, reason string, err error) error {
-	return gatewayhttp.NewOpenAIWSClientCloseError(coderws.StatusCode(status), reason, err)
 }
 
 // FirstOutputFailure delegates timeout observation and provider feedback to
@@ -592,7 +594,7 @@ func (p *wsPassthroughAdapter) Log(message string) { logOpenAIWSV2Passthrough("%
 // before adding an ellipsis. Nonpositive limits keep normalized text intact;
 // byte truncation can split a UTF-8 encoding.
 func (p *wsPassthroughAdapter) Truncate(message string, limit int) string {
-	return gatewayprovider.TruncateOpenAIWSLogValue(message, limit)
+	return transport.TruncateOpenAIWSLogValue(message, limit)
 }
 
 // ClosedError returns the upstream connection-closed sentinel for absent relay
