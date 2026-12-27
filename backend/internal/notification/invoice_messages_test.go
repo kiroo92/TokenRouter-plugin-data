@@ -20,7 +20,7 @@ import (
 // content preserves the total and safely escapes the applicant's company title.
 func TestInvoiceIssuedEmailRendersTotalsAndProtectedEntry(t *testing.T) {
 	repo := mailtest.NewMemorySettings()
-	require.NoError(t, repo.Set(t.Context(), settings.SettingKeyFrontendURL,"https://console.example"))
+	require.NoError(t, repo.Set(t.Context(), settings.SettingKeyFrontendURL, "https://console.example"))
 	sender := &localeDelivery{}
 	service := NewNotificationEmailService(repo, sender)
 	input := InvoiceIssuedNotice{ID: 3, UserID: 7, Email: "buyer@example.com", Title: "Company <script>", Total: 190, Locale: "zh-Hans"}
