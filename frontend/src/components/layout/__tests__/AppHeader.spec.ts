@@ -42,9 +42,6 @@ vi.mock('@/stores/auth', () => ({
 vi.mock('@/stores/onboarding', () => ({
   useOnboardingStore: () => ({ replay: vi.fn() }),
 }))
-vi.mock('@/stores/app', () => ({
-  useAppStore: () => ({ cachedPublicSettings: state.settings }),
-}))
 vi.mock('@/composables/useBalanceDisplay', () => ({
   useBalanceDisplay: () => ({ formatBalanceAmount: () => '0', balanceUnitSymbol: '$' }),
 }))
