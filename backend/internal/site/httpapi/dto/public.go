@@ -101,6 +101,7 @@ type (
 		CreativeEnabled             bool                             `json:"creative_enabled"`                // creative studio availability
 		Version                     string                           `json:"version"`                         // supplied build label
 		ShowUserID                  bool                             `json:"show_user_id"`                    // User ID display switch.
+		AnnualReportEnabled         bool                             `json:"annual_report_enabled"`           // year report availability
 		// ServerTimezone and ServerUTCOffset come from the service's injected
 		// calendar and configured label. The offset is read at response time so
 		// daylight-saving changes in that calendar are reflected in browser settings.

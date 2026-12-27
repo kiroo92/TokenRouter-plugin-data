@@ -123,6 +123,7 @@ func PublicInputKeys() []string {
 		"home_content",
 		"hide_ccs_import_button",
 		"show_user_id",
+		"annual_report_enabled",
 		"purchase_subscription_enabled",
 		"purchase_subscription_url",
 		"table_default_page_size",

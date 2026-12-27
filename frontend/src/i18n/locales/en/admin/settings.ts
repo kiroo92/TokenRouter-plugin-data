@@ -230,6 +230,13 @@ export default {
         'If the window and bucket size would produce more than 720 bars, the backend widens the bucket size automatically.',
     },
     features: {
+      annualReport: {
+        title: 'Year in review',
+        description: 'Controls the year in review page and its one-time invitation.',
+        enabled: 'Enable year in review',
+        enabledHint:
+          'When on, users with usage are invited once from the console. When off, there is no popup and the page cannot be opened. Off by default.',
+      },
       userId: {
         title: 'User ID',
         description: 'Control account identifier visibility.',

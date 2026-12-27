@@ -1,0 +1,317 @@
+/*
+ * annual.css holds the shared motion vocabulary and layout primitives of the
+ * standalone year report. Everything is namespaced under .annual because the
+ * page is a fixed single-theme canvas outside the console shell.
+ */
+.annual {
+  --annual-blue: #1464da;
+  --annual-cream: #fff9ec;
+  --annual-navy: #0c1e37;
+  --annual-ice: #a1d5ff;
+  --annual-sun: #ffb547;
+  --annual-muted: #425777;
+  --annual-front: 2;
+  --annual-chrome: 3;
+  --annual-wave-ease: cubic-bezier(0.76, 0, 0.24, 1);
+  --annual-out: cubic-bezier(0.16, 1, 0.3, 1);
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  background: var(--annual-navy);
+  font-family: 'Plus Jakarta Sans Variable', 'Noto Sans SC Variable', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.annual .stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.annual .slide,
+.annual .scene,
+.annual .scene > svg.art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.annual .scene > svg.art {
+  display: block;
+  overflow: hidden;
+}
+
+.annual .slide > svg.crest {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  width: 100%;
+  height: 56px;
+  margin-bottom: -1px;
+}
+
+.annual .flood-enter-active,
+.annual .drain-leave-active {
+  z-index: var(--annual-front);
+  transition: transform 0.85s var(--annual-wave-ease);
+}
+
+.annual .flood-leave-active,
+.annual .drain-enter-active {
+  transition: opacity 0.85s;
+}
+
+.annual .flood-enter-from,
+.annual .drain-leave-to {
+  transform: translateY(calc(100% + 60px));
+}
+
+/* Text sits on the same design units as the illustration behind it. */
+.annual .at {
+  position: absolute;
+  margin: 0;
+  color: var(--annual-cream);
+}
+
+.annual .headline {
+  font-weight: 800;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.annual .ink-navy {
+  color: var(--annual-navy);
+}
+
+.annual .ink-muted {
+  color: var(--annual-muted);
+}
+
+.annual .ink-ice {
+  color: var(--annual-ice);
+}
+
+.annual .accent {
+  color: var(--annual-sun);
+}
+
+.annual .a {
+  animation-duration: 1s;
+  animation-fill-mode: both;
+  animation-delay: calc(var(--base, 0s) + var(--d, 0s));
+  animation-timing-function: var(--annual-out);
+}
+
+.annual .rise {
+  animation-name: annual-rise;
+}
+
+.annual .pop {
+  animation-name: annual-pop;
+  animation-duration: 0.7s;
+  animation-timing-function: cubic-bezier(0.3, 1.7, 0.5, 1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.annual .enter {
+  animation-name: annual-enter;
+  animation-duration: 1.5s;
+  animation-timing-function: cubic-bezier(0.2, 1.1, 0.3, 1);
+}
+
+.annual .peek {
+  animation-name: annual-peek;
+  animation-duration: 1.4s;
+  animation-timing-function: cubic-bezier(0.25, 1.35, 0.4, 1);
+}
+
+.annual .surge {
+  animation-name: annual-surge;
+  animation-duration: 1.5s;
+  animation-timing-function: cubic-bezier(0.25, 1.3, 0.4, 1);
+}
+
+.annual .drop {
+  animation-name: annual-drop;
+  animation-duration: 1.1s;
+  animation-timing-function: cubic-bezier(0.25, 1.25, 0.4, 1);
+}
+
+.annual .lift {
+  animation-name: annual-lift;
+  animation-duration: 2s;
+}
+
+.annual .draw {
+  animation-name: annual-draw;
+  animation-duration: 1.1s;
+}
+
+.annual .sunup {
+  animation-name: annual-sunup;
+  animation-duration: 2.4s;
+}
+
+.annual .bob {
+  animation: annual-bob var(--t, 4.6s) ease-in-out calc(var(--p, 0s) * -1) infinite alternate;
+}
+
+.annual .breathe {
+  animation: annual-breathe 4.2s ease-in-out infinite alternate;
+}
+
+.annual .blink {
+  animation: annual-blink 4.6s 2s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.annual .drift {
+  animation: annual-drift var(--t, 9s) linear infinite;
+}
+
+.annual .cloud {
+  animation: annual-cloud var(--t, 26s) ease-in-out infinite alternate;
+}
+
+.annual .zz {
+  animation: annual-zz 3.6s ease-out var(--d, 0s) infinite both;
+}
+
+.annual .twinkle {
+  animation: annual-twinkle 2.8s ease-in-out var(--d, 0s) infinite alternate;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes annual-rise {
+  from {
+    opacity: 0;
+    transform: translateY(34px);
+  }
+}
+
+@keyframes annual-pop {
+  from {
+    opacity: 0;
+    transform: scale(0);
+  }
+}
+
+@keyframes annual-enter {
+  from {
+    transform: translateX(620px);
+  }
+}
+
+@keyframes annual-peek {
+  from {
+    transform: translateY(240px);
+  }
+}
+
+@keyframes annual-surge {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes annual-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-520px) rotate(-24deg);
+  }
+}
+
+@keyframes annual-lift {
+  from {
+    transform: translateY(520px);
+  }
+}
+
+@keyframes annual-draw {
+  from {
+    opacity: 0;
+    stroke-dashoffset: var(--len);
+  }
+}
+
+@keyframes annual-sunup {
+  from {
+    opacity: 0;
+    transform: translateY(260px);
+  }
+}
+
+@keyframes annual-bob {
+  from {
+    transform: translateY(-5px);
+  }
+  to {
+    transform: translateY(6px);
+  }
+}
+
+@keyframes annual-breathe {
+  to {
+    transform: translateY(9px);
+  }
+}
+
+@keyframes annual-blink {
+  0%,
+  93%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes annual-drift {
+  to {
+    transform: translateX(calc(var(--len) * -1));
+  }
+}
+
+@keyframes annual-cloud {
+  to {
+    transform: translateX(90px);
+  }
+}
+
+@keyframes annual-zz {
+  0% {
+    opacity: 0;
+    transform: translate(-18px, 30px) scale(0.5);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(26px, -46px) scale(1.15);
+  }
+}
+
+@keyframes annual-twinkle {
+  from {
+    opacity: 0.35;
+    transform: scale(0.45);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .annual * {
+    animation-duration: 0.01s !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+  }
+}

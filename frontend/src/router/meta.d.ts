@@ -42,6 +42,9 @@ declare module 'vue-router' {
     // leaves the protected route accessible.
     requiresTeam?: boolean // Team feature availability check.
 
+    // requiresAnnualReport admits navigation only when the year report is switched on;
+    // unavailable settings keep it closed.
+    requiresAnnualReport?: boolean // Year report availability check flag.
     // requiresUsageRanking rejects a loaded false ranking flag, while an unavailable
     // settings request leaves its availability unknown.
     requiresUsageRanking?: boolean // Usage-ranking availability check flag.

@@ -121,6 +121,8 @@ export interface PublicSettings {
   // Older public settings can omit show_user_id; consumers show account identifiers
   // only when the switch is true.
   show_user_id?: boolean // Account identifier display switch.
+  // Missing on older servers, which keeps the year report closed.
+  annual_report_enabled?: boolean // Year report availability.
   hide_ccs_import_button: boolean // CCS import hiding switch.
   payment_enabled: boolean // Payment checkout availability.
   team_enabled?: boolean // Team feature availability.

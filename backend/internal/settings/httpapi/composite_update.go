@@ -1393,6 +1393,7 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		HomeContent:                            req.HomeContent,
 		HideCcsImportButton:                    req.HideCcsImportButton,
 		ShowUserID:                             boolValueOrDefault(req.ShowUserID, previousSettings.ShowUserID),
+		AnnualReportEnabled:                    boolValueOrDefault(req.AnnualReportEnabled, previousSettings.AnnualReportEnabled),
 		PurchaseSubscriptionEnabled:            purchaseEnabled,
 		PurchaseSubscriptionURL:                purchaseURL,
 		TableDefaultPageSize:                   req.TableDefaultPageSize,

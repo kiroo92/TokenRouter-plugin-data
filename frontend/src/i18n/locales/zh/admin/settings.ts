@@ -210,6 +210,13 @@ export default {
       bucketLimitHint: '如果窗口和粒度会产生超过 720 根柱子，后端会自动放大单柱时间窗口。',
     },
     features: {
+      annualReport: {
+        title: '年度总结',
+        description: '控制年度总结页面和首次弹窗是否开放。',
+        enabled: '启用年度总结',
+        enabledHint:
+          '开启后，有用量的用户进入控制台时弹窗提示一次；关闭后不弹窗，页面也无法访问。默认关闭。',
+      },
       userId: {
         title: '用户 ID',
         description: '管理用户 ID 的展示。',

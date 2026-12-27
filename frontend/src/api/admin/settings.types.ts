@@ -301,6 +301,7 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   doc_url: string // Configured doc url.
   home_content: string // Configured home content.
   show_user_id: boolean // Account identifier display switch.
+  annual_report_enabled: boolean // Year report availability.
   hide_ccs_import_button: boolean // Hide ccs import button.
   table_default_page_size: number // Table default page size.
   table_page_size_options: number[] // Table page size options.
@@ -605,6 +606,7 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   doc_url?: string // Requested doc url.
   home_content?: string // Requested home content.
   show_user_id?: boolean // Requested account identifier visibility.
+  annual_report_enabled?: boolean // Requested year report availability.
   hide_ccs_import_button?: boolean // Hide ccs import button.
   table_default_page_size?: number // Table default page size.
   table_page_size_options?: number[] // Table page size options.

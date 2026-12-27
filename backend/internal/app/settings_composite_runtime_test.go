@@ -469,7 +469,7 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 299, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 300, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
 }
 
@@ -2306,6 +2306,30 @@ func TestSettingsShowUserIDDefaultsAndPartialUpdates(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Equal(t, "false", repo.values[site.SettingKeyShowUserID])
 	require.Contains(t, response.Body.String(), `"show_user_id":false`)
+}
+
+// TestSettingsAnnualReportDefaultsOffAndSurvivesPartialUpdates keeps the year report
+// closed until an administrator opens it, and unrelated updates leave it unchanged.
+func TestSettingsAnnualReportDefaultsOffAndSurvivesPartialUpdates(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{})
+	response := doUpdateSettings(t, h, map[string]any{}, nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), `"annual_report_enabled":false`)
+
+	response = doUpdateSettings(t, h, map[string]any{"annual_report_enabled": true}, nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, "true", repo.values[site.SettingKeyAnnualReportEnabled])
+	require.Contains(t, response.Body.String(), `"annual_report_enabled":true`)
+
+	response = doUpdateSettings(t, h, map[string]any{"contact_info": "support@example.test"}, nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, "true", repo.values[site.SettingKeyAnnualReportEnabled])
+	require.Contains(t, response.Body.String(), `"annual_report_enabled":true`)
+
+	response = doUpdateSettings(t, h, map[string]any{"annual_report_enabled": false}, nil)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, "false", repo.values[site.SettingKeyAnnualReportEnabled])
+	require.Contains(t, response.Body.String(), `"annual_report_enabled":false`)
 }
 
 // TestUpdateSettingsMarketplaceThresholds checks that a partial save preserves

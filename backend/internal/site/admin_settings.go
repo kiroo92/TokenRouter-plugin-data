@@ -31,6 +31,7 @@ type AdminSettings struct {
 	FrontendURL         string `json:"frontend_url"`           // deployment frontend address
 	HideCcsImportButton bool   `json:"hide_ccs_import_button"` // hide import action
 	ShowUserID          bool   `json:"show_user_id"`           // User ID display switch.
+	AnnualReportEnabled bool   `json:"annual_report_enabled"`  // year report availability
 	HomeContent         string `json:"home_content"`           // homepage HTML or link
 	HomeFeaturedModels  string `json:"home_featured_models"`   // featured model JSON
 	// LoginAgreementDocuments carries normalized legal documents; reading and
@@ -106,6 +107,7 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	updates[SettingKeyHomeContent] = settings.HomeContent
 	updates[SettingKeyHideCcsImportButton] = strconv.FormatBool(settings.HideCcsImportButton)
 	updates[SettingKeyShowUserID] = strconv.FormatBool(settings.ShowUserID)
+	updates[SettingKeyAnnualReportEnabled] = strconv.FormatBool(settings.AnnualReportEnabled)
 	updates[SettingKeyPurchaseSubscriptionEnabled] = strconv.FormatBool(settings.PurchaseSubscriptionEnabled)
 	updates[SettingKeyPurchaseSubscriptionURL] = strings.TrimSpace(settings.PurchaseSubscriptionURL)
 	tableDefaultPageSize, tablePageSizeOptions := NormalizeTablePreferences(
@@ -157,6 +159,7 @@ func ReadAdminSettings(settings map[string]string) *AdminSettings {
 	result.HomeContent = settings[SettingKeyHomeContent]
 	result.HideCcsImportButton = settings[SettingKeyHideCcsImportButton] == "true"
 	result.ShowUserID = settings[SettingKeyShowUserID] == "true"
+	result.AnnualReportEnabled = settings[SettingKeyAnnualReportEnabled] == "true"
 	result.PurchaseSubscriptionEnabled = settings[SettingKeyPurchaseSubscriptionEnabled] == "true"
 	result.PurchaseSubscriptionURL = strings.TrimSpace(settings[SettingKeyPurchaseSubscriptionURL])
 	result.CustomMenuItems = settings[SettingKeyCustomMenuItems]

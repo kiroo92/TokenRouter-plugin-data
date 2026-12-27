@@ -150,6 +150,7 @@ export function installRouteGuards(router: Router): void {
       to.meta.requiresRiskControl ||
       to.meta.requiresTeam ||
       to.meta.requiresUsageRanking ||
+      to.meta.requiresAnnualReport ||
       to.meta.requiresCreative ||
       to.meta.requiresAffiliate
     if (requiresPublicFeature && !appStore.publicSettingsLoaded) {
@@ -176,6 +177,15 @@ export function installRouteGuards(router: Router): void {
     }
 
     if (to.meta.requiresTeam && !resolveFeatureEnabled(settings?.team_enabled, failOpen)) {
+      next(authStore.isAdmin ? '/admin/settings' : '/dashboard')
+      return
+    }
+
+    // The switch closes the report for administrators too.
+    if (
+      to.meta.requiresAnnualReport &&
+      !resolveFeatureEnabled(settings?.annual_report_enabled, failClose)
+    ) {
       next(authStore.isAdmin ? '/admin/settings' : '/dashboard')
       return
     }

@@ -51,6 +51,7 @@ export type FeaturesSettingsForm = Pick<
   | 'bstats_log_response_status_text'
   | 'team_enabled'
   | 'show_user_id'
+  | 'annual_report_enabled'
 >
 
 /**

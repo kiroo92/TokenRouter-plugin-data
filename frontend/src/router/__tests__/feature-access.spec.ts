@@ -56,6 +56,37 @@ beforeEach(async () => {
 })
 
 describe('feature route guard', () => {
+  // Direct year links must survive the sign-in redirect. Authorization comes
+  // from the normal user route and does not depend on a visible sidebar item.
+  it('keeps the annual report private and preserves the requested year', async () => {
+    const path = '/annual-report?year=2026'
+    expect(getRouter().resolve(path).name).toBe('AnnualReport')
+    authStore.isAuthenticated = false
+    const guest = runGuard(path)
+    await guest.navigation
+    expect(guest.next).toHaveBeenCalledWith({ path: '/login', query: { redirect: path } })
+    authStore.isAuthenticated = true
+    appStore.cachedPublicSettings = { annual_report_enabled: true }
+    appStore.publicSettingsLoaded = true
+    const member = runGuard(path)
+    await member.navigation
+    expect(member.next).toHaveBeenCalledWith()
+  })
+
+  // The switch closes the report for everyone, administrators included.
+  it.each([
+    [false, '/dashboard'],
+    [true, '/admin/settings'],
+  ])('rejects the annual report while it is switched off (admin %s)', async (admin, target) => {
+    authStore.isAuthenticated = true
+    authStore.isAdmin = admin
+    appStore.cachedPublicSettings = { annual_report_enabled: false }
+    appStore.publicSettingsLoaded = true
+    const visit = runGuard('/annual-report')
+    await visit.navigation
+    expect(visit.next).toHaveBeenCalledWith(target)
+  })
+
   // The first purchase navigation arrives before public settings are available.
   // Navigation waits for the pending settings request and uses the enabled
   // response when it arrives.

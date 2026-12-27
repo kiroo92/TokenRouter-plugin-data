@@ -1,5 +1,19 @@
 <template>
   <SettingsCard
+    :title="t('admin.settings.features.annualReport.title')"
+    :description="t('admin.settings.features.annualReport.description')"
+  >
+    <SettingsSection>
+      <SettingToggleRow
+        id="annual-report-enabled"
+        v-model="form.annual_report_enabled"
+        :label="t('admin.settings.features.annualReport.enabled')"
+        :hint="t('admin.settings.features.annualReport.enabledHint')"
+      />
+    </SettingsSection>
+  </SettingsCard>
+
+  <SettingsCard
     :title="t('admin.settings.features.userId.title')"
     :description="t('admin.settings.features.userId.description')"
   >

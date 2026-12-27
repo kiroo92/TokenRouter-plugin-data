@@ -36,6 +36,7 @@
 
 | 领域 | 页面私有归属 | 共享组件或工具归属 |
 | --- | --- | --- |
+| 年度总结 | 开关开启且登录后由 `/annual-report` 访问（`?year=` 指定年份，1、2 月默认上一年），按屏翻页。邀请弹窗在 `components/annual/`，年份与已读规则在 `utils/annualPeriod.ts`。页面私有模块在 `views/user/annual/`：`report.ts` 汇总、`titles.ts` 称号规则、`scenes/` 场景、`shareCard.ts` 分享图 | 月度与总量取逐月 `/usage/stats`，模型取仪表盘模型接口，日历与时段取[仪表盘趋势](../interfaces/http_api.md#user_dashboard_trend)（受小时与原始记录留存限制）。重置卡限本人。分享图本地生成，只带邀请链接，不带金额 |
 | 凭据列表 | API 密钥页和 MCP 管理页各自维护筛选条件、接入范围和创建流程 | `components/keys/CredentialListToolbar.vue` 统一搜索、筛选和操作区。搜索内容即时写回，服务端查询使用防抖后的搜索事件 |
 | 范围切换 | 各列表页按需接入 | `components/common/ScopeSelector.vue`（桌面显示图标+当前范围，窄屏带无障碍名称的图标按钮）；`components/team/ScopeDropdown.vue` 维护个人/团队密钥 URL 状态，MCP 管理页复用同控件切换手工令牌与已授权应用 |
 | 导航与模型索引 | 侧栏仅负责渲染 | `components/layout/navigationItems.ts` 唯一定义角色入口、功能开关、自定义菜单和插件菜单，`components/layout/search/` 负责搜索排序；模型广场和全局搜索共用 `utils/marketplaceCatalog.ts` 的分组排序、品牌来源与按模型去重索引（见[全局搜索](frontend_ui_conventions.md#global_search)） |

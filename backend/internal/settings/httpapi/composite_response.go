@@ -156,6 +156,7 @@ func buildSystemSettingsResponse(
 		HomeContent:                                      settings.HomeContent,
 		HideCcsImportButton:                              settings.HideCcsImportButton,
 		ShowUserID:                                       settings.ShowUserID,
+		AnnualReportEnabled:                              settings.AnnualReportEnabled,
 		PurchaseSubscriptionEnabled:                      settings.PurchaseSubscriptionEnabled,
 		PurchaseSubscriptionURL:                          settings.PurchaseSubscriptionURL,
 		TableDefaultPageSize:                             settings.TableDefaultPageSize,

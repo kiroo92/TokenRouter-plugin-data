@@ -149,13 +149,13 @@ describe('App announcement popup visibility', () => {
     document.body.style.overflow = ''
   })
 
-  // An authenticated shell mounts at the root or named Home destination. The global
-  // announcement popup stays absent on both public-facing destinations after
-  // asynchronous mounting work settles.
+  // Direct annual links and landing pages keep the global announcement popup
+  // hidden, even after asynchronous shell initialization completes.
   it.each([
     ['/', undefined],
     ['/home', 'Home'],
-  ])('已登录用户访问门面路由 %s 时不挂载公告弹窗', async (path, name) => {
+    ['/annual-report', 'AnnualReport'],
+  ])('已登录用户访问独立页面 %s 时不挂载公告弹窗', async (path, name) => {
     const wrapper = mountApp(path, name)
     await flushPromises()
 

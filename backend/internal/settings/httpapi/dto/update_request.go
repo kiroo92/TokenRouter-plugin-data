@@ -197,6 +197,8 @@ type UpdateSettingsRequest struct {
 	// ShowUserID updates account identifier visibility when supplied; nil leaves
 	// the stored switch unchanged during unrelated administrator settings updates.
 	ShowUserID *bool `json:"show_user_id"` // User ID display switch.
+	// AnnualReportEnabled opens the year report; nil leaves the stored switch unchanged.
+	AnnualReportEnabled *bool `json:"annual_report_enabled"` // year report availability
 	// PurchaseSubscriptionEnabled and PurchaseSubscriptionURL use the prior
 	// Snapshot when nil. Enabled purchase requires a nonempty absolute HTTP(S) URL,
 	// while supplied URLs are validated even when the entry is disabled.

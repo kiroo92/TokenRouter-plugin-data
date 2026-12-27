@@ -7,6 +7,18 @@ import type { RouteRecordRaw } from 'vue-router'
 // userRoutes supplies the ordered records for this navigation area to the application router.
 export const userRoutes: RouteRecordRaw[] = [
   { path: '/channel-monitor', redirect: '/models' },
+  // Direct links open the personal report without a console navigation entry.
+  {
+    path: '/annual-report',
+    name: 'AnnualReport',
+    component: () => import('@/views/user/AnnualReportView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      requiresAnnualReport: true,
+      titleKey: 'annualReport.title',
+    },
+  },
   {
     path: '/ext/:pluginId/:subpath(.*)*',
     name: 'PluginPage',

@@ -62,6 +62,7 @@ const (
 	SettingKeyTableDefaultPageSize        = "table_default_page_size"
 	SettingKeyTablePageSizeOptions        = "table_page_size_options"
 	SettingKeyShowUserID                  = "show_user_id"
+	SettingKeyAnnualReportEnabled         = "annual_report_enabled"
 )
 
 // PublicSource supplies display strings and module-interpreted browser settings from storage.
@@ -284,6 +285,7 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 		HomeContent:                 settings[SettingKeyHomeContent],
 		HideCcsImportButton:         settings[SettingKeyHideCcsImportButton] == "true",
 		ShowUserID:                  settings[SettingKeyShowUserID] == "true",
+		AnnualReportEnabled:         settings[SettingKeyAnnualReportEnabled] == "true",
 		PurchaseSubscriptionEnabled: settings[SettingKeyPurchaseSubscriptionEnabled] == "true",
 		PurchaseSubscriptionURL:     strings.TrimSpace(settings[SettingKeyPurchaseSubscriptionURL]),
 		TableDefaultPageSize:        tableDefaultPageSize,
@@ -645,6 +647,7 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 		GoogleOAuthClientID                 string                               `json:"google_oauth_client_id"`                  // browser Google identifier
 		Version                             string                               `json:"version,omitempty"`                       // source build label
 		ShowUserID                          bool                                 `json:"show_user_id"`                            // User ID display switch.
+		AnnualReportEnabled                 bool                                 `json:"annual_report_enabled"`                   // year report availability
 		// ServerTimezone and ServerUTCOffset combine the configured label with the
 		// injected calendar's current offset. The offset is computed when building
 		// injection so daylight-saving changes can affect later HTML responses.
@@ -708,6 +711,7 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 		HomeContent:                         settings.HomeContent,
 		HideCcsImportButton:                 settings.HideCcsImportButton,
 		ShowUserID:                          settings.ShowUserID,
+		AnnualReportEnabled:                 settings.AnnualReportEnabled,
 		PurchaseSubscriptionEnabled:         settings.PurchaseSubscriptionEnabled,
 		PurchaseSubscriptionURL:             settings.PurchaseSubscriptionURL,
 		TableDefaultPageSize:                settings.TableDefaultPageSize,
@@ -1014,6 +1018,7 @@ func PublicValueKeys() []string {
 		settingscore.SettingKeyForceEmailOnThirdPartySignup,
 		SettingKeyHideCcsImportButton,
 		SettingKeyShowUserID,
+		SettingKeyAnnualReportEnabled,
 		SettingKeyHomeContent,
 		SettingKeyHomeFeaturedModels,
 		settingscore.SettingKeyInvitationCodeEnabled,

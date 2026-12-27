@@ -175,6 +175,7 @@ type SystemSettings struct {
 	HomeContent                 string                          `json:"home_content"`                    // source custom homepage content
 	HideCcsImportButton         bool                            `json:"hide_ccs_import_button"`          // CCS import control visibility switch
 	ShowUserID                  bool                            `json:"show_user_id"`                    // User ID display switch.
+	AnnualReportEnabled         bool                            `json:"annual_report_enabled"`           // year report availability
 	PurchaseSubscriptionEnabled bool                            `json:"purchase_subscription_enabled"`   // subscription purchase entry switch
 	PurchaseSubscriptionURL     string                          `json:"purchase_subscription_url"`       // subscription purchase destination address
 	TableDefaultPageSize        int                             `json:"table_default_page_size"`         // default table row count

@@ -5,6 +5,7 @@ import Toast from '@/components/common/Toast.vue'
 import NavigationProgress from '@/components/common/NavigationProgress.vue'
 import { applyDocumentTitle } from '@/router/title'
 import AnnouncementPopup from '@/components/announcements/AnnouncementPopup.vue'
+import AnnualReportPopup from '@/components/annual/AnnualReportPopup.vue'
 import GlobalSearchPalette from '@/components/layout/search/GlobalSearchPalette.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
@@ -24,7 +25,7 @@ import { usePluginsStore } from '@/stores/plugins'
 // open it through shared state.
 // It updates branding and document titles from reactive configuration, and refreshes
 // shared translated data when the locale changes. Announcement popups stay hidden on the
-// root destination and Home page.
+// root destination, Home page and standalone annual report.
 //
 // Authentication changes start subscription polling and announcement reads, while logout
 // or account switches clear user-scoped stores and module caches and cancel the delayed
@@ -48,8 +49,21 @@ const pluginsStore = usePluginsStore()
 let announcementTimerId: ReturnType<typeof setTimeout> | null = null
 
 // shouldShowAnnouncementPopup gates the global popup surface to console destinations
-// while leaving the root and named Home page without popup rendering.
-const shouldShowAnnouncementPopup = computed(() => route.path !== '/' && route.name !== 'Home')
+// while keeping standalone annual links free of console dialogs.
+const shouldShowAnnouncementPopup = computed(
+  () => route.path !== '/' && route.name !== 'Home' && route.name !== 'AnnualReport',
+)
+
+// The year report invitation appears on signed-in console pages once the switch is on.
+// Payment flows and authorization prompts are left alone.
+const shouldShowAnnualPopup = computed(
+  () =>
+    appStore.cachedPublicSettings?.annual_report_enabled === true &&
+    authStore.isAuthenticated &&
+    route.meta?.requiresAuth === true &&
+    route.name !== 'AnnualReport' &&
+    !/^\/(?:payment|purchase|admin\/mcp\/authorize)/.test(route.path),
+)
 
 // onLocaleChanged refreshes public settings after a language-change event and then
 // refreshes authenticated shared data. Announcement and subscription requests settle
@@ -206,4 +220,5 @@ onMounted(async () => {
   <GlobalSearchPalette />
   <Toast />
   <AnnouncementPopup v-if="shouldShowAnnouncementPopup" />
+  <AnnualReportPopup v-if="shouldShowAnnualPopup" />
 </template>

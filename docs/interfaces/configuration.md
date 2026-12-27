@@ -281,6 +281,8 @@ setup 与主服务共用配置文件查找规则（含 `CONFIG_FILE` 与 `/etc/t
 - 支付汇率：综合设置、独立支付设置与后台同步共用同一个更新协调器，自动报价不接收客户端回写，见[自动结算汇率](../domains/payments_and_entitlements.md#automatic_exchange_rates)。
 - 汇率出站：固定 HTTPS 端点，禁止重定向，遵循普通上游的 [DNS 校验](../operations/upstream_transport_security.md#目标与重定向校验)。复用 `outbound_proxy.url`，仅当代理初始化失败且 `allow_direct_on_error=true` 时允许改为直连。
 - 部分更新：支付配置部分更新区分"省略（保留原值）"与"显式清空（空切片、空 map、空串或 `false`）"，分阶段写入时后阶段缺省值不覆盖前阶段已持久化配置。
+- 同一页签的 `annual_report_enabled` 控制[年度总结](../architecture/frontend_modules.md)。缺键时默认关闭；关闭时不弹邀请，
+  `/annual-report` 对管理员和用户都不可访问。开启后，本年度有用量的账号在控制台收到一次邀请弹窗。
 - 管理员在“系统设置 → 功能开关”管理 `show_user_id`。缺键时默认关闭；开启后，右上角头像下拉菜单和个人资料显示当前登录用户的 `#ID`，点击可复制包含 `#` 的完整文本。综合设置 GET/PUT 读写该布尔字段，更新时省略字段会保留原值。公共设置 API 和 HTML 注入都返回展示开关，用户 ID 取自当前登录用户资料。
 - 敏感字段与容错：敏感字段在管理页返回掩码或空串，提交省略或空白保留原值。写库失败保持内存快照不变；写库成功但通知失败记录可观测错误，靠 TTL 或重载恢复。验证码设置一次批量读取，保证同请求一致。
 
