@@ -570,6 +570,12 @@
         {{ t('admin.settings.site.homeContentIframeWarning') }}
       </SettingsNotice>
       <SettingToggleRow
+        id="home-custom-page-enabled"
+        v-model="form.home_custom_page_enabled"
+        :label="t('admin.settings.site.homeCustomPage')"
+        :hint="t('admin.settings.site.homeCustomPageHint')"
+      />
+      <SettingToggleRow
         id="hide-ccs-import-button"
         v-model="form.hide_ccs_import_button"
         :label="t('admin.settings.site.hideCcsImportButton')"

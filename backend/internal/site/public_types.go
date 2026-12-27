@@ -76,6 +76,7 @@ type (
 		HideCcsImportButton     bool                             // hide import action
 		ShowUserID              bool                             // User ID display switch.
 		AnnualReportEnabled     bool                             // year report availability
+		HomeCustomPageEnabled   bool                             // custom home page selection
 
 		PurchaseSubscriptionEnabled bool   // subscription purchase switch
 		PurchaseSubscriptionURL     string // resolved purchase destination

@@ -487,6 +487,9 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	if before.HideCcsImportButton != after.HideCcsImportButton {
 		changed = append(changed, "hide_ccs_import_button")
 	}
+	if before.HomeCustomPageEnabled != after.HomeCustomPageEnabled {
+		changed = append(changed, "home_custom_page_enabled")
+	}
 	if before.AnnualReportEnabled != after.AnnualReportEnabled {
 		changed = append(changed, "annual_report_enabled")
 	}

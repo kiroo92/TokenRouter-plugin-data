@@ -181,6 +181,7 @@ export function createSettingsForm() {
     home_content: '',
     backend_mode_enabled: false,
     hide_ccs_import_button: false,
+    home_custom_page_enabled: false,
     payment_enabled: false,
     payment_invoice_enabled: true,
     payment_invoice_allowlist_enabled: false,

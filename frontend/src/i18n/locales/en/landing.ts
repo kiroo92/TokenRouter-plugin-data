@@ -6,6 +6,49 @@
 export default {
   // Home Page
   home: {
+    landing: {
+      title: 'One key\nfor frontier models',
+      lead: 'Leading models behind one endpoint. Requests move to another upstream on rate limits or errors, and you pay for what you use.',
+      scene: {
+        request: 'Request',
+      },
+      vendors: 'Models from these developers are available',
+      models: {
+        title: 'See models and rates before you use them',
+        description:
+          'Each group sets its own rate. Pick a group when you create a key, then check the charge for every request.',
+        rate: 'group rate',
+        viewAll: 'See all prices in the model marketplace',
+      },
+      connect: {
+        title: 'Send your first request in three steps',
+        apiKey: 'sk-your-key',
+        groupHint: 'The key’s group must include the model in the sample.',
+      },
+      abilities: {
+        title: 'Once you are connected',
+        failover: {
+          title: 'When one route fails, use another',
+          description:
+            'Requests are scheduled across upstreams and move to another channel on rate limits or errors.',
+        },
+        billing: {
+          title: 'Every charge is traceable',
+          description: 'Each request records its model, token counts and cost.',
+        },
+        quota: {
+          title: 'Set your own limits',
+          description: 'Cap a key’s quota and restrict the group and access scope it can use.',
+        },
+        team: {
+          title: 'Work as a team',
+          description: 'Create a team yourself and review member usage in one place.',
+        },
+      },
+      cta: {
+        title: 'Send your first request',
+      },
+    },
     viewOnGithub: 'View on GitHub',
     viewDocs: 'View Documentation',
     docs: 'Docs',

@@ -199,6 +199,7 @@ type Snapshot struct {
 	HideCcsImportButton         bool                            // CCS import control visibility switch
 	ShowUserID                  bool                            // User ID display switch.
 	AnnualReportEnabled         bool                            // year report availability
+	HomeCustomPageEnabled       bool                            // custom home page selection
 	PurchaseSubscriptionEnabled bool                            // subscription purchase entry switch
 	PurchaseSubscriptionURL     string                          // subscription purchase destination address
 	TableDefaultPageSize        int                             // default table row count

@@ -251,6 +251,7 @@ export function buildGeneralSettingsPayload(
     | 'api_base_url'
     | 'backend_mode_enabled'
     | 'hide_ccs_import_button'
+    | 'home_custom_page_enabled'
     | 'table_default_page_size'
     | 'table_page_size_options'
     | 'usage_ranking_limit'
@@ -285,6 +286,7 @@ export function buildGeneralSettingsPayload(
   | 'api_base_url'
   | 'backend_mode_enabled'
   | 'hide_ccs_import_button'
+  | 'home_custom_page_enabled'
   | 'table_default_page_size'
   | 'table_page_size_options'
   | 'usage_ranking_limit'
@@ -329,6 +331,8 @@ export function buildGeneralSettingsPayload(
     backend_mode_enabled: form.backend_mode_enabled,
 
     hide_ccs_import_button: form.hide_ccs_import_button,
+
+    home_custom_page_enabled: form.home_custom_page_enabled,
 
     table_default_page_size: form.table_default_page_size,
 

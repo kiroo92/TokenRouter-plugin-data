@@ -102,6 +102,7 @@ type (
 		Version                     string                           `json:"version"`                         // supplied build label
 		ShowUserID                  bool                             `json:"show_user_id"`                    // User ID display switch.
 		AnnualReportEnabled         bool                             `json:"annual_report_enabled"`           // year report availability
+		HomeCustomPageEnabled       bool                             `json:"home_custom_page_enabled"`        // custom home page selection
 		// ServerTimezone and ServerUTCOffset come from the service's injected
 		// calendar and configured label. The offset is read at response time so
 		// daylight-saving changes in that calendar are reflected in browser settings.

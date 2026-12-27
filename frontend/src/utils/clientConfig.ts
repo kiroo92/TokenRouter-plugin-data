@@ -160,7 +160,7 @@ export function availableClients(protocols: readonly ProtocolID[]): ClientKind[]
 const quote = (value: string) => JSON.stringify(value)
 
 /** gatewayRoot strips an existing API version before constructing provider URLs. */
-const gatewayRoot = (url: string) => url.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '')
+export const gatewayRoot = (url: string) => url.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '')
 
 /** codexCatalogSetting is copied separately so automatic discovery stays the default. */
 export function codexCatalogSetting(baseUrl: string): string {
@@ -177,7 +177,7 @@ export function codexCatalogSetting(baseUrl: string): string {
  * for generated Unix shell assignments. Callers provide the original unquoted
  * value and use separate rules for PowerShell or CMD.
  */
-const unixQuote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`
+export const unixQuote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`
 /**
  * environment emits assignments for the selected shell while retaining entry
  * order from the supplied values object. Callers provide environment-variable

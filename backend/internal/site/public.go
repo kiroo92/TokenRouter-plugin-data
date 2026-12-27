@@ -63,6 +63,7 @@ const (
 	SettingKeyTablePageSizeOptions        = "table_page_size_options"
 	SettingKeyShowUserID                  = "show_user_id"
 	SettingKeyAnnualReportEnabled         = "annual_report_enabled"
+	SettingKeyHomeCustomPageEnabled       = "home_custom_page_enabled"
 )
 
 // PublicSource supplies display strings and module-interpreted browser settings from storage.
@@ -286,6 +287,7 @@ func (s *PublicService) GetPublicSettings(ctx context.Context) (*PublicSettings,
 		HideCcsImportButton:         settings[SettingKeyHideCcsImportButton] == "true",
 		ShowUserID:                  settings[SettingKeyShowUserID] == "true",
 		AnnualReportEnabled:         settings[SettingKeyAnnualReportEnabled] == "true",
+		HomeCustomPageEnabled:       settings[SettingKeyHomeCustomPageEnabled] == "true",
 		PurchaseSubscriptionEnabled: settings[SettingKeyPurchaseSubscriptionEnabled] == "true",
 		PurchaseSubscriptionURL:     strings.TrimSpace(settings[SettingKeyPurchaseSubscriptionURL]),
 		TableDefaultPageSize:        tableDefaultPageSize,
@@ -648,6 +650,7 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 		Version                             string                               `json:"version,omitempty"`                       // source build label
 		ShowUserID                          bool                                 `json:"show_user_id"`                            // User ID display switch.
 		AnnualReportEnabled                 bool                                 `json:"annual_report_enabled"`                   // year report availability
+		HomeCustomPageEnabled               bool                                 `json:"home_custom_page_enabled"`                // custom home page selection
 		// ServerTimezone and ServerUTCOffset combine the configured label with the
 		// injected calendar's current offset. The offset is computed when building
 		// injection so daylight-saving changes can affect later HTML responses.
@@ -712,6 +715,7 @@ func (s *PublicService) GetPublicSettingsForInjection(ctx context.Context) (any,
 		HideCcsImportButton:                 settings.HideCcsImportButton,
 		ShowUserID:                          settings.ShowUserID,
 		AnnualReportEnabled:                 settings.AnnualReportEnabled,
+		HomeCustomPageEnabled:               settings.HomeCustomPageEnabled,
 		PurchaseSubscriptionEnabled:         settings.PurchaseSubscriptionEnabled,
 		PurchaseSubscriptionURL:             settings.PurchaseSubscriptionURL,
 		TableDefaultPageSize:                settings.TableDefaultPageSize,
@@ -1019,6 +1023,7 @@ func PublicValueKeys() []string {
 		SettingKeyHideCcsImportButton,
 		SettingKeyShowUserID,
 		SettingKeyAnnualReportEnabled,
+		SettingKeyHomeCustomPageEnabled,
 		SettingKeyHomeContent,
 		SettingKeyHomeFeaturedModels,
 		settingscore.SettingKeyInvitationCodeEnabled,

@@ -41,6 +41,7 @@ export type GeneralSettingsForm = Pick<
   | 'doc_url'
   | 'footer_links'
   | 'hide_ccs_import_button'
+  | 'home_custom_page_enabled'
   | 'home_featured_models'
   | 'localized_settings'
   | 'marketplace_availability_bucket_minutes'

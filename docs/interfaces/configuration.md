@@ -360,6 +360,7 @@ Turnstile、腾讯天御和阿里云验证码 2.0 三者互斥，同时只能启
 
 | 设置键 | 默认值与更新语义 | 校验与运行行为 |
 | --- | --- | --- |
+| `home_custom_page_enabled` | 默认 `false`（热更新、无需迁移，省略保留） | 开启后内置首页换为定制版（请求路由场景、厂商条、分组倍率与接入示例，均取自公开市场与站点设置）；`home_content` 非空时仍优先生效 |
 | `home_featured_models` | 默认 `[]`（热更新、无需迁移，省略保留） | 首页精选模型 ID 有序 JSON 数组（最多 12 项，来自公开市场分组），写入去空白、去重并拒绝超长；为空或全解析失败回退按服务商类别聚合卡片 |
 | `creative_model_settings` | 默认 `[]`（省略保留、`[]` 清空，损坏 JSON 按 `[]`） | 创作台白名单 `{group_id, model, operations}`（允许 `generate`/`edit`/`inpaint`，Gemini/Grok 无 `inpaint`）；校验 `(group_id, model)` 唯一并按可调度候选裁剪操作（无剩余删条目，历史不可解析项暂留，无外键） |
 | `usage_ranking_enabled`、`usage_ranking_sort_by`、`usage_ranking_show_total_tokens`、`usage_ranking_show_requests`、`usage_ranking_show_actual_cost`、`usage_ranking_limit` | 缺键默认开启、按 `total_tokens` 排序、三项全显、上限 `20`（每次查询前批量读取） | `user_id` 按付款主体（团队 Key 归 Team Owner，明细仍为成员）；排序限 `total_tokens`/`requests`/`actual_cost` 且须开启展示。关闭总开关时 `GET /api/v1/usage/ranking` 返回 `403`；关闭指标时省略对应列与总计（关 Token 一并省输入/输出/缓存），按排序指标 `> 0` 入榜 |

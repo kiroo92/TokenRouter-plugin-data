@@ -6,6 +6,47 @@
 export default {
   // Home Page
   home: {
+    landing: {
+      title: '一把密钥\n接通前沿模型',
+      lead: '主流模型走同一个接口地址。上游限流或出错时自动换路，按实际用量扣费。',
+      scene: {
+        request: '请求',
+      },
+      vendors: '已接入这些厂商的模型',
+      models: {
+        title: '模型和倍率，先看清再用',
+        description: '每个分组单独定倍率。创建密钥时选分组，之后每笔请求都能查到扣费。',
+        rate: '分组倍率',
+        viewAll: '在模型广场查看全部价格',
+      },
+      connect: {
+        title: '三步发出第一条请求',
+        apiKey: 'sk-你的密钥',
+        groupHint: '密钥所在的分组需要包含示例里的模型。',
+      },
+      abilities: {
+        title: '接进来之后',
+        failover: {
+          title: '一路不通，换另一路',
+          description: '请求在多个上游之间调度。某个通道限流或出错时，自动切换到其他可用通道。',
+        },
+        billing: {
+          title: '每笔费用可查',
+          description: '按请求记录模型、Token 数和扣费金额。',
+        },
+        quota: {
+          title: '额度自己定',
+          description: '给密钥设配额上限，限制可用的分组和访问范围。',
+        },
+        team: {
+          title: '团队一起用',
+          description: '自助创建团队，成员用量集中查看。',
+        },
+      },
+      cta: {
+        title: '发出第一条请求',
+      },
+    },
     viewOnGithub: '在 GitHub 上查看',
     viewDocs: '查看文档',
     docs: '文档',

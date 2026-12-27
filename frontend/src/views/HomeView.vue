@@ -24,7 +24,22 @@
     <!-- Share the application header while reserving its fixed height in the public page shell. -->
     <AppHeader public-page />
 
+    <!-- The administrator switch selects between the two built-in landing pages. -->
+    <main v-if="useCustomPage" class="relative z-10 flex-1">
+      <HomeLanding
+        :groups="marketplaceGroups"
+        :site-name="siteName"
+        :site-logo="siteLogo"
+        :doc-url="docUrl"
+        :title="landingTitle"
+        :lead="landingLead"
+        :primary-path="isAuthenticated ? dashboardPath : '/login'"
+        :primary-label="isAuthenticated ? t('home.goToDashboard') : t('home.getStarted')"
+      />
+    </main>
+
     <main
+      v-else
       v-content-reveal="motionRoute?.path"
       class="relative z-10 flex-1 px-6 pb-16 pt-16 md:px-8 md:pb-20"
     >
@@ -660,6 +675,7 @@ import type { MarketplaceGroup, MarketplaceModel, MarketplaceStats } from '@/api
 import { formatDate } from '@/utils/format'
 import { onboardingPaths } from './home/onboardingArtwork'
 import { modelAuthor } from './home/modelAuthor'
+import HomeLanding from './home/HomeLanding.vue'
 import PoweredByBadge from './home/PoweredByBadge.vue'
 import { sanitizeUrl } from '@/utils/url'
 import { hasAcceptedLoginAgreement } from '@/utils/loginAgreement'
@@ -671,8 +687,8 @@ import {
   resolveProviderBrandKey,
 } from '@/utils/providerBrand'
 
-// HomeView.vue combines public branding, optional custom home content, and the
-// built-in marketplace landing page. Configured HTTP(S) content uses an iframe,
+// HomeView.vue combines public branding, optional custom home content, and two
+// built-in landing pages chosen by the home_custom_page_enabled public setting. Configured HTTP(S) content uses an iframe,
 // while configured HTML is inserted directly. The default page groups public
 // models by provider brand, resolves configured featured aliases, and displays
 // independently loaded usage totals with one initial animation per statistic.
@@ -767,6 +783,10 @@ const docUrl = computed(() =>
   sanitizeUrl(appStore.cachedPublicSettings?.doc_url || appStore.docUrl || ''),
 )
 const homeContent = computed(() => appStore.cachedPublicSettings?.home_content || '')
+// useCustomPage applies only when no administrator home content replaces the page.
+const useCustomPage = computed(
+  () => appStore.cachedPublicSettings?.home_custom_page_enabled === true,
+)
 const numberLocale = computed(() => locale.value)
 const homeHeroTitle = computed(() =>
   appStore.cachedPublicSettings?.site_text_overrides?.includes('site_title')
@@ -777,6 +797,17 @@ const homeHeroSubtitle = computed(() =>
   appStore.cachedPublicSettings?.site_text_overrides?.includes('site_subtitle')
     ? appStore.cachedPublicSettings.site_subtitle || ''
     : t('home.heroDescription'),
+)
+// The custom page has its own default copy and honors the same configured overrides.
+const landingTitle = computed(() =>
+  appStore.cachedPublicSettings?.site_text_overrides?.includes('site_title')
+    ? homeHeroTitle.value
+    : t('home.landing.title'),
+)
+const landingLead = computed(() =>
+  appStore.cachedPublicSettings?.site_text_overrides?.includes('site_subtitle')
+    ? homeHeroSubtitle.value
+    : t('home.landing.lead'),
 )
 
 // Custom content uses the existing HTTP(S)-prefix decision to choose an iframe;
@@ -1417,7 +1448,11 @@ onMounted(async () => {
   }
 
   if (!homeContent.value) {
-    await Promise.all([fetchHomeMarketplace(), fetchHomeStats()])
+    // The custom page shows no usage totals, so it skips the statistics read.
+    await Promise.all([
+      fetchHomeMarketplace(),
+      useCustomPage.value ? Promise.resolve() : fetchHomeStats(),
+    ])
   }
 })
 

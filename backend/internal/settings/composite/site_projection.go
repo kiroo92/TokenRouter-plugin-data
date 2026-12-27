@@ -27,6 +27,7 @@ func (s *Snapshot) SiteAdminSettings() site.AdminSettings {
 		HideCcsImportButton:         s.HideCcsImportButton,
 		ShowUserID:                  s.ShowUserID,
 		AnnualReportEnabled:         s.AnnualReportEnabled,
+		HomeCustomPageEnabled:       s.HomeCustomPageEnabled,
 		HomeContent:                 s.HomeContent,
 		HomeFeaturedModels:          s.HomeFeaturedModels,
 		LoginAgreementDocuments:     s.LoginAgreementDocuments,
@@ -62,6 +63,7 @@ func (s *Snapshot) ApplySiteAdminSettings(value site.AdminSettings) {
 	s.HideCcsImportButton = value.HideCcsImportButton
 	s.ShowUserID = value.ShowUserID
 	s.AnnualReportEnabled = value.AnnualReportEnabled
+	s.HomeCustomPageEnabled = value.HomeCustomPageEnabled
 	s.HomeContent = value.HomeContent
 	s.HomeFeaturedModels = value.HomeFeaturedModels
 	s.LoginAgreementDocuments = value.LoginAgreementDocuments

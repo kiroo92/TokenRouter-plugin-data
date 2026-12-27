@@ -49,6 +49,7 @@ func SettingsParticipant() settings.Participant {
 		SettingKeyHideCcsImportButton,
 		SettingKeyShowUserID,
 		SettingKeyAnnualReportEnabled,
+		SettingKeyHomeCustomPageEnabled,
 		SettingKeyHomeContent,
 		SettingKeyHomeFeaturedModels,
 		SettingKeyLoginAgreementDocuments,

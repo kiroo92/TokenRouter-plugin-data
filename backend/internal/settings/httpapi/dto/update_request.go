@@ -199,6 +199,8 @@ type UpdateSettingsRequest struct {
 	ShowUserID *bool `json:"show_user_id"` // User ID display switch.
 	// AnnualReportEnabled opens the year report; nil leaves the stored switch unchanged.
 	AnnualReportEnabled *bool `json:"annual_report_enabled"` // year report availability
+	// HomeCustomPageEnabled selects the custom built-in home page; nil leaves the stored switch unchanged.
+	HomeCustomPageEnabled *bool `json:"home_custom_page_enabled"` // custom home page selection
 	// PurchaseSubscriptionEnabled and PurchaseSubscriptionURL use the prior
 	// Snapshot when nil. Enabled purchase requires a nonempty absolute HTTP(S) URL,
 	// while supplied URLs are validated even when the entry is disabled.

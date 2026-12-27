@@ -106,6 +106,7 @@ func (h *PublicHandler) GetPublicSettings(c *gin.Context) {
 		HideCcsImportButton:                 settings.HideCcsImportButton,
 		ShowUserID:                          settings.ShowUserID,
 		AnnualReportEnabled:                 settings.AnnualReportEnabled,
+		HomeCustomPageEnabled:               settings.HomeCustomPageEnabled,
 		PurchaseSubscriptionEnabled:         settings.PurchaseSubscriptionEnabled,
 		PurchaseSubscriptionURL:             settings.PurchaseSubscriptionURL,
 		TableDefaultPageSize:                settings.TableDefaultPageSize,

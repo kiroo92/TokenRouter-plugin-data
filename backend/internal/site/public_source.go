@@ -124,6 +124,7 @@ func PublicInputKeys() []string {
 		"hide_ccs_import_button",
 		"show_user_id",
 		"annual_report_enabled",
+		"home_custom_page_enabled",
 		"purchase_subscription_enabled",
 		"purchase_subscription_url",
 		"table_default_page_size",

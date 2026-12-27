@@ -146,6 +146,7 @@ export interface PublicSettings {
   footer_links?: FooterLinkGroup[] // Footer destination groups.
   footer_text?: string // Additional footer text.
   home_featured_models?: string[] // Featured homepage model identifiers.
+  home_custom_page_enabled?: boolean // Custom built-in home page selection.
   linuxdo_oauth_enabled: boolean // Linux.do authentication availability.
   dingtalk_oauth_enabled?: boolean // DingTalk authentication availability.
   wechat_oauth_enabled: boolean // WeChat authentication availability.
